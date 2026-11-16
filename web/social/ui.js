@@ -39,7 +39,7 @@
         if (k === "class") n.className += (n.className ? " " : "") + val;
         else if (k === "style" && typeof val === "object") Object.assign(n.style, val);
         else if (k.startsWith("on")) n.addEventListener(k.slice(2), val);
-        else if (k === "text") n.textContent = val;
+        else if (k === "text") { if (val instanceof Node) n.replaceChildren(val); else n.textContent = val; }
         else if (k in n && k !== "list") n[k] = val;
         else n.setAttribute(k, val === true ? "" : val);
       }
@@ -1281,7 +1281,7 @@
         const on = ui.view.chat?.dm === u.name;
         const n = d.unread[u.name];
         list.append(h("div.ls-side-row.ls-dm" + (on ? ".on" : "") + (n ? ".unread" : ""), { ...rowKeys("u" + u.name), onclick: () => ui.openDm(u.name) },
-          avatar(u, 32, u.status), h("div.ls-grow.ls-ell", null, h("div.ls-ell", null, S.shown(u.name), ...S.nametags(u.name, { max: 6 })),
+          avatar(u, 32, u.status), h("div.ls-grow.ls-ell", null, h("div.ls-ell", null, S.shownEl(u.name), ...S.nametags(u.name, { max: 6 })),
             presenceLine(u, { quiet: true })),
           n ? pill(n, ".inline") : null));
       }
@@ -1393,7 +1393,7 @@
     const key = mine ? speakKey(m.conn) : null;
     const member = memberOf(srv, m.name) || { name: m.name };
     return h("div.ls-voice-member", { ...rowKeys("v" + m.name), onclick: (e) => S.manage.profile(m.name, e.currentTarget, srv) },
-      avatar(member, 22, null, !!key && voice.speaking.has(key), key), h("span.ls-grow.ls-ell", { text: displayName(srv, m.name) }),
+      avatar(member, 22, null, !!key && voice.speaking.has(key), key), h("span.ls-grow.ls-ell", { text: S.nameEl(displayName(srv, m.name)) }),
       m.screen ? h("span.ls-live.inline", { text: "LIVE", title: "Sharing their screen" }) : null,
       m.video ? h("span.ls-ic", { title: "Camera on" }, ic("video", 14)) : null,
       m.smute ? h("span.ls-ic.red", { title: "Server muted" }, ic("micOff", 14)) : m.deaf ? h("span.ls-ic.red", { title: "Deafened" }, ic("headphonesOff", 14)) : m.muted ? h("span.ls-ic", { title: "Muted" }, ic("micOff", 14)) : null);
@@ -1411,7 +1411,7 @@
     const toggle = (e) => { e.stopPropagation(); ui.statusMenu = ui.statusMenu ? 0 : ++statusMenuSeq; render(); };
     const who = h("div.ls-user-who.ls-click", { ...rowKeys("me"), title: "Set your status", "aria-haspopup": "menu", "aria-expanded": String(!!ui.statusMenu), onclick: toggle },
       avatar(d.me, 34, status, voice.speaking.has("me"), "me"),
-      h("div.ls-grow.ls-ell", null, h("div.ls-name.ls-ell", null, S.shown(d.me.name), ...S.nametags(d.me.name, { max: 6 })),
+      h("div.ls-grow.ls-ell", null, h("div.ls-name.ls-ell", null, S.shownEl(d.me.name), ...S.nametags(d.me.name, { max: 6 })),
         note ? expires(h("div.ls-sub.ls-ell.ls-pline.note", { title: note }, h("span.ls-note-text", { text: note })), d.me.noteUntil)
           : h("div.ls-sub.ls-ell", { text: core.isIdle() ? "Away · auto" : STATUS_LABEL[core.myStatus()] })));
     panel.append(who,
@@ -1602,7 +1602,7 @@
       if (!d.incoming.length && !d.outgoing.length) list.append(emptyState("inbox", "No pending requests", "Friend requests you send or get show up here."));
       if (d.incoming.length) list.append(h("div.ls-sect", { text: `Incoming — ${d.incoming.length}` }));
       for (const r of d.incoming) {
-        list.append(h("div.ls-friend-row", null, avatar(r, 36), h("div.ls-grow", null, h("div.ls-name", null, S.shown(r.name), ...S.nametags(r.name, { max: 6 })), h("div.ls-sub", { text: "Incoming friend request · " + core.ago(r.created) })),
+        list.append(h("div.ls-friend-row", null, avatar(r, 36), h("div.ls-grow", null, h("div.ls-name", null, S.shownEl(r.name), ...S.nametags(r.name, { max: 6 })), h("div.ls-sub", { text: "Incoming friend request · " + core.ago(r.created) })),
           btn("ls-round.ok", ic("check", 18), () => core.run("respond", { name: r.name, accept: true }).catch((e) => toast(e.message, true)), "Accept"),
           btn("ls-round", ic("x", 18), () => core.run("respond", { name: r.name, accept: false }).catch((e) => toast(e.message, true)), "Ignore"),
           btn("ls-round.warn", ic("ban", 18), async () => {
@@ -1611,7 +1611,7 @@
       }
       if (d.outgoing.length) list.append(h("div.ls-sect", { text: `Sent — ${d.outgoing.length}` }));
       for (const r of d.outgoing) {
-        list.append(h("div.ls-friend-row", null, avatar(r, 36), h("div.ls-grow", null, h("div.ls-name", null, S.shown(r.name), ...S.nametags(r.name, { max: 6 })), h("div.ls-sub", { text: "Outgoing friend request · " + core.ago(r.created) })),
+        list.append(h("div.ls-friend-row", null, avatar(r, 36), h("div.ls-grow", null, h("div.ls-name", null, S.shownEl(r.name), ...S.nametags(r.name, { max: 6 })), h("div.ls-sub", { text: "Outgoing friend request · " + core.ago(r.created) })),
           btn("ls-round", ic("x", 18), () => core.run("cancel", { name: r.name }), "Cancel")));
       }
     } else if (ui.friendsTab === "blocked") {
@@ -1651,7 +1651,7 @@
         : f.status !== "online" ? h("div.ls-sub.ls-ell", { text: STATUS_LABEL[f.status] }) : null;
       const join = f.worldCode && f.playingWith !== meName() && f.game === "minecraft" ? btn("ls-btn.green.small.wide", "Join world", () => ui.joinWorld(f.name, f.worldCode, f.game)) : null;
       const card = h("div.ls-activity-card.ls-click", { onclick: () => ui.openDm(f.name), "data-akey": f.name }, banner,
-        h("div.ls-row.ls-activity-who", null, avatar(f, 36, f.status), h("div.ls-grow.ls-ell", null, h("div.ls-name.ls-ell", null, S.shown(f.name), ...S.nametags(f.name, { max: 6 })), sub)),
+        h("div.ls-row.ls-activity-who", null, avatar(f, 36, f.status), h("div.ls-grow.ls-ell", null, h("div.ls-name.ls-ell", null, S.shownEl(f.name), ...S.nametags(f.name, { max: 6 })), sub)),
         richPresence(f, { kicker: false, title: false, size: 34 }), join);
       // (a card rises in once, when that friend starts the game: never again on a redraw)
       const key = "act:" + f.name;
@@ -1666,7 +1666,7 @@
 
   function friendRow(f, extra) {
     const row = h("div.ls-friend-row.ls-click", { onclick: () => ui.openDm(f.name), "data-key": (extra ? "w:" : "f:") + f.name },
-      avatar(f, 36, f.status), h("div.ls-grow.ls-ell", null, h("div.ls-name", null, S.shown(f.name), ...S.nametags(f.name, { max: 6 })), presenceLine(f)));
+      avatar(f, 36, f.status), h("div.ls-grow.ls-ell", null, h("div.ls-name", null, S.shownEl(f.name), ...S.nametags(f.name, { max: 6 })), presenceLine(f)));
     // Playing: the game's icon and how long, counting up, at the row's end (the line says what and where).
     if (playing(f) && !extra) {
       row.append(h("div.ls-fr-game", { title: `Playing ${core.gameName(f.game)}` }, gameIcon(f.game, 22), f.since ? since(f.since) : null));
@@ -1710,7 +1710,7 @@
         btn("ls-icon" + (ui.showMembers ? ".on" : ""), ic("users", 19), () => { ui.showMembers = !ui.showMembers; render(); }, "Members"));
     } else {
       const f = d.friends.find((x) => x.name === c.dm) || d.dms.find((x) => x.name === c.dm) || { name: c.dm, status: "offline" };
-      head.append(avatar(f, 28, f.status), h("div.ls-head-tagged", null, h("b.ls-click.ls-ell.ls-head-name", { text: S.shown(f.name), onclick: (e) => S.manage.profile(f.name, e.currentTarget, null) }),
+      head.append(avatar(f, 28, f.status), h("div.ls-head-tagged", null, h("b.ls-click.ls-ell.ls-head-name", { text: S.shownEl(f.name), onclick: (e) => S.manage.profile(f.name, e.currentTarget, null) }),
         ...S.nametags(f.name, { max: 6 })),
         h("span.ls-grow.ls-ell.ls-head-pres", null, presenceLine(f)));
       if (f.worldCode && f.playingWith !== meName()) head.append(btn("ls-btn.green.small", "Join world", () => ui.joinWorld(f.name, f.worldCode, f.game || "minecraft")));
@@ -1956,7 +1956,7 @@
     const full = new Date(m.created).toLocaleString([], { weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" });
     if (m.reply) {
       row.append(h("div.ls-reply-ref", { onclick: () => jumpTo(m.reply.id) }, h("span.ls-reply-curve"),
-        h("b", { text: m.reply.from ? "@" + displayName(srv, m.reply.from) : "" }), " ",
+        h("b", null, m.reply.from ? ["@", S.nameEl(displayName(srv, m.reply.from))] : ""), " ",
         h("span.ls-ell", { text: m.reply.deleted ? "Original message was deleted" : previewText(m.reply.body) })));
     }
     const left = cont ? h("div.ls-msg-gutter", null, h("time.ls-msg-time", { text: clock(m.created), title: full }))
@@ -1966,7 +1966,7 @@
       const color = topColor(srv, member);
       const day = dayLabel(m.created);
       content.append(h("div.ls-msg-head", null,
-        h("b.ls-click", { text: displayName(srv, m.from), style: color ? { color } : null, onclick: (e) => S.manage.profile(m.from, e.currentTarget, srv) }),
+        h("b.ls-click", { text: S.nameEl(displayName(srv, m.from)), style: color ? { color } : null, onclick: (e) => S.manage.profile(m.from, e.currentTarget, srv) }),
         ...S.nametags(m.from, { max: 6 }),
         h("time.ls-sub.ls-msg-stamp", { text: `${day === "Today" || day === "Yesterday" ? day + " at" : new Date(m.created).toLocaleDateString()} ${clock(m.created)}`, title: full }),
         m.pinned ? h("span.ls-sub.ls-pinned-ic", { title: "Pinned" }, ic("pin", 13)) : null));
@@ -2019,7 +2019,7 @@
   function messagePreview(m, srv, st) {
     const box = h("div.ls-msg.ls-msg-preview");
     box.append(h("div.ls-msg-line", null, h("div.ls-msg-av", null, avatar(m.mine ? core.data.me : { name: m.from, avatar: m.avatar }, 40)),
-      h("div.ls-msg-body.ls-grow", null, h("div.ls-msg-head", null, h("b", { text: displayName(srv, m.from) }), ...S.nametags(m.from, { max: 6 }), h("span.ls-sub", { text: clock(m.created) })),
+      h("div.ls-msg-body.ls-grow", null, h("div.ls-msg-head", null, h("b", { text: S.nameEl(displayName(srv, m.from)) }), ...S.nametags(m.from, { max: 6 }), h("span.ls-sub", { text: clock(m.created) })),
         messageBody({ ...m, reactions: [] }, srv, { ...st, perms: 0 }))));
     return box;
   }
@@ -2116,10 +2116,51 @@
     let at = 0;
     for (const x of findMentions(text, knownNames(srv), true)) {
       if (x.at > at) emo.render(text.slice(at, x.at), into);
-      into.append(h("span.ls-mention.ls-click", { text: "@" + displayName(srv, x.name), title: x.name, onclick: (e) => S.manage.profile(x.name, e.currentTarget, srv) }));
+      into.append(h("span.ls-mention.ls-click", { title: x.name, onclick: (e) => S.manage.profile(x.name, e.currentTarget, srv) }, "@", S.nameEl(displayName(srv, x.name))));
       at = x.at + x.len;
     }
     if (at < text.length) emo.render(text.slice(at), into);
+  }
+
+  // ---- Link embeds (server/embeds.js): pictures, videos and page previews under a message ----
+  const EMBED_IMG = /\.(png|jpe?g|gif|webp|avif|bmp|svg)$/i;
+  const EMBED_VID = /\.(mp4|webm|mov|m4v)$/i;
+  const fileKind = (url) => { try { const p = new URL(url).pathname; return EMBED_IMG.test(p) ? "image" : EMBED_VID.test(p) ? "video" : null; } catch { return null; } };
+  const embedAsk = new Map(); // url -> its lookup (once per page)
+  const embedDone = new Map(); // url -> the answer, so a redraw shows it at once
+  const embedOf = (url) => {
+    if (!embedAsk.has(url)) {
+      const kind = fileKind(url);
+      embedAsk.set(url, (kind ? Promise.resolve({ type: kind, url }) : core.api("embed", { url }).catch(() => ({ type: "none" }))).then((e) => { embedDone.set(url, e); return e; }));
+    }
+    return embedAsk.get(url);
+  };
+  const linksIn = (text) => [...new Set(String(text).replace(/```[\s\S]*?```/g, " ").replace(/`[^`\n]+`/g, " ").match(/https?:\/\/[^\s<>"]+/g) || [])].slice(0, 5);
+  const stick = () => { if (stickToBottom && msgsEl) msgsEl.scrollTop = msgsEl.scrollHeight; };
+  function embedEl(e, url) {
+    if (e.type === "image") {
+      const src = e.url || url;
+      return h("img.ls-img.ls-embed-img", { src, alt: "", decoding: "async", referrerPolicy: "no-referrer", onclick: () => S.manage.lightbox(src), onload: stick, onerror: (ev) => ev.target.remove() });
+    }
+    if (e.type === "video") return h("video.ls-embed-video", { src: e.url || url, controls: true, preload: "metadata", playsInline: true, onloadedmetadata: stick, onerror: (ev) => ev.target.remove() });
+    if (e.type !== "page") return null;
+    const pic = e.image ? h("img.ls-embed-pic" + (e.big ? ".big" : ""), { src: e.image, alt: "", decoding: "async", referrerPolicy: "no-referrer", onclick: () => S.manage.lightbox(e.image), onload: stick, onerror: (ev) => ev.target.remove() }) : null;
+    return h("div.ls-embed" + (e.big ? ".big" : ""), { style: e.color ? { borderLeftColor: e.color } : null },
+      h("div.ls-embed-main", null,
+        e.site ? h("div.ls-embed-site", { text: e.site }) : null,
+        e.title ? h("a.ls-embed-title", { href: e.url || url, target: "_blank", rel: "noopener noreferrer", text: e.title }) : null,
+        e.desc ? h("div.ls-embed-desc", { text: e.desc }) : null,
+        e.big ? pic : null),
+      e.big ? null : pic);
+  }
+  function embedsFor(text, into) {
+    for (const url of linksIn(text)) {
+      const slot = h("div.ls-embed-slot");
+      into.append(slot);
+      const draw = (e) => { const el = embedEl(e, url); if (el) { slot.replaceChildren(el); stick(); } else slot.remove(); };
+      if (embedDone.has(url)) draw(embedDone.get(url));
+      else embedOf(url).then(draw);
+    }
   }
 
   function messageBody(m, srv, st) {
@@ -2163,10 +2204,15 @@
       box.append(input, h("div.ls-sub.ls-edit-hint", null, "Escape to ", btn("ls-link", "cancel", () => { editing = null; paintChat(); }), " · Enter to ", btn("ls-link", "save", save)));
       setTimeout(() => { input.focus(); input.selectionStart = input.value.length; }, 0);
     } else {
-      const t = richText(m.body, srv);
-      if (emo.onlyEmoji(m.body)) t.classList.add("jumbo");
-      if (m.edited) t.append(" ", h("span.ls-edited", { text: "(edited)" }));
-      box.append(t);
+      // A message that is only a picture or video link shows just the embed (like Discord).
+      const bare = /^https?:\/\/\S+$/.test(m.body.trim()) && fileKind(m.body.trim());
+      if (!bare) {
+        const t = richText(m.body, srv);
+        if (emo.onlyEmoji(m.body)) t.classList.add("jumbo");
+        if (m.edited) t.append(" ", h("span.ls-edited", { text: "(edited)" }));
+        box.append(t);
+      }
+      embedsFor(m.body, box);
     }
     if (m.reactions.length) {
       const rs = h("div.ls-reacts");
@@ -2208,7 +2254,7 @@
     const who = [];
     shown.forEach((n, i) => {
       if (i) who.push(i === shown.length - 1 && names.length <= 3 ? " and " : ", ");
-      who.push(h("b", { text: displayName(srv, n) }));
+      who.push(h("b", { text: S.nameEl(displayName(srv, n)) }));
     });
     // (someone joining or leaving the line: the dots keep bouncing, only the words fade over)
     // (taking an element out and back would restart it, so the dots stay where they are)
@@ -2332,7 +2378,7 @@
     composer.box?.classList.toggle("replying", !!replyTo);
     if (replyTo) {
       const srv = ui.view.chat?.channel != null ? currentServer() : null;
-      replyBar.append(ic("reply", 15), h("span.ls-grow.ls-ell", null, "Replying to ", h("b", { text: displayName(srv, replyTo.from) }),
+      replyBar.append(ic("reply", 15), h("span.ls-grow.ls-ell", null, "Replying to ", h("b", { text: S.nameEl(displayName(srv, replyTo.from)) }),
         h("span.ls-reply-snip", { text: " " + previewText(String(replyTo.body || "")).slice(0, 80) })), btn("ls-x", ic("x", 16), () => { replyTo = null; paintReply(); }, "Cancel reply (Esc)"));
     }
   }
@@ -2545,7 +2591,7 @@
       h("div.ls-tile-center", null, h("div.ls-ringer", null, avatar(personOf(name), o.full || ui.stageBig ? 96 : 72)),
         h("div.ls-tile-wait", { text: calling ? "Ringing…" : "Not in the call" }),
         !calling && voice.room ? btn("ls-btn.small.green", [ic("phone", 14), "Ring"], () => voice.ring(), `Ring ${name}`) : null),
-      h("div.ls-tile-name", null, h("span.ls-ell", { text: S.shown(name) }), ...S.nametags(name, { max: 6 })));
+      h("div.ls-tile-name", null, h("span.ls-ell", { text: S.shownEl(name) }), ...S.nametags(name, { max: 6 })));
     tile.style.setProperty("--hue", hue(name));
     return arriving(tile, changedLately("tile:ghost:" + name, 1, 300), "ls-tile-in");
   }
@@ -2820,7 +2866,7 @@
           const color2 = topColor(srv, m);
           col.append(h("div.ls-member" + (m.status === "offline" ? ".off" : ""), { ...rowKeys("m" + m.name), onclick: (e) => S.manage.profile(m.name, e.currentTarget, srv) },
             avatar(m, 32, m.status), h("div.ls-grow.ls-ell", null,
-              h("div.ls-ell", null, h("span", { text: m.nick || S.shown(m.name), style: color2 ? { color: color2 } : null }), m.owner ? h("span.ls-crown", { title: "Server owner" }, ic("crown", 13)) : null, ...S.nametags(m.name, { max: 6 })),
+              h("div.ls-ell", null, h("span", { text: S.nameEl(m.nick || S.shown(m.name)), style: color2 ? { color: color2 } : null }), m.owner ? h("span.ls-crown", { title: "Server owner" }, ic("crown", 13)) : null, ...S.nametags(m.name, { max: 6 })),
               presenceLine(m, { quiet: true }))));
         }
       };
@@ -2837,7 +2883,7 @@
       const all = [{ ...core.data.me, status: core.shownStatus(), owner: p.mine }, ...p.members];
       for (const m of all) {
         col.append(h("div.ls-member" + (m.status === "offline" ? ".off" : ""), { ...rowKeys("m" + m.name), onclick: (e) => S.manage.profile(m.name, e.currentTarget, null) },
-          avatar(m, 32, m.status), h("div.ls-grow.ls-ell", null, h("div.ls-ell", null, S.shown(m.name), m.owner ? h("span.ls-crown", { title: "Group owner" }, ic("crown", 13)) : null, ...S.nametags(m.name, { max: 6 })),
+          avatar(m, 32, m.status), h("div.ls-grow.ls-ell", null, h("div.ls-ell", null, S.shownEl(m.name), m.owner ? h("span.ls-crown", { title: "Group owner" }, ic("crown", 13)) : null, ...S.nametags(m.name, { max: 6 })),
             presenceLine(m, { quiet: true })),
           m.worldCode && m.playingWith !== meName() && m.name !== meName() ? btn("ls-btn.green.small", "Join", () => ui.joinWorld(m.name, m.worldCode, m.game || "minecraft")) : null));
       }

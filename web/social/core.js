@@ -61,6 +61,24 @@
     return (core.data?.displayNames || core.boot?.site?.displayNames)?.[k] || name;
   };
 
+  // A name that is a picture link (renamed or display name, the user 2026-11-15)
+  // shows as that picture; anything else stays text. S.nameEl(text) -> a string
+  // or an <img>; S.shownEl(username) does it for what S.shown gives.
+  S.nameEl = (text) => {
+    const t = String(text ?? "");
+    if (!/^https?:\/\/\S+$/i.test(t)) return t;
+    const img = document.createElement("img");
+    img.className = "ls-name-img";
+    img.alt = img.title = t;
+    img.decoding = "async";
+    img.referrerPolicy = "no-referrer";
+    img.draggable = false;
+    img.onerror = () => img.replaceWith(document.createTextNode(t)); // (a link to a page, or a dead picture)
+    img.src = t;
+    return img;
+  };
+  S.shownEl = (name) => S.nameEl(S.shown(name));
+
   // ---- API ----
   let legacy = null;
   try { legacy = localStorage.getItem(LEGACY_KEY); } catch {}

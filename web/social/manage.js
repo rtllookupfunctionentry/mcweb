@@ -167,7 +167,7 @@
     card.append(banner);
     card.append(h("div.ls-profile-av", null, avatar(base, 80, base.status)));
     // (the name tags sit in the name line, inside its padding: core.js S.nametags)
-    card.append(h("div.ls-profile-name", null, h("b", { text: member?.nick || S.shown(name) }), ...S.nametags(name, { max: 30 }), (member?.nick || S.shown(name)) !== name ? h("div.ls-sub", { text: name }) : null));
+    card.append(h("div.ls-profile-name", null, h("b", { text: S.nameEl(member?.nick || S.shown(name)) }), ...S.nametags(name, { max: 30 }), (member?.nick || S.shown(name)) !== name ? h("div.ls-sub", { text: name }) : null));
     // Their custom status, then what they're doing: a game gets the rich block (icon, where, how long).
     const note = core.noteOf(base);
     if (note) card.append(h("div.ls-profile-note", { title: note }, S.icon("smile", 14), h("span", { text: note })));
@@ -391,7 +391,7 @@
       const b = btn("ls-btn.small", "Invite", async () => {
         try { await core.api("server_invite", { id: srv.server.id, name: f.name }); sent.add(f.name); b.textContent = "Sent"; b.disabled = true; } catch (e) { toast(e.message, true); }
       });
-      list.append(h("div.ls-friend-row", null, avatar(f, 32, f.status), h("div.ls-grow", null, h("span", { text: S.shown(f.name) }), ...S.nametags(f.name, { max: 6 })), b));
+      list.append(h("div.ls-friend-row", null, avatar(f, 32, f.status), h("div.ls-grow", null, h("span", { text: S.shownEl(f.name) }), ...S.nametags(f.name, { max: 6 })), b));
     }
     modal(`Invite friends to ${srv.server.name}`, h("div.ls-form", null, h("p.ls-sub", { text: "They get an invite they can accept from the + button in the server list." }), list));
   };
@@ -653,7 +653,7 @@
         for (const m of srv.members.filter((x) => (x.name + " " + (x.nick || "")).toLowerCase().includes(q.value.toLowerCase())).sort((a, b) => a.name.localeCompare(b.name))) {
           const roles = srv.roles.filter((r) => m.roles.includes(r.id)).sort((a, b) => b.position - a.position);
           const row = h("div.ls-friend-row", null, avatar(m, 32, m.status), h("div.ls-grow", null,
-            h("b", { text: displayName(srv, m.name), style: topColor(srv, m) ? { color: topColor(srv, m) } : null }), m.owner ? h("span.ls-crown", { title: "Server owner" }, S.icon("crown", 13)) : "",
+            h("b", { text: S.nameEl(displayName(srv, m.name)), style: topColor(srv, m) ? { color: topColor(srv, m) } : null }), m.owner ? h("span.ls-crown", { title: "Server owner" }, S.icon("crown", 13)) : "",
             h("div.ls-sub", { text: `${m.name} · joined ${new Date(m.joined).toLocaleDateString()}` }),
             h("div.ls-role-chips", null, ...roles.map((r) => h("span.ls-role-chip", null, h("span.ls-role-dot", { style: { background: r.color || "var(--ls-muted)" } }), r.name)))));
           row.append(modActions(srv, m, m.name === core.data.me.name));
@@ -733,7 +733,7 @@
   };
   M.addToGroup = (p, addable) => {
     const list = h("div.ls-check-list");
-    for (const f of addable) list.append(h("div.ls-friend-row", null, avatar(f, 28, f.status), h("div.ls-grow", null, h("span", { text: S.shown(f.name) }), ...S.nametags(f.name, { max: 6 })),
+    for (const f of addable) list.append(h("div.ls-friend-row", null, avatar(f, 28, f.status), h("div.ls-grow", null, h("span", { text: S.shownEl(f.name) }), ...S.nametags(f.name, { max: 6 })),
       btn("ls-btn.small", "Add", (e) => core.run("party_add", { id: p.id, name: f.name }).then(() => { e.target.textContent = "Added"; e.target.disabled = true; }).catch((x) => toast(x.message, true)))));
     modal(`Add friends to ${p.name}`, h("div.ls-form", null, list));
   };

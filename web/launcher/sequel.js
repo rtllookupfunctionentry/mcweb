@@ -121,7 +121,7 @@ globalThis.LauncherSequel = (lx) => {
       contributors: live ? [...state.contributors].sort((a, b) => b.share - a.share || b.points - a.points) : [],
     };
   }
-  const person = (m, name) => [lx.profileLink(name, h("b.sq-name", { text: S.shown(name) })), ...tags(m.who(name)), ...S.nametags(name, { max: 6 })];
+  const person = (m, name) => [lx.profileLink(name, h("b.sq-name", { text: S.shownEl(name) })), ...tags(m.who(name)), ...S.nametags(name, { max: 6 })];
 
   // ---- items ----
   const rewardLabel = (r) => (r.who === "any" ? "Everyone who gives tribute" : r.who === "share" ? `Gave ${pct(r.min)} or more`

@@ -1,0 +1,1518 @@
+/* Launcher theme tokens and the social UI. Dark by default; html.ls-light
+   switches to the light theme. Shared by the launcher and game overlays. */
+
+/* Inter, served from this site (a blocked font CDN used to leave pages in the fallback font). */
+@font-face { font-family: "Inter Variable"; font-style: normal; font-display: swap; font-weight: 100 900;
+  src: url(/fonts/inter-latin-wght-normal.woff2) format("woff2-variations"), url(/fonts/inter-latin-wght-normal.woff2) format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Inter Variable"; font-style: normal; font-display: swap; font-weight: 100 900;
+  src: url(/fonts/inter-latin-ext-wght-normal.woff2) format("woff2-variations"), url(/fonts/inter-latin-ext-wght-normal.woff2) format("woff2");
+  unicode-range: U+0100-02AF, U+0304, U+0308, U+0329, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+:root {
+  --ls-bg: #0b1016;
+  --ls-bg2: #10161e;
+  --ls-panel: #141b24;
+  --ls-panel2: #1a232f;
+  --ls-panel3: #243041;
+  --ls-hover: rgba(148, 196, 240, 0.07);
+  --ls-active: rgba(102, 192, 244, 0.15);
+  --ls-line: #212c39;
+  --ls-text: #c9d5e0;
+  --ls-strong: #f4f7fa;
+  --ls-muted: #8191a3;
+  --ls-accent: #66c0f4;
+  --ls-accent2: #1a9fff;
+  --ls-on-accent: #06121c;
+  --ls-green: #5c9e1f;
+  --ls-green2: #75b022;
+  --ls-red: #d9443f;
+  --ls-yellow: #e5b33a;
+  --ls-mention: rgba(229, 179, 58, 0.1);
+  --ls-mention-line: #e5b33a;
+  --ls-shadow: 0 2px 6px rgba(0, 0, 0, 0.3), 0 16px 48px rgba(0, 0, 0, 0.55);
+  --ls-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25), 0 4px 12px rgba(0, 0, 0, 0.24);
+  --ls-font: "Inter Variable", "Segoe UI", "Noto Sans", system-ui, -apple-system, Arial, sans-serif;
+  --ls-radius: 8px;
+  --ls-ring: 0 0 0 3px rgba(102, 192, 244, 0.36);
+  /* motion: one easing for things that move, one for things that pop */
+  --ls-ease: cubic-bezier(0.2, 0.75, 0.25, 1);
+  --ls-spring: cubic-bezier(0.2, 0.9, 0.3, 1.18);
+  --ls-fast: 0.14s;
+  /* surfaces, and the coloured button faces with the darker lip each sits on */
+  --ls-card: linear-gradient(180deg, #18212c, #131a23);
+  --ls-card-edge: inset 0 1px 0 rgba(255, 255, 255, 0.055);
+  /* ---- design system v2 (polish round 5; polish5/DESIGN.md says how to use these) ---- */
+  /* lines and text: a divider inside a card, a hovered border, the faintest words (placeholders) */
+  --ls-line-soft: rgba(255, 255, 255, 0.06);
+  --ls-line-strong: #2d3b4c;
+  --ls-faint: #66768a;
+  /* a surface on a card (chips, wells, inputs inside cards) */
+  --ls-raised: #1d2733;
+  /* elevation: the lit top edge, then e1 a resting card, e2 a hovered or raised one, e3 popovers and dialogs */
+  --ls-edge: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --ls-e1: 0 1px 2px rgba(0, 0, 0, 0.26), 0 6px 18px rgba(0, 0, 0, 0.2);
+  --ls-e2: 0 2px 6px rgba(0, 0, 0, 0.3), 0 14px 32px rgba(0, 0, 0, 0.34);
+  --ls-e3: 0 4px 12px rgba(0, 0, 0, 0.32), 0 22px 56px rgba(0, 0, 0, 0.52);
+  /* radii */
+  --ls-r-xs: 4px;
+  --ls-r-sm: 6px;
+  --ls-r-md: 8px;
+  --ls-r-lg: 12px;
+  --ls-r-xl: 16px;
+  --ls-r-pill: 999px;
+  /* type: sizes, and tracking for big headings (tight) and small capitals (caps) */
+  --ls-fs-xs: 11px;
+  --ls-fs-sm: 12.5px;
+  --ls-fs-md: 14px;
+  --ls-fs-lg: 16px;
+  --ls-fs-xl: 20px;
+  --ls-fs-2xl: 26px;
+  --ls-fs-3xl: 34px;
+  --ls-track-tight: -0.02em;
+  --ls-track-caps: 0.08em;
+  /* motion: t1 hovers and presses, t2 small things arriving, t3 panels and pages; ease-out for arrivals */
+  --ls-t1: 0.12s;
+  --ls-t2: 0.18s;
+  --ls-t3: 0.25s;
+  --ls-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ls-ease-in: cubic-bezier(0.5, 0, 0.75, 0);
+  /* t4 for things that travel or spring into place (a sent message, a call tile); glide for
+     things sliding to a new place (rows reordering, the selected marker; ui.js GLIDE matches) */
+  --ls-t4: 0.3s;
+  --ls-glide: cubic-bezier(0.2, 0.8, 0.25, 1);
+  /* the accent glow on primary and active things */
+  --ls-glow: 0 0 0 1px rgba(102, 192, 244, 0.3), 0 4px 16px rgba(26, 159, 255, 0.26);
+  --ls-glow-sm: 0 2px 10px rgba(26, 159, 255, 0.3);
+  --ls-glow-green: 0 4px 16px rgba(117, 176, 34, 0.3);
+  /* status: a text colour and a tinted background for each */
+  --ls-ok: #8fd14f;
+  --ls-ok-bg: rgba(117, 176, 34, 0.14);
+  --ls-warn: #f2c14e;
+  --ls-warn-bg: rgba(229, 179, 58, 0.14);
+  --ls-bad: #ff8a85;
+  --ls-bad-bg: rgba(217, 68, 63, 0.14);
+  --ls-info: #8fd3ff;
+  --ls-info-bg: rgba(102, 192, 244, 0.13);
+  --ls-scroll-hover: #3a4c62;
+  --ls-blue: linear-gradient(180deg, #2eaaff, #1577d0);
+  --ls-blue-lip: #0d5596;
+  --ls-green-face: linear-gradient(180deg, #86c82d, #4f9419);
+  --ls-green-lip: #376b10;
+  --ls-red-face: linear-gradient(180deg, #ea5753, #c23631);
+  --ls-red-lip: #8e231f;
+  --ls-grey-lip: #151d27;
+  /* scrollbar thumbs (thin ones, on a clear track) */
+  --ls-scroll: #2c3a4b;
+  color-scheme: dark;
+}
+html.ls-light {
+  --ls-bg: #e9edf2;
+  --ls-bg2: #f2f4f7;
+  --ls-panel: #ffffff;
+  --ls-panel2: #f4f6f9;
+  --ls-panel3: #e6ebf1;
+  --ls-hover: rgba(23, 105, 170, 0.07);
+  --ls-active: rgba(23, 105, 170, 0.14);
+  --ls-line: #d5dce5;
+  --ls-text: #29343f;
+  --ls-strong: #0d1620;
+  --ls-muted: #66737f;
+  --ls-accent: #1769aa;
+  --ls-accent2: #1769aa;
+  --ls-on-accent: #ffffff;
+  --ls-mention: rgba(229, 179, 58, 0.16);
+  --ls-shadow: 0 2px 6px rgba(20, 30, 45, 0.08), 0 14px 40px rgba(20, 30, 45, 0.17);
+  --ls-shadow-sm: 0 1px 2px rgba(20, 30, 45, 0.08), 0 4px 12px rgba(20, 30, 45, 0.1);
+  --ls-card: var(--ls-panel);
+  --ls-card-edge: inset 0 0 0 1px rgba(255, 255, 255, 0);
+  --ls-grey-lip: #c7d0db;
+  --ls-scroll: #c3ccd7;
+  /* (design system v2) the light theme's blue face is deeper, so white words read on it */
+  --ls-blue: linear-gradient(180deg, #1f7dc6, #1565a6);
+  --ls-blue-lip: #0e4a7c;
+  --ls-line-soft: rgba(20, 30, 45, 0.07);
+  --ls-line-strong: #b9c4d1;
+  --ls-faint: #8592a0;
+  --ls-raised: #f4f6f9;
+  --ls-edge: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --ls-e1: 0 1px 2px rgba(20, 30, 45, 0.06), 0 6px 18px rgba(20, 30, 45, 0.07);
+  --ls-e2: 0 2px 6px rgba(20, 30, 45, 0.07), 0 14px 32px rgba(20, 30, 45, 0.13);
+  --ls-e3: 0 4px 12px rgba(20, 30, 45, 0.08), 0 22px 56px rgba(20, 30, 45, 0.2);
+  --ls-glow: 0 0 0 1px rgba(23, 105, 170, 0.22), 0 4px 14px rgba(23, 105, 170, 0.2);
+  --ls-glow-sm: 0 2px 8px rgba(23, 105, 170, 0.24);
+  --ls-glow-green: 0 4px 14px rgba(77, 127, 18, 0.24);
+  --ls-ok: #4d7f12;
+  --ls-ok-bg: rgba(77, 127, 18, 0.1);
+  --ls-warn: #8a5a00;
+  --ls-warn-bg: rgba(201, 140, 24, 0.13);
+  --ls-bad: #c0302b;
+  --ls-bad-bg: rgba(217, 68, 63, 0.1);
+  --ls-info: #1769aa;
+  --ls-info-bg: rgba(23, 105, 170, 0.1);
+  --ls-scroll-hover: #a9b5c3;
+  color-scheme: light;
+}
+
+.ls-theme, .ls-social, .ls-modal-back, .ls-pop, .ls-toasts, .ls-fab, .ls-tip, .ls-emoji-picker { font-family: var(--ls-font); color: var(--ls-text); font-feature-settings: "cv11", "ss01"; }
+.ls-svg { flex: none; display: block; }
+.ls-social *, .ls-modal-back *, .ls-pop *, .ls-toasts *, .ls-fab * { box-sizing: border-box; }
+.ls-social button, .ls-modal-back button, .ls-pop button, .ls-toasts button, .ls-fab { font: inherit; }
+.ls-grow { flex: 1; min-width: 0; }
+.ls-ell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ls-click { cursor: pointer; }
+.ls-sub { color: var(--ls-muted); font-size: 12.5px; }
+.ls-name { font-weight: 600; color: var(--ls-strong); }
+.ls-row { display: flex; align-items: center; gap: 10px; }
+.ls-row-gap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ls-empty { padding: 40px 20px; text-align: center; color: var(--ls-muted); }
+[hidden] { display: none !important; }
+/* The launcher's thin scrollbars, here too (the in-game Social window, menus, the emoji picker). */
+:is(.ls-social, .ls-modal-back, .ls-pop, .ls-emoji-picker), :is(.ls-social, .ls-modal-back, .ls-pop, .ls-emoji-picker) * { scrollbar-width: thin; scrollbar-color: var(--ls-scroll) transparent; }
+/* Keyboard: anything focusable shows the launcher's ring (things with their own focus style keep it). */
+:where(.ls-social, .ls-modal-back, .ls-pop, .ls-emoji-picker, .ls-ring-host, .ls-toasts) :where(a, button, summary, input[type="checkbox"], input[type="radio"], input[type="range"], [tabindex]):focus-visible,
+:where(.ls-fab):focus-visible { outline: 2px solid var(--ls-accent); outline-offset: 2px; }
+
+/* buttons */
+/* Buttons are a face on a darker lip; pressing one sinks it onto the lip. */
+/* (v2) The face is lit from above and glows a little in its own colour. Hovering fades a sheen in
+   (::before, opacity only) and lifts it a pixel; pressing sinks it onto the lip at once. Nothing
+   animates a shadow or a filter, which a Chromebook would repaint every frame. */
+.ls-btn { --lip: var(--ls-blue-lip); --btn-glow: 0 4px 12px -3px rgba(21, 119, 208, 0.55); position: relative; isolation: isolate; display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 16px; border: 0; border-radius: 8px;
+  background: var(--ls-blue); color: #fff; font-weight: 650; letter-spacing: 0.005em; cursor: pointer; text-decoration: none; white-space: nowrap; -webkit-tap-highlight-color: transparent; user-select: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 2px 0 var(--lip), var(--btn-glow); transition: transform var(--ls-t1) var(--ls-ease-out); }
+.ls-btn::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity var(--ls-t1);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.17), rgba(255, 255, 255, 0.04)); }
+.ls-btn:hover:not(:disabled)::before { opacity: 1; }
+.ls-btn:hover:not(:disabled) { transform: translateY(-1px); }
+.ls-btn:active:not(:disabled) { transform: translateY(2px); transition-duration: 0.04s; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 0 var(--lip), 0 1px 3px rgba(0, 0, 0, 0.25); }
+.ls-btn:focus-visible { outline: none; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 2px 0 var(--lip), var(--ls-ring); }
+.ls-icon:focus-visible, .ls-round:focus-visible, .ls-chip:focus-visible { outline: none; box-shadow: var(--ls-ring); }
+html.ls-light .ls-btn:not(.grey):not(.green):not(.red):not(.ghost) { background: var(--ls-blue); --lip: var(--ls-blue-lip); --btn-glow: 0 4px 12px -3px rgba(21, 101, 166, 0.45); }
+.ls-btn:disabled { opacity: 0.5; cursor: default; filter: none; transform: none; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 2px 0 var(--lip); }
+.ls-btn.grey { --lip: var(--ls-grey-lip); --btn-glow: 0 3px 8px rgba(0, 0, 0, 0.2); background: linear-gradient(180deg, #283546, #212c3a); color: var(--ls-strong); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 2px 0 var(--lip), var(--btn-glow); }
+.ls-btn.grey::before { background: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.03)); }
+html.ls-light .ls-btn.grey { --btn-glow: 0 2px 6px rgba(20, 30, 45, 0.08); background: linear-gradient(180deg, #f3f6f9, #e3e9f0); box-shadow: inset 0 1px 0 #fff, 0 2px 0 var(--lip), var(--btn-glow); }
+html.ls-light .ls-btn.grey::before { background: rgba(255, 255, 255, 0.55); }
+.ls-btn.green { --lip: var(--ls-green-lip); --btn-glow: 0 4px 12px -3px rgba(79, 148, 25, 0.6); background: var(--ls-green-face); color: #fff; }
+.ls-btn.red { --lip: var(--ls-red-lip); --btn-glow: 0 4px 12px -3px rgba(194, 54, 49, 0.55); background: var(--ls-red-face); color: #fff; }
+.ls-btn.small { padding: 5px 11px; font-size: 13px; border-radius: 7px; }
+.ls-btn.wide { width: 100%; margin-top: 8px; }
+/* (v2) a quiet button: no face until it's pointed at (toolbars, "Show more", secondary actions in cards) */
+.ls-btn.ghost { --lip: transparent; background: transparent; color: var(--ls-text); box-shadow: none; }
+.ls-btn.ghost::before { background: var(--ls-hover); }
+.ls-btn.ghost:hover:not(:disabled) { color: var(--ls-strong); transform: none; }
+.ls-btn.ghost:active:not(:disabled) { transform: translateY(1px); box-shadow: none; }
+.ls-btn.ghost:focus-visible { box-shadow: var(--ls-ring); }
+/* (v2) the big one: sign-in, dialogs' main action on a phone */
+.ls-btn.large { padding: 12px 20px; font-size: 15px; font-weight: 700; border-radius: 10px; }
+.ls-link { background: none; border: 0; padding: 0; color: var(--ls-accent); cursor: pointer; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.ls-link:hover { text-decoration: underline; }
+.ls-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border: 0; border-radius: 8px;
+  background: none; color: var(--ls-muted); cursor: pointer; transition: background var(--ls-t1), color var(--ls-t1), transform var(--ls-t1) var(--ls-ease-out); }
+.ls-icon:hover, .ls-icon.on { background: var(--ls-hover); color: var(--ls-strong); }
+.ls-icon:active { transform: scale(0.92); }
+.ls-icon.danger { color: var(--ls-red); }
+.ls-icon.danger:hover { background: rgba(217, 68, 63, 0.14); color: #ff6b66; }
+.ls-round { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border: 0; border-radius: 50%;
+  background: var(--ls-bg2); color: var(--ls-muted); cursor: pointer; transition: background var(--ls-t1), color var(--ls-t1), transform var(--ls-t1) var(--ls-ease-out); }
+.ls-round:hover { color: var(--ls-strong); background: var(--ls-panel3); }
+.ls-round.ok:hover { background: var(--ls-green); color: #fff; }
+.ls-round.warn:hover { background: var(--ls-red); color: #fff; }
+.ls-x { flex: none; display: inline-flex; align-items: center; justify-content: center; border: 0; background: none; color: var(--ls-muted); cursor: pointer; padding: 4px; border-radius: 6px; transition: background var(--ls-t1), color var(--ls-t1), transform var(--ls-t1) var(--ls-ease-out); }
+.ls-x:hover { color: var(--ls-strong); background: var(--ls-hover); }
+.ls-x:active { transform: scale(0.9); }
+/* (v2) fields sit a little into the page: a darker well with a soft inner shadow; the ring shows at once on focus */
+.ls-input { width: 100%; padding: 9px 12px; border: 1px solid var(--ls-line); border-radius: 8px; background: var(--ls-bg); color: var(--ls-strong); font: inherit; outline: none;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22); transition: border-color var(--ls-t1), background-color var(--ls-t1); }
+html.ls-light .ls-input { background: #f7f9fb; box-shadow: inset 0 1px 2px rgba(20, 30, 45, 0.06); }
+.ls-input:hover:not(:focus):not(:disabled) { border-color: var(--ls-line-strong); }
+.ls-input::placeholder { color: var(--ls-faint); }
+.ls-input:focus { border-color: var(--ls-accent); box-shadow: var(--ls-ring); }
+html.ls-light .ls-input:focus { background: #fff; }
+.ls-input:disabled { opacity: 0.6; }
+textarea.ls-input { resize: vertical; }
+.ls-pill { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--ls-red); color: #fff; font: 700 11px/18px var(--ls-font); text-align: center; }
+.ls-pill.inline { flex: none; }
+.ls-tab { padding: 5px 11px; border: 0; border-radius: 6px; background: none; color: var(--ls-muted); font-weight: 600; cursor: pointer; white-space: nowrap; transition: background var(--ls-fast), color var(--ls-fast), transform var(--ls-t1) var(--ls-ease-out); }
+.ls-tab:hover { background: var(--ls-hover); color: var(--ls-text); }
+.ls-tab:not(.add):active { transform: translateY(1px); }
+.ls-tab.on { background: var(--ls-active); color: var(--ls-strong); }
+.ls-tab:focus-visible { outline: none; box-shadow: inset var(--ls-ring); color: var(--ls-strong); }
+/* "Add friend" is a small green button (.ls-btn.green.small) until it's the open tab */
+.ls-tab.add { background: var(--ls-green-face); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 2px 0 var(--ls-green-lip); transition: filter var(--ls-fast), transform 0.08s, box-shadow 0.08s; }
+.ls-tab.add:hover { filter: brightness(1.1); }
+.ls-tab.add:active { transform: translateY(2px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 0 var(--ls-green-lip); }
+.ls-tab.add:focus-visible { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 2px 0 var(--ls-green-lip), var(--ls-ring); }
+.ls-tab.add.on { background: none; color: var(--ls-green2); box-shadow: none; filter: none; transform: none; }
+html.ls-light .ls-tab.add.on { color: var(--ls-ok); }
+.ls-seg { display: flex; flex-wrap: wrap; gap: 4px; }
+.ls-seg-btn { padding: 7px 14px; border: 1px solid var(--ls-line); border-radius: 8px; background: var(--ls-bg); color: var(--ls-text); cursor: pointer; transition: background var(--ls-fast), border-color var(--ls-fast), color var(--ls-fast); }
+.ls-seg-btn:hover:not(.on) { border-color: var(--ls-line-strong); color: var(--ls-strong); }
+.ls-seg-btn:active { transform: translateY(1px); }
+.ls-seg-btn:focus-visible { outline: none; box-shadow: var(--ls-ring); }
+.ls-seg-btn.on { background: var(--ls-active); border-color: var(--ls-accent); color: var(--ls-strong); }
+.ls-sect { display: flex; align-items: center; gap: 6px; padding: 16px 8px 6px; color: var(--ls-muted); font: 700 11px var(--ls-font); text-transform: uppercase; letter-spacing: 0.06em; }
+.ls-sect-btn { margin-left: auto; display: inline-flex; border: 0; background: none; color: var(--ls-muted); cursor: pointer; padding: 2px; border-radius: 4px; transition: color var(--ls-t1), background var(--ls-t1), transform var(--ls-t1) var(--ls-ease-out); }
+.ls-sect-btn:hover { color: var(--ls-strong); background: var(--ls-hover); }
+.ls-sect-btn:active { transform: scale(0.9); }
+/* ---- shared patterns (v2, polish5/DESIGN.md): one card, one section title, one count, one kicker ---- */
+/* the card: a raised panel lit along its top edge (the launcher's .lx-card and .lx-group are the same recipe) */
+.ls-card { position: relative; padding: 16px 18px; border: 1px solid var(--ls-line); border-radius: var(--ls-r-lg); background: var(--ls-card); box-shadow: var(--ls-edge), var(--ls-e1); }
+html.ls-light .ls-card { background: var(--ls-panel); box-shadow: var(--ls-e1); }
+/* a card you can click lifts toward you and presses back in (transform only) */
+.ls-card.ls-click { transition: transform var(--ls-t2) var(--ls-ease-out), border-color var(--ls-t2); }
+.ls-card.ls-click:hover { transform: translateY(-2px); border-color: var(--ls-line-strong); }
+.ls-card.ls-click:active { transform: translateY(0) scale(0.99); transition-duration: 0.06s; }
+/* the section title: a strong heading, then a count, then actions pushed right (.ls-title-act) */
+.ls-title { display: flex; align-items: center; gap: 10px; min-height: 28px; margin: 0 0 14px; color: var(--ls-strong); font-size: 17px; font-weight: 750; letter-spacing: -0.015em; line-height: 1.25; }
+.ls-title-act { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+.ls-count { display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 7px; border-radius: var(--ls-r-pill); background: var(--ls-panel3); color: var(--ls-text); font-size: 11.5px; font-weight: 750; font-variant-numeric: tabular-nums; letter-spacing: 0; }
+html.ls-light .ls-count { background: #dce3eb; color: #4f5d6b; }
+/* small capitals over a title ("CONTINUE PLAYING") */
+.ls-kicker { font-size: 11.5px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ls-accent); }
+/* numbers that change or line up (stats, counts, timers) */
+.ls-num { font-variant-numeric: tabular-nums; }
+/* the logo (S.logo) inside something with its own face (the social rail's home button): just the glyph, in that thing's colour */
+.ls-home-icon .ls-logo-tile { display: none; }
+.ls-home-icon .ls-logo-glyph { fill: currentColor; stroke: currentColor; }
+@media (prefers-reduced-motion: reduce) { .ls-card.ls-click, .ls-btn, .ls-btn::before, .ls-icon, .ls-round, .ls-x { transition: none; } .ls-card.ls-click:hover, .ls-btn:hover:not(:disabled) { transform: none; } .ls-check > input[type="checkbox"]:checked::after { animation: none; } }
+
+/* avatars */
+.ls-av { position: relative; flex: none; border-radius: 50%; }
+.ls-av img, .ls-av-letter { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 700; }
+.ls-av.speaking img, .ls-av.speaking .ls-av-letter { box-shadow: 0 0 0 2px var(--ls-panel), 0 0 0 4px var(--ls-green2); }
+/* (an avatar whose ring follows the voice in place (data-vspeak) fades it instead of blinking it:
+   the ring is a layer under the status dot that only changes its opacity) */
+.ls-av[data-vspeak]::after { content: ""; position: absolute; inset: 0; border-radius: 50%; pointer-events: none; opacity: 0; transition: opacity 0.12s ease-out;
+  box-shadow: 0 0 0 2px var(--ls-panel), 0 0 0 4px var(--ls-green2); }
+.ls-av[data-vspeak].speaking::after { opacity: 1; }
+.ls-av[data-vspeak].speaking img, .ls-av[data-vspeak].speaking .ls-av-letter { box-shadow: none; }
+.ls-av[data-vspeak] > .ls-dot { z-index: 1; }
+/* Status indicators (ui.js statusDot): a shape as well as a colour, so they read without colour too:
+   online a dot, away a crescent moon, do not disturb a dot with a bar, offline (and invisible) a ring.
+   ui.js sizes each in whole pixels for its avatar. The ring around it is the colour of what it sits on
+   (--ls-dot-ring), and the shape's cut-outs show that same colour, so it looks cut out of the avatar. */
+:root { --ls-st-online: #4cb944; --ls-st-away: var(--ls-yellow); --ls-st-dnd: var(--ls-red); --ls-st-off: #7d8792; }
+html.ls-light { --ls-st-online: #3ea736; --ls-st-away: #d9a21f; --ls-st-off: #8a939d; }
+.ls-dot { --ls-dot-ring: var(--ls-panel); --dot-c: var(--ls-st-off); position: absolute; right: -2px; bottom: -2px; width: 16px; height: 16px; box-sizing: border-box;
+  border-radius: 50%; border: 3px solid var(--ls-dot-ring); background: var(--ls-dot-ring); }
+.ls-dot::before, .ls-dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--dot-c); }
+.ls-dot::after { display: none; }
+.ls-dot.static { position: relative; right: auto; bottom: auto; display: inline-block; flex: none; width: 10px; height: 10px; border: 0; background: none; margin-top: 4px; }
+.ls-online { --dot-c: var(--ls-st-online); }
+.ls-away { --dot-c: var(--ls-st-away); }
+.ls-dnd { --dot-c: var(--ls-st-dnd); }
+.ls-offline, .ls-invisible { --dot-c: var(--ls-st-off); }
+/* the shapes (masks scale with the dot; the 1px soft edge keeps them crisp at every size) */
+.ls-away::before, .ls-dot[data-was="away"]::after {
+  -webkit-mask: radial-gradient(circle at 22% 22%, transparent calc(36% - 0.5px), #000 calc(36% + 0.5px));
+  mask: radial-gradient(circle at 22% 22%, transparent calc(36% - 0.5px), #000 calc(36% + 0.5px)); }
+.ls-dnd::before, .ls-dot[data-was="dnd"]::after {
+  -webkit-mask: linear-gradient(#000 0 0) center / 62% 26% no-repeat, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) center / 62% 26% no-repeat, linear-gradient(#000 0 0); mask-composite: exclude; }
+.ls-offline::before, .ls-invisible::before, .ls-dot[data-was="offline"]::after, .ls-dot[data-was="invisible"]::after {
+  -webkit-mask: radial-gradient(circle closest-side, transparent calc(50% - 0.5px), #000 calc(50% + 0.5px));
+  mask: radial-gradient(circle closest-side, transparent calc(50% - 0.5px), #000 calc(50% + 0.5px)); }
+.ls-dot[data-was="online"]::after { background: var(--ls-st-online); }
+.ls-dot[data-was="away"]::after { background: var(--ls-st-away); }
+.ls-dot[data-was="dnd"]::after { background: var(--ls-st-dnd); }
+.ls-dot[data-was="offline"]::after, .ls-dot[data-was="invisible"]::after { background: var(--ls-st-off); }
+/* A status that changed swaps once (ui.js dotSwap; a redraw part-way carries on via --dot-delay):
+   the old shape shrinks away over the new one popping in. Transform and opacity only. */
+.ls-dot.swap::before { animation: ls-dot-in 0.32s var(--ls-spring) both; animation-delay: var(--dot-delay, 0ms); }
+.ls-dot.swap[data-was]::after { display: block; animation: ls-dot-out 0.2s var(--ls-ease-in) both; animation-delay: var(--dot-delay, 0ms); }
+@keyframes ls-dot-in { from { opacity: 0; transform: scale(0.35); } }
+@keyframes ls-dot-out { to { opacity: 0; transform: scale(0.4); } }
+@media (prefers-reduced-motion: reduce) { .ls-dot.swap::before { animation: none; } .ls-dot.swap[data-was]::after { display: none; } }
+.ls-sicon { flex: none; border-radius: 30%; object-fit: cover; display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 700; font-size: 15px; }
+/* A status dot's ring is the colour of what it sits on, so it reads as cut out of the avatar
+   (the lists are a shade darker than the chat, and a row's tint changes it again). */
+.ls-dot { transition: border-color 0.1s, background-color 0.1s; }
+.ls-side .ls-dot, .ls-members .ls-dot { --ls-dot-ring: var(--ls-bg2); }
+.ls-side-row:hover .ls-dot, .ls-member:hover .ls-dot { --ls-dot-ring: color-mix(in srgb, var(--ls-accent) 7%, var(--ls-bg2)); }
+.ls-side-row.on .ls-dot { --ls-dot-ring: color-mix(in srgb, var(--ls-accent) 15%, var(--ls-bg2)); }
+.ls-friend-row.ls-click:hover .ls-dot { --ls-dot-ring: color-mix(in srgb, var(--ls-accent) 7%, var(--ls-panel)); }
+.ls-user-panel .ls-dot { --ls-dot-ring: var(--ls-bg); }
+.ls-activity-card .ls-dot { --ls-dot-ring: #151c26; }
+html.ls-light .ls-activity-card .ls-dot { --ls-dot-ring: var(--ls-panel); }
+.ls-pop .ls-profile-av .ls-dot { --ls-dot-ring: var(--ls-panel); }
+.ls-note-preview .ls-dot { --ls-dot-ring: var(--ls-bg2); }
+/* (the launcher's profile page sets the ring's border colour in launcher.css; the cut-outs match it here) */
+.lx-profile-av > .ls-av > .ls-dot { --ls-dot-ring: #141c26; }
+html.ls-light .lx-profile-av > .ls-av > .ls-dot { --ls-dot-ring: #fff; }
+/* a group's two faces: the front one is cut out of the back one by a ring of what it sits on */
+.ls-av-group { --ls-av-ring: var(--ls-panel); }
+.ls-av-group > .ls-av { position: absolute; left: 0; top: 0; }
+.ls-av-group > .ls-av + .ls-av { left: auto; top: auto; right: 0; bottom: 0; box-shadow: 0 0 0 2px var(--ls-av-ring); }
+.ls-side .ls-av-group { --ls-av-ring: var(--ls-bg2); }
+.ls-side-row:hover .ls-av-group { --ls-av-ring: color-mix(in srgb, var(--ls-accent) 7%, var(--ls-bg2)); }
+.ls-side-row.on .ls-av-group { --ls-av-ring: color-mix(in srgb, var(--ls-accent) 15%, var(--ls-bg2)); }
+.ls-chat-start > .ls-av-group > .ls-av + .ls-av { box-shadow: 0 0 0 4px var(--ls-av-ring); }
+.ls-user-who:hover .ls-dot { --ls-dot-ring: color-mix(in srgb, var(--ls-accent) 7%, var(--ls-bg)); }
+
+/* keyboard: rows and list items (role=button) ring inside themselves, server icons around the icon */
+:is(.ls-side-row, .ls-member, .ls-voice-member, .ls-sect.ls-cat, .ls-side-head, .ls-user-who):focus-visible { outline-offset: -2px; }
+.ls-rail-item:focus-visible { outline: none; }
+.ls-rail-item:focus-visible > .ls-sicon, .ls-rail-item:focus-visible .ls-home-icon { border-radius: 30%; box-shadow: 0 0 0 2px var(--ls-bg), 0 0 0 4px var(--ls-accent); }
+
+/* layout */
+.ls-social { container-type: inline-size; display: grid; grid-template-columns: 72px 240px minmax(0, 1fr) 240px; height: 100%; min-height: 0;
+  background: var(--ls-panel); position: relative; overflow: hidden; font-size: 14.5px; line-height: 1.4; }
+.ls-social.no-members { grid-template-columns: 72px 240px minmax(0, 1fr); }
+.ls-social.no-members .ls-members { display: none; }
+.ls-rail { position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 0; background: var(--ls-bg); overflow-y: auto; scrollbar-width: none; }
+.ls-rail-item { position: relative; cursor: pointer; display: flex; }
+.ls-rail-item > .ls-sicon, .ls-home-icon { width: 44px; height: 44px; border-radius: 50%; transition: border-radius 0.2s var(--ls-ease), background 0.15s, transform 0.12s var(--ls-ease); }
+.ls-rail-item:active > .ls-sicon, .ls-rail-item:active .ls-home-icon { transform: translateY(1px) scale(0.97); }
+.ls-rail-item:hover > .ls-sicon, .ls-rail-item.on > .ls-sicon, .ls-rail-item:hover .ls-home-icon, .ls-rail-item.on .ls-home-icon { border-radius: 30%; }
+.ls-home-icon { display: flex; align-items: center; justify-content: center; background: var(--ls-panel2); color: var(--ls-accent); }
+.ls-rail-item:hover .ls-home-icon { background: linear-gradient(135deg, #2a3a4f, #1b2634); }
+.ls-rail-item.on:not(.ls-rail-add) .ls-home-icon { background: var(--ls-blue); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 4px 12px rgba(21, 119, 208, 0.35); }
+html.ls-light .ls-rail-item:hover:not(.on) .ls-home-icon { background: var(--ls-panel3); }
+.ls-rail-item > .ls-sicon { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
+.ls-rail-item:hover > .ls-sicon, .ls-rail-item.on > .ls-sicon { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 4px 12px rgba(0, 0, 0, 0.35); }
+.ls-rail-add .ls-home-icon { color: var(--ls-green2); }
+.ls-rail-add:hover .ls-home-icon { background: var(--ls-green); color: #fff; }
+.ls-rail-item::before { content: ""; position: absolute; left: -14px; top: 50%; width: 4px; height: 0; border-radius: 0 4px 4px 0; background: var(--ls-strong); transform: translateY(-50%); transition: height 0.15s; }
+.ls-rail-item.unread::before { height: 8px; }
+.ls-rail-item:hover::before { height: 20px; }
+.ls-rail-item.on::before { height: 36px; }
+.ls-rail-item .ls-pill { position: absolute; right: -4px; bottom: -4px; border: 3px solid var(--ls-bg); height: 22px; line-height: 16px; border-radius: 11px; }
+/* a count that changed bounces once (ui.js bouncePills adds .pop only then, never on a redraw) */
+.ls-pill.pop { animation: ls-bounce 0.42s var(--ls-ease-out) backwards; }
+@keyframes ls-bounce { 0% { opacity: 0.4; transform: scale(0.55); } 45% { opacity: 1; transform: scale(1.18); } 72% { transform: scale(0.94); } 100% { transform: none; } }
+/* the selected server's notch: one marker that slides between icons (ui.js slideMark) */
+.ls-mark { position: absolute; pointer-events: none; }
+.ls-mark-rail { left: 0; z-index: 1; width: 4px; border-radius: 0 4px 4px 0; background: var(--ls-strong); }
+.ls-rail.has-mark > .ls-rail-item.on::before { opacity: 0; }
+.ls-pill { box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); font-variant-numeric: tabular-nums; }
+.ls-rail-sep { width: 32px; height: 2px; border-radius: 1px; background: var(--ls-line); flex: none; }
+.ls-rail-add::before { display: none; }
+/* a rail icon's name, beside it with a little pointer (the rail scrolls, so it's a floating tooltip, see railTip) */
+.ls-tip.side { padding: 7px 12px; font-size: 13.5px; font-weight: 650; white-space: nowrap; animation: ls-tip-side 0.12s var(--ls-ease); }
+.ls-tip.side::before { content: ""; position: absolute; left: -5px; top: 50%; width: 8px; height: 8px; margin-top: -4px; background: inherit; border: solid; border-color: inherit; border-width: 0 0 1px 1px; transform: rotate(45deg); }
+@keyframes ls-tip-side { from { opacity: 0; transform: translateX(-4px); } }
+
+.ls-side { display: flex; flex-direction: column; min-height: 0; background: var(--ls-bg2); }
+.ls-side-head { display: flex; align-items: center; gap: 8px; height: 52px; flex: none; padding: 0 14px; border-bottom: 1px solid var(--ls-line); color: var(--ls-strong); box-shadow: 0 1px 0 rgba(0, 0, 0, 0.25); font-size: 15px; }
+.ls-side-head.ls-click:hover { background: var(--ls-hover); }
+/* "Find or start a conversation": a slim well across the DM list's header */
+.ls-side-head.ls-find-head { padding: 0 10px; }
+.ls-find { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 10px; border-radius: var(--ls-r-sm); background: var(--ls-bg); color: var(--ls-faint);
+  box-shadow: inset 0 0 0 1px var(--ls-line); cursor: text; transition: box-shadow var(--ls-t1), color var(--ls-t1); }
+.ls-find:hover { box-shadow: inset 0 0 0 1px var(--ls-line-strong); }
+.ls-find:focus-within { color: var(--ls-accent); box-shadow: inset 0 0 0 1px var(--ls-accent), 0 0 0 3px rgba(102, 192, 244, 0.12); }
+.ls-find-input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: none; color: var(--ls-strong); font: 500 13px var(--ls-font); outline: none; }
+.ls-find-input::placeholder { color: var(--ls-faint); }
+html.ls-light .ls-find { background: var(--ls-panel); }
+html.ls-light .ls-find:focus-within { box-shadow: inset 0 0 0 1px var(--ls-accent), 0 0 0 3px rgba(23, 105, 170, 0.12); }
+.ls-side-list { position: relative; flex: 1; overflow-y: auto; padding: 8px; }
+/* the selected row's highlight is one marker under the rows that slides between them (ui.js slideMark) */
+.ls-mark-side { border-radius: 7px; background: var(--ls-active); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04); }
+.ls-side-list.has-mark .ls-side-row.on { background: transparent; box-shadow: none; }
+.ls-side-row { position: relative; display: flex; align-items: center; gap: 10px; padding: 6px 8px; margin: 1px 0; border-radius: 7px; color: var(--ls-muted); cursor: pointer; min-height: 36px; transition: background 0.1s, color 0.1s, transform 0.06s; }
+.ls-side-row:hover { background: var(--ls-hover); color: var(--ls-text); }
+.ls-side-row:active:not(.ls-drag-src) { transform: translateY(1px); }
+.ls-side-row.on { background: var(--ls-active); color: var(--ls-strong); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04); }
+.ls-side-row.on .ls-side-icon { color: var(--ls-strong); }
+.ls-side-row.unread { color: var(--ls-strong); font-weight: 600; }
+/* a channel with unread messages gets the white notch on the left, like the server rail */
+.ls-side-row.ls-chan.unread:not(.on)::before { content: ""; position: absolute; left: -8px; top: 50%; width: 4px; height: 8px; margin-top: -4px; border-radius: 0 4px 4px 0; background: var(--ls-strong); }
+.ls-side-row.ls-dm .ls-sub { font-weight: 400; }
+.ls-side-row.danger { color: var(--ls-red); }
+.ls-side-row.ls-dm { min-height: 42px; }
+.ls-side-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; color: var(--ls-muted); }
+.ls-side-note { padding: 10px 8px; color: var(--ls-muted); font-size: 13px; }
+/* (faded rather than removed, so Tab reaches it, and always shown on touch screens) */
+.ls-row-gear { display: inline-flex; opacity: 0; border: 0; background: none; color: var(--ls-muted); cursor: pointer; padding: 2px; border-radius: 4px; transition: opacity 0.1s, color 0.1s; }
+.ls-side-row:hover .ls-row-gear, .ls-side-row.on .ls-row-gear, .ls-side-row:focus-within .ls-row-gear { opacity: 1; }
+@media (hover: none) { .ls-row-gear { opacity: 1; } }
+.ls-row-gear:hover { color: var(--ls-strong); }
+.ls-voice-member { display: flex; align-items: center; gap: 8px; padding: 3px 8px 3px 34px; border-radius: 7px; color: var(--ls-muted); cursor: pointer; font-size: 13.5px; transition: background 0.1s, color 0.1s; }
+.ls-voice-member:hover { background: var(--ls-hover); color: var(--ls-text); }
+.ls-ic { display: inline-flex; color: var(--ls-muted); }
+.ls-ic.red { color: var(--ls-red); }
+.ls-crown { display: inline-flex; margin-left: 5px; color: #f0b232; vertical-align: -1px; }
+.ls-pinned-ic { display: inline-flex; color: var(--ls-yellow); }
+
+/* You (and the call you're in, just above): one raised card floating at the foot of the list */
+.ls-user-panel { position: relative; flex: none; display: flex; align-items: center; gap: 0; margin: 2px 6px 6px; padding: 5px 4px 5px 5px; border-radius: var(--ls-r-lg); background: var(--ls-bg); border: 1px solid var(--ls-line);
+  box-shadow: var(--ls-edge), var(--ls-e1); }
+html.ls-light .ls-user-panel { background: var(--ls-panel); }
+html.ls-light .ls-user-panel .ls-dot { --ls-dot-ring: var(--ls-panel); }
+html.ls-light .ls-user-who:hover .ls-dot { --ls-dot-ring: color-mix(in srgb, var(--ls-accent) 7%, var(--ls-panel)); }
+.ls-user-panel .ls-icon { width: 30px; height: 32px; }
+.ls-user-who { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 3px 4px 3px 3px; border-radius: 8px; line-height: 1.25; }
+.ls-user-who:hover { background: var(--ls-hover); }
+.ls-menu { position: absolute; z-index: 20; min-width: 240px; padding: 6px; background: var(--ls-bg); border: 1px solid var(--ls-line); border-radius: 12px; box-shadow: var(--ls-e3), var(--ls-edge); }
+.ls-menu.static { position: static; box-shadow: none; border: 0; padding: 0; background: none; }
+.ls-status-menu { left: 8px; bottom: 100%; margin-bottom: 6px; width: 288px; max-width: calc(100vw - 24px); }
+/* (it rises in once when it opens: ui.js adds .ls-menu-in only then, never on a redraw) */
+.ls-status-menu.ls-menu-in { animation: ls-menu-up 0.16s var(--ls-ease) both; }
+@keyframes ls-menu-up { from { opacity: 0; transform: translateY(4px); } }
+html.ls-light .ls-status-menu { background: var(--ls-panel); }
+/* each status: its dot on the title's line, the current one ticked */
+.ls-status-menu .ls-menu-item { align-items: flex-start; }
+.ls-status-menu .ls-dot.static { margin-top: 0; }
+.ls-sp-shape { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 18px; height: 19px; }
+.ls-sp-label { font-weight: 600; }
+.ls-sp-item .ls-sub { font-size: 12px; }
+.ls-sp-sep { height: 1px; margin: 6px 6px; background: var(--ls-line); }
+.ls-sp-foot { padding: 6px 10px 3px; font-size: 11.5px; line-height: 1.35; color: var(--ls-faint); }
+/* the custom status, on top: a dashed "add" button, or the one that's set with its clear (x) */
+.ls-sp-note { display: flex; align-items: center; gap: 2px; }
+.ls-sp-note-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 7px 10px; border: 1px dashed var(--ls-line-strong); border-radius: 9px;
+  background: none; color: var(--ls-text); font: inherit; font-weight: 500; text-align: left; cursor: pointer; transition: background var(--ls-t1), border-color var(--ls-t1), color var(--ls-t1); }
+.ls-sp-note.set .ls-sp-note-main { border: 1px solid var(--ls-line-soft); background: var(--ls-raised); }
+.ls-sp-note-main:hover, .ls-sp-note-main:focus-visible { outline: none; border-color: var(--ls-accent); color: var(--ls-strong); background: var(--ls-hover); }
+.ls-sp-note-ic { display: inline-flex; flex: none; color: var(--ls-muted); }
+.ls-sp-note-main:hover .ls-sp-note-ic { color: var(--ls-accent); }
+.ls-sp-note-words { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.ls-sp-note-text { color: var(--ls-strong); font-weight: 600; }
+.ls-sp-note-when { font-size: 11.5px; }
+.ls-sp-note-x { margin-left: 2px; }
+.ls-status-menu .ls-menu-item.on:not(:hover):not(:focus-visible) { background: var(--ls-active); color: var(--ls-strong); }
+.ls-menu-check { display: inline-flex; margin-top: 2px; }
+.ls-menu-check .ls-svg { color: var(--ls-accent); }
+.ls-menu-item { display: flex; gap: 10px; align-items: center; width: 100%; min-height: 34px; padding: 7px 10px; border: 0; border-radius: 7px; background: none; color: var(--ls-text); font-weight: 500; text-align: left; cursor: pointer; transition: background 0.08s, color 0.08s; }
+/* (v2) the lit row is the accent face, lit along its top like a button */
+.ls-menu-item:is(:hover, :focus-visible):not(.danger) { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16); }
+.ls-menu-item .ls-svg { color: var(--ls-muted); }
+.ls-menu-item:hover .ls-svg { color: inherit; }
+.ls-menu-item.accent { color: var(--ls-accent); }
+.ls-menu-item:hover, .ls-menu-item:focus-visible { outline: none; background: var(--ls-accent2); color: #fff; }
+.ls-menu-item:hover .ls-sub, .ls-menu-item:focus-visible .ls-sub { color: #e8f2ff; }
+.ls-menu-item:focus-visible .ls-svg { color: inherit; }
+.ls-menu-item.danger { color: var(--ls-red); }
+.ls-menu-item.danger:hover, .ls-menu-item.danger:focus-visible { background: var(--ls-red); color: #fff; }
+
+.ls-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--ls-panel); }
+/* (when the Friends tabs don't fit, on a phone, a tablet or in the in-game window, the head swipes sideways like the launcher's tab bar) */
+.ls-main-head { display: flex; align-items: center; gap: 8px; height: 52px; flex: none; padding: 0 12px 0 16px; border-bottom: 1px solid var(--ls-line); color: var(--ls-strong); overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: none; overscroll-behavior-x: contain; box-shadow: 0 1px 0 rgba(0, 0, 0, 0.25); font-size: 15px; z-index: 1; }
+.ls-main-head::-webkit-scrollbar { display: none; }
+.ls-main-head > .ls-tab { flex: none; }
+/* (on white the dark under-line of the headers reads as a hard rule: a faint one instead) */
+html.ls-light :is(.ls-main-head, .ls-side-head) { box-shadow: 0 1px 2px rgba(20, 30, 45, 0.05); }
+/* requests waiting, on the Pending tab */
+.ls-tab .ls-pill { display: inline-block; margin: -2px -3px 0 7px; vertical-align: 1px; }
+.ls-head-sep { width: 1px; height: 24px; background: var(--ls-line); margin: 0 6px; flex: none; }
+/* a long name gives way (with an ellipsis) before the header's buttons do */
+.ls-head-name { flex: 0 1 auto; min-width: 0; letter-spacing: -0.01em; }
+.ls-head-sub { flex: none; }
+.ls-main-head > .ls-av { margin-right: 2px; }
+.ls-main-head .ls-skel-line.ls-head-skel { flex: none; width: 150px; height: 13px; margin: 0; }
+.ls-drawer-btn { display: none; }
+.ls-main-body { flex: 1; min-height: 0; overflow-y: auto; }
+.ls-err { display: flex; gap: 10px; align-items: center; margin: 6px 12px; padding: 7px 8px 7px 8px; border-radius: var(--ls-r-md); background: var(--ls-bad-bg); color: var(--ls-bad); font-size: 13.5px; font-weight: 550;
+  box-shadow: inset 0 0 0 1px rgba(217, 68, 63, 0.25); }
+.ls-err-ic { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: var(--ls-r-sm); background: rgba(217, 68, 63, 0.18); }
+.ls-err .ls-x { width: 26px; height: 26px; color: inherit; }
+.ls-main > .ls-err { margin: -6px 16px 14px; }
+html.ls-light .ls-err, html.ls-light .ls-form-err { color: #c0302b; }
+
+.ls-friends { display: flex; min-height: 0; }
+/* a column, so an empty tab's message sits in the middle of the space rather than at the top */
+.ls-friend-list { display: flex; flex-direction: column; padding: 8px 20px 20px; overflow-y: auto; }
+.ls-friend-list > .ls-empty-state { margin: auto; padding-bottom: 12vh; }
+.ls-friend-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-top: 1px solid var(--ls-line); border-radius: 10px; transition: background 0.1s, border-color 0.1s, transform 0.06s; }
+.ls-friend-row.ls-click:active:not(:has(button:active)) { transform: translateY(1px); }
+.ls-friend-row + .ls-friend-row.ls-click:hover, .ls-friend-row.ls-click:hover + .ls-friend-row { border-top-color: transparent; }
+.ls-friend-row.ls-click:hover { background: var(--ls-hover); border-top-color: transparent; }
+.ls-friend-row .ls-round { visibility: visible; }
+.ls-friend-row.ls-click:hover .ls-round { background: var(--ls-bg); }
+html.ls-light .ls-friend-row.ls-click:hover .ls-round { background: var(--ls-panel); box-shadow: 0 1px 2px rgba(20, 30, 45, 0.12); }
+.ls-friend-row.ls-click:hover .ls-round:hover { background: var(--ls-panel3); color: var(--ls-strong); }
+.ls-friend-row.ls-click:hover .ls-round.ok:hover { background: var(--ls-green); color: #fff; }
+.ls-friend-row.ls-click:hover .ls-round.warn:hover { background: var(--ls-red); color: #fff; }
+.ls-round:active { transform: scale(0.94); }
+/* a request's Accept reads as the yes before it's hovered */
+.ls-friend-row .ls-round.ok:not(:hover) { color: var(--ls-green2); }
+html.ls-light .ls-friend-row .ls-round.ok:not(:hover) { color: var(--ls-ok); }
+.ls-friend-row .ls-name { font-size: 15px; }
+.ls-add-friend { padding: 18px 0 24px; border-bottom: 1px solid var(--ls-line); }
+/* (the same heading as "Active Now" beside it and the section titles: 17px, 750) */
+.ls-add-friend h3 { margin: 0 0 4px; color: var(--ls-strong); font-size: 17px; font-weight: 750; letter-spacing: -0.015em; }
+.ls-add-friend > .ls-sub { margin: 0; font-size: 13.5px; }
+/* too narrow for both on one line (phones): the button goes under the name */
+@container (max-width: 560px) {
+  .ls-add-row { flex-wrap: wrap; padding: 6px; }
+  .ls-add-row .ls-btn { flex: 1 1 100%; }
+}
+/* one field with the button inside it, like the friend-code boxes in Discord and Steam */
+.ls-add-row { display: flex; align-items: center; gap: 8px; margin-top: 14px; padding: 6px 6px 6px 4px; border-radius: 10px; border: 1px solid var(--ls-line); background: var(--ls-bg);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.2); transition: border-color var(--ls-fast), box-shadow var(--ls-fast); }
+.ls-add-row:focus-within { border-color: var(--ls-accent); box-shadow: var(--ls-ring); }
+.ls-add-row .ls-input { border: 0; background: none; box-shadow: none; font-size: 15px; }
+.ls-add-row .ls-input:focus { box-shadow: none; }
+.ls-activity { width: 300px; flex: none; padding: 16px; border-left: 1px solid var(--ls-line); overflow-y: auto; }
+.ls-activity h3 { margin: 0 0 12px; color: var(--ls-strong); font-size: 17px; font-weight: 750; letter-spacing: -0.015em; }
+.ls-activity-card { overflow: hidden; margin-bottom: 12px; border-radius: var(--ls-r-lg); background: var(--ls-card); border: 1px solid var(--ls-line); box-shadow: var(--ls-edge), var(--ls-e1);
+  transition: border-color var(--ls-t1), transform var(--ls-t2) var(--ls-ease-out); }
+/* (a card rises in once, when that friend starts the game: ui.js adds .ls-act-in only then) */
+.ls-activity-card.ls-act-in { animation: ls-msg-in 0.26s var(--ls-ease) both; }
+.ls-activity-who .ls-pline.note, .ls-activity-who .ls-sub { margin-top: 1px; }
+.ls-activity-card > .ls-rp { margin: -2px 12px 12px; padding: 10px; border-radius: 10px; background: var(--ls-bg2); box-shadow: inset 0 0 0 1px var(--ls-line-soft); }
+html.ls-light .ls-activity-card > .ls-rp { background: var(--ls-panel2); }
+/* (the card recipe's hover: a 2px lift; the shadow steps up at once, it isn't animated) */
+.ls-activity-card.ls-click:hover { border-color: var(--ls-line-strong); transform: translateY(-2px); box-shadow: var(--ls-edge), var(--ls-e2); }
+.ls-activity-card.ls-click:active { transform: translateY(0); }
+/* the game's own banner art under a scrim, with what's being played on it */
+.ls-activity-banner { position: relative; display: flex; align-items: flex-end; height: 64px; padding: 8px 10px; background: linear-gradient(135deg, #22405e, #142333) center / cover no-repeat; }
+.ls-activity-banner::before { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(5, 8, 12, 0.05), rgba(5, 8, 12, 0.72)); }
+.ls-activity-game { position: relative; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; color: #fff; font-size: 12.5px; font-weight: 750; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ls-activity-game .ls-live-dot { color: #8be04a; }
+.ls-activity-who { padding: 10px 12px 12px; }
+.ls-activity-card > .ls-btn.wide { width: calc(100% - 24px); margin: -2px 12px 12px; }
+/* nothing being played: the empty-state pattern, small, on the column's card */
+.ls-empty-state.ls-activity-empty { max-width: none; padding: 26px 16px 22px; border-radius: var(--ls-r-lg); background: var(--ls-card); border: 1px solid var(--ls-line); box-shadow: var(--ls-edge), var(--ls-e1); }
+html.ls-light .ls-empty-state.ls-activity-empty { background: var(--ls-panel); box-shadow: var(--ls-e1); }
+.ls-activity-empty .ls-empty-art { width: 56px; height: 56px; margin-bottom: 6px; }
+.ls-activity-empty b { font-size: 15px; }
+.ls-playing { display: flex; align-items: center; gap: 6px; color: var(--ls-green2); font-weight: 600; }
+.ls-live-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 6px currentColor; }
+
+/* ---- presence (ui.js presenceLine / richPresence / gameIcon) ---- */
+/* a game's app icon (or its letter on a tile) */
+.ls-gicon { position: relative; display: inline-flex; flex: none; overflow: hidden; background: var(--ls-raised); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07); }
+.ls-gicon > img, .ls-gicon-letter { width: 100%; height: 100%; object-fit: cover; }
+.ls-gicon-letter { display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 750; line-height: 1; }
+/* the short line under a name: a custom status, or what they're doing; a game leads with its small icon */
+.ls-pline > .ls-gicon { vertical-align: -3px; margin-right: 5px; }
+.ls-pline.playing { color: color-mix(in srgb, var(--ls-ok) 78%, var(--ls-muted)); }
+.ls-pline.note .ls-note-text { color: var(--ls-text); }
+.ls-elapsed { font-variant-numeric: tabular-nums; }
+.ls-head-pres { display: block; min-width: 0; }
+.ls-head-pres > .ls-pline { font-size: 13px; }
+/* a friend row's game: its icon and how long, at the row's end */
+.ls-fr-game { display: inline-flex; flex: none; align-items: center; gap: 7px; height: 30px; padding: 0 10px 0 4px; border-radius: var(--ls-r-pill); background: var(--ls-raised);
+  box-shadow: inset 0 0 0 1px var(--ls-line-soft); color: var(--ls-muted); font-size: 12px; font-weight: 600; }
+.ls-fr-game > .ls-gicon { border-radius: 50% !important; }
+@media (max-width: 720px) { .ls-fr-game { display: none; } }
+/* rich presence: the game's icon, its name, where they are in it and for how long */
+.ls-rp-kicker { margin-bottom: 8px; color: var(--ls-muted); font: 700 11px var(--ls-font); text-transform: uppercase; letter-spacing: 0.06em; }
+.ls-rp-body { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.ls-rp-body > .ls-gicon { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07), 0 2px 8px rgba(0, 0, 0, 0.3); }
+.ls-rp-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; line-height: 1.3; }
+.ls-rp-game { color: var(--ls-strong); font-size: 14px; font-weight: 700; }
+.ls-rp-where { color: var(--ls-text); font-size: 12.5px; }
+.ls-rp-time { display: flex; align-items: center; gap: 4px; margin-top: 1px; color: var(--ls-ok); font-size: 12px; font-weight: 600; }
+.ls-rp-time > .ls-svg { flex: none; }
+.ls-rp-time > span:last-child { font-weight: 500; opacity: 0.85; }
+/* on a profile: the custom status as a bubble under the name, and the game in a well */
+.ls-profile-note { display: flex; align-items: flex-start; gap: 7px; width: fit-content; max-width: calc(100% - 32px); margin: 8px 16px 0; padding: 7px 11px; border-radius: 4px 12px 12px 12px;
+  background: var(--ls-raised); box-shadow: inset 0 0 0 1px var(--ls-line-soft); color: var(--ls-strong); font-size: 13.5px; line-height: 1.35; overflow-wrap: anywhere; }
+.ls-profile-note > .ls-svg { flex: none; margin-top: 2px; color: var(--ls-muted); }
+.ls-profile-rp { margin: 12px 16px 0; padding: 12px; border-radius: 10px; background: var(--ls-bg2); box-shadow: inset 0 0 0 1px var(--ls-line); }
+.ls-profile-col .ls-profile-rp { background: var(--ls-panel); }
+.ls-profile-rp + .ls-profile-extra { margin-top: 8px; }
+/* the custom status editor */
+.ls-note-form { gap: 14px; }
+.ls-note-preview { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--ls-bg2); box-shadow: inset 0 0 0 1px var(--ls-line); }
+.ls-note-preview .ls-name { color: var(--ls-strong); font-weight: 650; }
+.ls-note-text.empty { color: var(--ls-faint); font-style: italic; }
+.ls-note-label { display: flex; align-items: baseline; justify-content: space-between; }
+.ls-note-count { color: var(--ls-faint); font-weight: 600; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; }
+.ls-note-count.full { color: var(--ls-warn); }
+.ls-note-clear .ls-seg-btn { padding: 6px 11px; font-size: 13px; }
+.ls-modal-actions > .ls-grow { flex: 1; }
+
+/* "nothing here yet" */
+.ls-empty-state { display: flex; flex-direction: column; align-items: center; gap: 6px; max-width: 360px; margin: 0 auto; padding: 48px 20px; text-align: center; line-height: 1.45; }
+.ls-main > .ls-empty-state { flex: 1; justify-content: center; }
+.ls-empty-state b { color: var(--ls-strong); font-size: 16px; }
+.ls-empty-state .ls-btn { margin-top: 10px; }
+.ls-empty-art { display: grid; place-items: center; width: 72px; height: 72px; margin-bottom: 8px; border-radius: 50%; color: var(--ls-accent);
+  background: radial-gradient(circle at 30% 25%, rgba(102, 192, 244, 0.22), rgba(102, 192, 244, 0.06) 70%); box-shadow: inset 0 0 0 1px rgba(102, 192, 244, 0.18); }
+/* a load that failed: the same shape, red-tinted, with a grey Try again */
+.ls-empty-state.ls-fail { margin: auto; }
+.ls-fail .ls-empty-art { color: var(--ls-bad); background: var(--ls-bad-bg); box-shadow: inset 0 0 0 1px rgba(217, 68, 63, 0.25); }
+.ls-fail .ls-sub { max-width: 300px; overflow-wrap: anywhere; }
+
+/* drag to reorder */
+.ls-social [data-drag], .ls-role-list [data-drag] { position: relative; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.ls-sect.ls-cat { border-radius: 4px; transition: color 0.1s; }
+.ls-sect.ls-cat:hover { color: var(--ls-text); }
+/* a category folding or opening turns its chevron into place (once: ui.js); the rows below glide */
+.ls-chev { display: inline-flex; }
+.ls-chev-open { animation: ls-chev-open 0.22s var(--ls-ease-out) backwards; }
+.ls-chev-fold { animation: ls-chev-fold 0.22s var(--ls-ease-out) backwards; }
+@keyframes ls-chev-open { from { transform: rotate(-90deg); } }
+@keyframes ls-chev-fold { from { transform: rotate(90deg); } }
+.ls-drag-src { z-index: 6; pointer-events: none; transition: none !important; }
+.ls-side-row.ls-drag-src, .ls-sect.ls-drag-src, .ls-role-row.ls-drag-src { background: var(--ls-panel3) !important; color: var(--ls-strong); box-shadow: var(--ls-shadow); opacity: 0.88; margin-left: 6px; margin-right: -6px; }
+.ls-rail-item.ls-drag-src > .ls-sicon { border-radius: 30%; box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55); transform: scale(1.06); }
+.ls-rail-item.ls-drag-src::before { height: 0 !important; }
+.ls-sorting .ls-side-row:not(.ls-drag-src):hover { background: none; }
+/* The line sits above the row being dragged, so it shows even under it. */
+.ls-drop-before::after, .ls-drop-after::after { content: ""; position: absolute; z-index: 7; left: 4px; right: 4px; height: 2px; border-radius: 2px; background: var(--ls-accent); box-shadow: 0 0 8px var(--ls-accent); pointer-events: none; }
+.ls-drop-before::after { top: -2px; }
+.ls-drop-after::after { bottom: -2px; }
+.ls-rail-item.ls-drop-before::after, .ls-rail-item.ls-drop-after::after { left: -4px; right: -4px; }
+.ls-rail-item.ls-drop-before::after { top: -5px; }
+.ls-rail-item.ls-drop-after::after { bottom: -5px; }
+.ls-drop-into { background: var(--ls-active); color: var(--ls-strong); box-shadow: inset 0 0 0 1px var(--ls-accent); }
+.ls-fold-all .ls-chan, .ls-fold-all .ls-voice-member { display: none; }
+html.ls-dragging, html.ls-dragging * { cursor: grabbing !important; }
+.ls-grip { display: inline-flex; margin: 0 -4px 0 -2px; color: var(--ls-muted); opacity: 0.35; cursor: grab; transition: opacity 0.1s; }
+.ls-role-row:hover .ls-grip { opacity: 1; }
+.ls-role-move { opacity: 0; transition: opacity 0.1s; }
+.ls-role-row:hover .ls-role-move, .ls-role-move:focus-visible { opacity: 1; }
+@media (hover: none) { .ls-role-move { opacity: 1; } }
+
+/* chat */
+/* (never a sideways scrollbar: a row rising or a reaction popping stays inside; the rises are
+   kept within the list's 10px bottom padding, so they don't add a vertical one either) */
+.ls-msgs { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 0 0 10px; display: flex; flex-direction: column; }
+.ls-msgs::-webkit-scrollbar, .ls-side-list::-webkit-scrollbar, .ls-members::-webkit-scrollbar, .ls-main-body::-webkit-scrollbar, .ls-friend-list::-webkit-scrollbar { width: 10px; }
+.ls-msgs::-webkit-scrollbar-thumb, .ls-side-list::-webkit-scrollbar-thumb, .ls-members::-webkit-scrollbar-thumb, .ls-main-body::-webkit-scrollbar-thumb, .ls-friend-list::-webkit-scrollbar-thumb { background: var(--ls-panel3); border-radius: 5px; border: 2px solid transparent; background-clip: padding-box; }
+.ls-chat-start { margin-top: auto; padding: 24px 18px 8px; }
+.ls-chat-start > .ls-av, .ls-chat-badge { margin-bottom: 12px; }
+.ls-chat-badge { display: grid; place-items: center; width: 68px; height: 68px; border-radius: 50%; color: var(--ls-strong); background: linear-gradient(145deg, var(--ls-panel3), var(--ls-panel2));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 6px 18px rgba(0, 0, 0, 0.25); }
+.ls-chat-start h2 { margin: 0 0 4px; color: var(--ls-strong); font-size: 28px; font-weight: 800; letter-spacing: var(--ls-track-tight); line-height: 1.2; overflow-wrap: anywhere; }
+.ls-chat-start > p { margin: 0; font-size: 15px; line-height: 1.45; }
+.ls-more { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: auto; padding: 14px 10px 6px; color: var(--ls-muted); font-size: 12.5px; font-weight: 600; }
+.ls-spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--ls-line); border-top-color: var(--ls-accent); animation: ls-spin 0.8s linear infinite; }
+@keyframes ls-spin { to { transform: rotate(360deg); } }
+/* loading: message-shaped placeholders instead of a word */
+.ls-skel-list { margin-top: auto; padding: 8px 18px 6px; display: flex; flex-direction: column; gap: 20px; }
+.ls-skel-msg { display: flex; gap: 16px; align-items: flex-start; }
+.ls-skel-av, .ls-skel-line { display: block; background: linear-gradient(90deg, var(--ls-panel2) 0%, var(--ls-panel3) 45%, var(--ls-panel2) 90%) 0 0 / 300% 100%; animation: ls-shimmer 1.4s ease-in-out infinite; }
+.ls-skel-av { flex: none; width: 40px; height: 40px; border-radius: 50%; }
+.ls-skel-line { height: 12px; margin: 5px 0 9px; border-radius: 6px; width: 72%; }
+.ls-skel-line.short { width: 22%; height: 11px; margin-top: 3px; }
+.ls-skel-msg:nth-child(2n) .ls-skel-line:not(.short) { width: 46%; }
+.ls-skel-msg:nth-child(3n) .ls-skel-line:not(.short) { width: 84%; }
+@keyframes ls-shimmer { from { background-position: 100% 0; } to { background-position: -50% 0; } }
+/* list rows (the DM list while signing in, a server's channels while it loads) */
+.ls-skel-row { display: flex; align-items: center; gap: 10px; height: 42px; padding: 0 8px; margin: 1px 0; }
+.ls-skel-row .ls-skel-av { width: 32px; height: 32px; }
+.ls-skel-row .ls-skel-line { flex: none; width: 60%; height: 11px; margin: 0; }
+.ls-skel-row.chan { height: 34px; }
+.ls-skel-row.chan .ls-skel-av { width: 18px; height: 18px; border-radius: 5px; }
+.ls-skel-row.sect { height: 30px; margin-top: 8px; }
+.ls-skel-row.sect .ls-skel-line { width: 46%; height: 9px; }
+.ls-skel-row:nth-child(n + 2) { opacity: 0.85; }
+.ls-skel-row:nth-child(n + 5) { opacity: 0.6; }
+.ls-side-head .ls-skel-line { flex: none; width: 54%; height: 12px; margin: 0; }
+.ls-rail .ls-skel-icon { width: 44px; height: 44px; }
+.ls-profile-skel { display: flex; flex-direction: column; padding: 12px 8px 4px; }
+.ls-profile-skel .ls-skel-line { height: 10px; margin: 4px 0 6px; }
+.ls-profile-skel .ls-skel-line.short { height: 8px; margin-top: 8px; }
+.ls-day { display: flex; align-items: center; margin: 22px 18px 6px; color: var(--ls-muted); font-size: 11.5px; font-weight: 700; letter-spacing: 0.03em; }
+.ls-day::before, .ls-day::after { content: ""; flex: 1; height: 1px; background: var(--ls-line); }
+.ls-day span { padding: 2px 10px; border-radius: 999px; background: var(--ls-panel); box-shadow: inset 0 0 0 1px var(--ls-line); }
+/* where the unread messages start: a red rule with NEW at its end (it holds no height of its own) */
+.ls-new { position: relative; flex: none; height: 0; margin: 14px 18px -2px; border-top: 1px solid color-mix(in srgb, var(--ls-red) 80%, transparent); }
+.ls-new span { position: absolute; right: -1px; top: -9px; padding: 0 6px 0 7px; border-radius: 4px 0 0 4px; background: var(--ls-red); color: #fff; font: 800 10px/17px var(--ls-font); letter-spacing: 0.08em; text-transform: uppercase;
+  clip-path: polygon(5px 0, 100% 0, 100% 100%, 5px 100%, 0 50%); }
+.ls-day + .ls-new { margin-top: 4px; }
+.ls-msg { position: relative; padding: 3px 56px 3px 18px; margin-top: 17px; font-size: 15px; line-height: 22px; transition: background var(--ls-t1); }
+/* follow-on lines from the same person sit a little closer than separate messages */
+.ls-msg.cont { margin-top: 0; padding-top: 2px; padding-bottom: 2px; }
+.ls-msg:hover, .ls-msg:focus-within { background: var(--ls-hover); }
+.ls-msg.mention { background: var(--ls-mention); box-shadow: inset 2px 0 var(--ls-mention-line); }
+/* jumped to (a reply's original): a soft accent wash that swells in and fades out, with the accent edge */
+.ls-msg.flash::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: var(--ls-active); box-shadow: inset 2px 0 var(--ls-accent);
+  z-index: -1; animation: ls-flash 1.5s var(--ls-ease-out) forwards; }
+.ls-msg.flash { isolation: isolate; }
+@keyframes ls-flash { 0% { opacity: 0; } 14% { opacity: 1; } 55% { opacity: 1; } 100% { opacity: 0; } }
+/* sending: faded until the server has it; failed: red, with Retry and Delete */
+.ls-msg.pending .ls-msg-text, .ls-msg.pending .ls-img, .ls-msg.pending .ls-invite { opacity: 0.5; }
+.ls-msg.pending .ls-img { filter: saturate(0.6); }
+.ls-msg.failed .ls-msg-text { color: var(--ls-red); }
+.ls-msg.failed .ls-img, .ls-msg.failed .ls-invite { opacity: 0.6; }
+.ls-msg-fail { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; color: var(--ls-bad); font-size: 12.5px; line-height: 18px; }
+.ls-msg-fail .ls-grow { flex-basis: 160px; }
+.ls-fail-btn { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border: 0; border-radius: 6px; background: var(--ls-panel3); color: var(--ls-strong); font: 650 12px var(--ls-font); cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 2px 0 var(--ls-grey-lip); transition: filter var(--ls-fast), transform 0.08s, box-shadow 0.08s; }
+.ls-fail-btn:hover { filter: brightness(1.1); }
+.ls-fail-btn:active { transform: translateY(2px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 0 var(--ls-grey-lip); }
+.ls-fail-btn:focus-visible { outline: none; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 2px 0 var(--ls-grey-lip), var(--ls-ring); }
+.ls-fail-btn.del:hover { background: var(--ls-red-face); color: #fff; filter: none; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 2px 0 var(--ls-red-lip); }
+.ls-msg-in { animation: ls-msg-in var(--ls-t3) var(--ls-ease-out); }
+@keyframes ls-msg-in { from { opacity: 0; transform: translateY(8px); } }
+/* your own message rises from the composer and settles with a little give */
+.ls-msg-in.ls-msg-sent { transform-origin: 18px 100%; animation: ls-msg-sent var(--ls-t4) var(--ls-spring); }
+@keyframes ls-msg-sent { from { opacity: 0; transform: translateY(10px) scale(0.985); } }
+/* a reaction that was just added or changed pops */
+.ls-chip-pop { animation: ls-chip-pop 0.36s var(--ls-ease-out); }
+@keyframes ls-chip-pop { 0% { transform: scale(0.6); opacity: 0.5; } 55% { transform: scale(1.14); opacity: 1; } 100% { transform: none; } }
+.ls-msg-settle .ls-msg-text, .ls-msg-settle .ls-img, .ls-msg-settle .ls-invite { animation: ls-settle var(--ls-t3) var(--ls-ease-out); }
+@keyframes ls-settle { from { opacity: 0.5; } }
+.ls-msg-line { display: flex; gap: 16px; }
+.ls-msg-av { flex: none; width: 40px; padding-top: 1px; }
+.ls-msg-av .ls-av { transition: transform 0.12s var(--ls-ease), box-shadow 0.12s; border-radius: 50%; }
+.ls-msg-av:hover .ls-av { transform: translateY(-1px); box-shadow: 0 4px 10px rgba(0, 0, 0, 0.3); }
+.ls-msg-av:active .ls-av { transform: translateY(1px); }
+/* The hover time is wider than the gutter ("10:58 AM"): kept on one line and out of the flow, so it never makes a row taller. */
+.ls-msg-gutter { flex: none; position: relative; width: 40px; }
+.ls-msg-time { position: absolute; top: 0; right: 0; white-space: nowrap; visibility: hidden; color: var(--ls-muted); font-size: 10.5px; line-height: 22px; font-variant-numeric: tabular-nums; cursor: default;
+  opacity: 0; transition: opacity var(--ls-t1), visibility 0s var(--ls-t1); }
+.ls-msg:hover .ls-msg-time { visibility: visible; opacity: 1; transition: opacity var(--ls-t1); }
+.ls-msg-head { display: flex; gap: 8px; align-items: baseline; min-width: 0; line-height: 22px; }
+.ls-msg-head .ls-sub { font-size: 12px; white-space: nowrap; }
+.ls-msg-stamp { cursor: default; }
+.ls-msg-head b { color: var(--ls-strong); font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ls-msg-head b:hover { text-decoration: underline; }
+.ls-msg-text { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ls-text); }
+.ls-msg-text.jumbo { line-height: 52px; }
+.ls-msg-text a { color: var(--ls-accent); text-decoration: none; }
+.ls-msg-text a:hover { text-decoration: underline; }
+.ls-msg-text code { padding: 1px 5px; border-radius: 4px; background: var(--ls-bg); box-shadow: inset 0 0 0 1px var(--ls-line); font-family: Consolas, "Courier New", monospace; font-size: 0.88em; }
+.ls-code { margin: 6px 0 2px; padding: 9px 12px; border-radius: 8px; background: var(--ls-bg); border: 1px solid var(--ls-line); white-space: pre-wrap; font: 13px/1.5 Consolas, "Courier New", monospace; color: var(--ls-text); box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.18); }
+.ls-mention { padding: 0 3px; border-radius: 4px; background: rgba(102, 192, 244, 0.18); color: var(--ls-accent); font-weight: 600; transition: background var(--ls-fast); }
+.ls-mention.ls-click:hover { background: rgba(102, 192, 244, 0.32); }
+.ls-edited { color: var(--ls-muted); font-size: 11px; }
+.ls-edit-hint { margin-top: 4px; font-size: 12px; }
+.ls-edit-hint .ls-link { font-size: inherit; }
+.ls-reply-ref { display: flex; align-items: center; gap: 4px; margin: 0 0 4px 20px; line-height: 18px; color: var(--ls-muted); font-size: 12.5px; cursor: pointer; overflow: hidden; }
+.ls-reply-ref:hover { color: var(--ls-text); }
+.ls-reply-curve { width: 30px; height: 10px; margin-top: 8px; border-left: 2px solid var(--ls-line); border-top: 2px solid var(--ls-line); border-top-left-radius: 6px; flex: none; }
+/* The hover toolbar lifts in rather than blinking on. */
+.ls-tools { position: absolute; right: 14px; top: -18px; display: flex; align-items: center; gap: 1px; padding: 3px; background: var(--ls-panel2); border: 1px solid var(--ls-line); border-radius: 9px;
+  box-shadow: var(--ls-shadow-sm), var(--ls-card-edge); z-index: 2; opacity: 0; visibility: hidden; transform: translateY(4px) scale(0.96); transform-origin: 100% 100%;
+  transition: opacity var(--ls-t1), transform var(--ls-t1) var(--ls-ease-out), visibility 0s var(--ls-t1); }
+/* (it springs up out of the row's corner; leaving, it just fades) */
+.ls-msg:hover .ls-tools, .ls-tools:focus-within { opacity: 1; visibility: visible; transform: none; transition: opacity var(--ls-t1), transform var(--ls-t2) var(--ls-spring); }
+.ls-msg:first-child .ls-tools, .ls-chat-start + .ls-day + .ls-msg .ls-tools { top: 2px; }
+.ls-tools button { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 30px; border: 0; background: none; color: var(--ls-muted); cursor: pointer; border-radius: 6px; transition: background 0.08s, color 0.08s, transform var(--ls-t1) var(--ls-ease-out); }
+.ls-tools button:hover { background: var(--ls-panel3); color: var(--ls-strong); }
+.ls-tools button:active { transform: scale(0.9); transition-duration: 0.05s; }
+.ls-tools button:focus-visible { outline: none; box-shadow: var(--ls-ring); }
+.ls-tools .ls-tool-emoji .ls-emoji { width: 20px; height: 20px; margin: 0; vertical-align: 0; transition: transform var(--ls-t2) var(--ls-spring); }
+.ls-tools .ls-tool-emoji:hover .ls-emoji { transform: scale(1.18); }
+.ls-tools .ls-tool-danger:hover { color: #ff6b66; background: rgba(217, 68, 63, 0.14); }
+.ls-tool-sep { width: 1px; height: 18px; margin: 0 3px; background: var(--ls-line); }
+.ls-reacts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.ls-chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px 0 7px; border: 1px solid transparent; border-radius: 8px; background: var(--ls-panel2); color: var(--ls-text); cursor: pointer; font: 600 13px var(--ls-font);
+  box-shadow: var(--ls-card-edge); transition: border-color 0.1s, background 0.1s, transform 0.08s var(--ls-ease); }
+.ls-chip .ls-emoji { width: 18px; height: 18px; margin: 0; vertical-align: 0; transition: transform 0.14s var(--ls-spring); }
+.ls-chip:hover { border-color: var(--ls-line-strong); }
+.ls-chip:hover .ls-emoji { transform: scale(1.12); }
+.ls-chip:active { transform: scale(0.94); }
+.ls-chip.mine { background: rgba(26, 159, 255, 0.14); border-color: rgba(102, 192, 244, 0.55); color: var(--ls-strong); }
+html.ls-light .ls-chip.mine { background: rgba(23, 105, 170, 0.1); border-color: rgba(23, 105, 170, 0.5); }
+.ls-chip-n { font-variant-numeric: tabular-nums; }
+.ls-chip.add { padding: 0 7px; color: var(--ls-muted); opacity: 0; transition: opacity 0.1s, border-color 0.1s, background 0.1s, transform 0.08s var(--ls-ease); }
+.ls-msg:hover .ls-chip.add, .ls-chip.add:focus-visible { opacity: 1; }
+.ls-chip.add:hover { color: var(--ls-strong); }
+.ls-img { display: block; max-width: min(100%, 420px); max-height: 320px; margin-top: 6px; border-radius: 10px; cursor: zoom-in; background: var(--ls-panel2);
+  box-shadow: 0 0 0 1px var(--ls-line), 0 4px 14px rgba(0, 0, 0, 0.22); transition: filter var(--ls-fast), box-shadow var(--ls-fast); }
+.ls-img:hover { filter: brightness(1.06); box-shadow: 0 0 0 1px var(--ls-accent), 0 6px 18px rgba(0, 0, 0, 0.28); }
+.ls-img.small { max-height: 120px; }
+/* a world invite (or ask to join): a raised card with the green "play" tile, like an embed */
+.ls-invite { display: flex; gap: 14px; align-items: center; max-width: 440px; margin-top: 6px; padding: 14px 16px 14px 14px; border-radius: var(--ls-r-lg); background: var(--ls-card); border: 1px solid var(--ls-line);
+  box-shadow: var(--ls-edge), var(--ls-e1); line-height: 1.35; }
+.ls-invite b { color: var(--ls-strong); }
+.ls-invite-art { width: 46px; height: 46px; border-radius: 11px; display: flex; align-items: center; justify-content: center; background: var(--ls-green-face); color: #fff; flex: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), var(--ls-glow-green); }
+.ls-blocked-msg { margin: 8px 16px 0 70px; color: var(--ls-muted); font-size: 12.5px; font-style: italic; }
+/* Seen (DMs): their tiny face at the bottom right of the newest message of yours they've read.
+   It lives in the row's own right padding (absolute), so it never moves a line; ui.js paintSeen
+   fades it in, glides it to a newer message and fades it out. */
+.ls-seen-mark { position: absolute; right: 22px; bottom: 4px; z-index: 1; display: flex; border-radius: 50%; cursor: default;
+  box-shadow: 0 0 0 2px var(--ls-panel), 0 1px 3px 2px rgba(0, 0, 0, 0.22); }
+html.ls-light .ls-seen-mark { box-shadow: 0 0 0 2px var(--ls-panel), 0 1px 3px 2px rgba(20, 30, 45, 0.12); }
+.ls-seen-mark .ls-av-letter { font-size: 8.5px !important; }
+.ls-typing { display: flex; align-items: center; gap: 8px; height: 22px; flex: none; padding: 0 18px; color: var(--ls-muted); font-size: 12.5px; overflow: hidden; }
+.ls-typing b { color: var(--ls-strong); font-weight: 650; }
+.ls-typing.on > * { animation: ls-fade var(--ls-t2) var(--ls-ease-out); }
+/* (when everyone stops, the line fades out before ui.js empties it) */
+.ls-typing > * { transition: opacity var(--ls-t2) var(--ls-ease-out); }
+.ls-typing:not(.on) > * { opacity: 0; }
+.ls-typing-dots { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 14px; padding: 0 1px; }
+.ls-typing-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--ls-text); animation: ls-typing 1.3s cubic-bezier(0.45, 0, 0.55, 1) infinite; }
+.ls-typing-dots i:nth-child(2) { animation-delay: 0.16s; }
+.ls-typing-dots i:nth-child(3) { animation-delay: 0.32s; }
+/* (a wave: each dot rises and swells a little in turn, then rests) */
+@keyframes ls-typing { 0%, 56%, 100% { transform: translateY(0) scale(0.82); opacity: 0.38; } 22% { transform: translateY(-4px) scale(1.08); opacity: 1; } 38% { transform: translateY(0.5px) scale(0.95); opacity: 0.7; } }
+.ls-composer { position: relative; flex: none; padding: 0 16px 16px; }
+.ls-composer-box { position: relative; display: flex; align-items: flex-end; gap: 2px; padding: 5px 6px; border-radius: 12px; background: var(--ls-panel2); border: 1px solid var(--ls-line);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.12), var(--ls-card-edge); transition: border-color var(--ls-fast), box-shadow var(--ls-fast), border-radius var(--ls-fast); }
+/* (the composer is focused nearly all the time, so its focus is a quiet edge rather than a ring that draws the eye) */
+.ls-composer-box:focus-within { border-color: rgba(102, 192, 244, 0.3); box-shadow: 0 0 0 3px rgba(102, 192, 244, 0.05), var(--ls-card-edge); }
+html.ls-light .ls-composer-box:focus-within { border-color: rgba(23, 105, 170, 0.4); box-shadow: 0 0 0 3px rgba(23, 105, 170, 0.07); }
+/* (while a server loads: the composer's place, empty) */
+.ls-composer-box.ls-composer-skel { height: 48px; opacity: 0.55; }
+.ls-composer-box.replying { border-top-left-radius: 0; border-top-right-radius: 0; }
+.ls-composer-box.locked { border-style: dashed; background: transparent; box-shadow: none; }
+.ls-composer-input { flex: 1; min-width: 0; max-height: 200px; padding: 7px 6px; border: 0; background: none; color: var(--ls-strong); font: 15px/22px var(--ls-font); outline: none; resize: none; }
+.ls-composer-input::placeholder { color: var(--ls-faint); }
+.ls-attach { border-radius: 50%; }
+.ls-attach:hover { background: var(--ls-accent2); color: #fff; }
+.ls-composer-input:disabled { color: var(--ls-muted); cursor: not-allowed; }
+/* The send button appears once there's something to send. */
+.ls-send { flex: none; display: none; align-items: center; justify-content: center; width: 34px; height: 34px; margin-left: 2px; border: 0; border-radius: 9px; color: #fff; cursor: pointer;
+  background: var(--ls-blue); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 2px 0 var(--ls-blue-lip), 0 3px 8px rgba(0, 0, 0, 0.25); transition: filter var(--ls-fast), transform 0.06s, box-shadow 0.06s; }
+.ls-composer-box.has-text:not(.locked) .ls-send { display: inline-flex; animation: ls-pop 0.18s var(--ls-spring); }
+.ls-send:hover { filter: brightness(1.1); }
+.ls-send:active { transform: translateY(2px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 0 var(--ls-blue-lip); }
+.ls-send:focus-visible { outline: none; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 2px 0 var(--ls-blue-lip), var(--ls-ring); }
+.ls-send .ls-svg { margin: 1px 1px 0 0; }
+/* (the composer's "characters left"; scoped so it doesn't rewrite the shared .ls-count pattern above) */
+.ls-composer-box > .ls-count { flex: none; align-self: center; padding: 0 6px; color: var(--ls-muted); font: 600 12px var(--ls-font); font-variant-numeric: tabular-nums; }
+.ls-composer-box > .ls-count.low { color: var(--ls-red); }
+.ls-reply-bar { display: flex; align-items: center; gap: 8px; padding: 7px 8px 7px 12px; border: 1px solid var(--ls-line); border-bottom: 0; border-radius: 12px 12px 0 0; background: var(--ls-panel3); color: var(--ls-muted); font-size: 13px;
+  box-shadow: inset 3px 0 var(--ls-accent); animation: ls-reply-in var(--ls-t2) var(--ls-ease-out); }
+@keyframes ls-reply-in { from { opacity: 0; transform: translateY(6px); } }
+.ls-reply-bar > .ls-svg { color: var(--ls-accent); }
+.ls-reply-bar b { color: var(--ls-strong); }
+.ls-reply-snip { color: var(--ls-muted); }
+.ls-jump { position: absolute; z-index: 3; left: 50%; bottom: calc(100% + 8px); display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px 6px 14px; border: 0; border-radius: 999px;
+  background: var(--ls-blue); color: #fff; font: 700 12.5px var(--ls-font); cursor: pointer; transform: translateX(-50%); white-space: nowrap;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 2px 0 var(--ls-blue-lip), 0 8px 20px rgba(0, 0, 0, 0.35); animation: ls-jump-in 0.2s var(--ls-spring); }
+@keyframes ls-jump-in { from { opacity: 0; transform: translate(-50%, 8px); } }
+.ls-jump:hover { filter: brightness(1.1); }
+.ls-jump:active { transform: translate(-50%, 2px); }
+.ls-edit { margin-top: 4px; }
+.ls-ac { position: absolute; left: 16px; right: 16px; bottom: calc(100% - 8px); padding: 6px; border-radius: var(--ls-r-lg); background: var(--ls-panel2); border: 1px solid var(--ls-line); box-shadow: var(--ls-e3), var(--ls-edge); }
+.ls-ac-title { padding: 4px 8px 6px; color: var(--ls-muted); font: 700 11px var(--ls-font); text-transform: uppercase; letter-spacing: 0.06em; }
+.ls-ac-item { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 7px; cursor: pointer; transition: background 0.08s, color 0.08s; }
+.ls-ac-item .ls-emoji { width: 22px; height: 22px; margin: 0; vertical-align: 0; }
+.ls-ac-hint { margin-left: auto; }
+.ls-ac-item.on, .ls-ac-item:hover { background: var(--ls-active); color: var(--ls-strong); }
+
+.ls-range { width: 120px; accent-color: var(--ls-accent); }
+
+/* calls: the stage (DMs, groups, voice channels), its tiles and dock. The
+   stage stays dark in both themes, like a video player. */
+.ls-stage { container: ls-stage / inline-size; flex: none; display: flex; flex-direction: column; min-height: clamp(250px, 36vh, 380px); color: #c9d5e0;
+  background: radial-gradient(120% 100% at 50% -10%, #17304a 0%, #0c1621 52%, #080c12 100%);
+  border-bottom: 1px solid #1a2532; box-shadow: inset 0 -14px 28px rgba(0, 0, 0, 0.28); }
+.ls-stage.has-video { min-height: clamp(320px, 48vh, 600px); }
+.ls-stage.big { flex: 1 1 64%; height: auto; min-height: 280px; }
+.ls-stage.big + .ls-msgs { flex: 1 1 36%; }
+.ls-stage.full { flex: 1; height: auto; border-bottom: 0; box-shadow: none; }
+.ls-stage-top { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 14px 8px; }
+.ls-stage-chip { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px 4px 9px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); color: #c9d5e0;
+  font: 800 11px var(--ls-font); letter-spacing: 0.09em; text-transform: uppercase; white-space: nowrap; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05); }
+.ls-stage-chip.ok { color: #a6e061; background: rgba(117, 176, 34, 0.15); box-shadow: inset 0 0 0 1px rgba(117, 176, 34, 0.3); }
+.ls-stage-chip.warn { color: #f2cd6b; background: rgba(229, 179, 58, 0.14); box-shadow: inset 0 0 0 1px rgba(229, 179, 58, 0.28); }
+.ls-stage-chip.bad { color: #f4a19e; background: rgba(217, 68, 63, 0.15); box-shadow: inset 0 0 0 1px rgba(217, 68, 63, 0.3); }
+.ls-stage-chip.ring { color: #9bd8ff; background: rgba(102, 192, 244, 0.14); box-shadow: inset 0 0 0 1px rgba(102, 192, 244, 0.3); }
+.ls-stage-chip.idle { color: #8191a3; }
+.ls-stage-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 8px currentColor; }
+.ls-stage-chip.ok .ls-stage-dot, .ls-stage-chip.ring .ls-stage-dot, .ls-stage-chip.warn .ls-stage-dot { animation: ls-blink 1.6s ease-in-out infinite; }
+@keyframes ls-blink { 50% { opacity: 0.35; } }
+.ls-stage-time { color: #8191a3; font: 600 12.5px var(--ls-font); font-variant-numeric: tabular-nums; }
+.ls-stage-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border: 0; border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06); color: #c9d5e0; cursor: pointer; transition: background var(--ls-t1), color var(--ls-t1), transform var(--ls-t1) var(--ls-ease-out); }
+.ls-stage-btn:hover { background: rgba(255, 255, 255, 0.12); color: #fff; }
+.ls-stage-btn:active { transform: scale(0.92); }
+.ls-stage-notes { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 0 14px 8px; }
+.ls-stage-note { display: flex; align-items: center; gap: 9px; padding: 7px 10px; border-radius: 8px; font-size: 12.5px; line-height: 1.35;
+  background: rgba(229, 179, 58, 0.1); color: #f0d38a; box-shadow: inset 3px 0 #e5b33a; }
+.ls-stage-note.bad { background: rgba(217, 68, 63, 0.12); color: #f5aaa7; box-shadow: inset 3px 0 #d9443f; }
+.ls-stage-note.info { background: rgba(102, 192, 244, 0.1); color: #acdcf8; box-shadow: inset 3px 0 #66c0f4; }
+.ls-stage-note .ls-svg { flex: none; }
+.ls-stage-note .ls-link { color: #fff; font-weight: 700; text-decoration: underline; }
+.ls-stage-note .ls-x { color: inherit; }
+/* ui.js fitGrid sizes the grid and its tiles from the body's size (a ResizeObserver, not
+   CSS container units: those squeezed the tiles into slivers on some Chromebooks). */
+.ls-stage-body { flex: 1; min-height: 96px; display: flex; padding: 0 14px; contain: size; }
+.ls-stage-grid { flex: 1; min-height: 0; width: 100%; max-width: var(--grid-w, 100%); margin: 0 auto; display: grid; gap: 10px; grid-auto-rows: minmax(0, 1fr);
+  grid-template-columns: repeat(var(--tracks, 2), minmax(0, 1fr)); }
+/* a narrow, tall stage (a phone's voice view) stacks two or three people full width, like a phone call app */
+.ls-stage-grid.stacked { grid-template-columns: minmax(0, 1fr); }
+.ls-stage-grid.stacked > .ls-tile-cell { grid-column: auto; }
+/* (the tiles close up into one centred column) */
+.ls-stage-grid.stacked > .ls-tile-cell:first-child { place-items: end center; }
+.ls-stage-grid.stacked > .ls-tile-cell:last-child { place-items: start center; }
+/* Each tile is as big as fits in its cell at a video's shape (16:9), not stretched to the
+   cell: wide tiles in a short stage, no tall slivers in the full voice view. On a narrow
+   stage it may be squarer (at least 150px tall) so the avatar and name still fit. */
+.ls-stage-grid > .ls-tile-cell { grid-column: var(--start, auto) / span 2; min-width: 0; min-height: 0; display: grid; place-items: center; }
+.ls-tile-cell > .ls-tile { width: var(--tile-w, 100%); height: var(--tile-h, 100%); }
+.ls-stage-empty { grid-column: 1 / -1; align-self: center; display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; color: #8191a3; }
+.ls-stage-empty b { color: #e6edf4; font-size: 16px; }
+.ls-stage-empty-ic { display: grid; place-items: center; width: 76px; height: 76px; margin-bottom: 10px; border-radius: 50%; color: #9bd8ff;
+  background: radial-gradient(circle at 30% 25%, rgba(102, 192, 244, 0.22), rgba(102, 192, 244, 0.06) 70%); box-shadow: inset 0 0 0 1px rgba(102, 192, 244, 0.2); }
+.ls-stage-spot { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.ls-stage-spot > .ls-tile { flex: 1; }
+.ls-stage-film { flex: none; display: flex; justify-content: center; gap: 8px; height: 88px; overflow-x: auto; scrollbar-width: none; }
+.ls-stage-film > .ls-tile { flex: none; width: 156px; }
+.ls-stage-film .ls-tile-name { left: 5px; bottom: 5px; padding: 2px 7px; font-size: 11.5px; }
+.ls-stage-film .ls-tile-wait, .ls-stage-film .ls-tile-corner .ls-tile-chip:not(.act):not(.bad), .ls-stage-film .ls-btn { display: none; }
+
+.ls-tile { position: relative; min-width: 0; min-height: 0; border-radius: 12px; overflow: hidden; cursor: pointer; isolation: isolate;
+  background: radial-gradient(130% 120% at 30% 0%, hsl(var(--hue, 210) 42% 31%) 0%, hsl(var(--hue, 210) 40% 17%) 55%, hsl(var(--hue, 210) 36% 10%) 100%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 22px rgba(0, 0, 0, 0.38); }
+/* (the speaking ring is always drawn and fades in and out: opacity, not a shadow that repaints each frame) */
+.ls-tile::after { content: ""; position: absolute; inset: 0; z-index: 3; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity 0.12s ease-out;
+  box-shadow: inset 0 0 0 3px var(--ls-green2), inset 0 0 26px rgba(117, 176, 34, 0.35); }
+.ls-tile.speaking::after { opacity: 1; }
+.ls-tile.has-video { background: #000; }
+/* someone joining: their tile scales in (once; ui.js stageTile); leaving, a copy shrinks away (tileLeft) */
+.ls-tile-in { animation: ls-tile-in var(--ls-t4) var(--ls-spring) backwards; }
+@keyframes ls-tile-in { from { opacity: 0; transform: scale(0.9); } }
+.ls-tile.ghost { background: radial-gradient(130% 120% at 30% 0%, hsl(var(--hue, 210) 18% 22%) 0%, hsl(var(--hue, 210) 16% 12%) 60%, #090d13 100%); }
+.ls-tile.ghost .ls-av { filter: saturate(0.6); opacity: 0.85; }
+.ls-tile-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; }
+.ls-tile.screen .ls-tile-video, .ls-stage-spot > .ls-tile .ls-tile-video { object-fit: contain; }
+.ls-tile-video.mirror { transform: scaleX(-1); }
+.ls-tile-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 10px; text-align: center; }
+.ls-tile-center .ls-av { box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); border-radius: 50%; }
+/* (a size container: in a short tile the avatar shrinks to clear the name tag) */
+.ls-tile-center { container-type: size; }
+.ls-tile-center .ls-av { max-width: 52cqh; max-height: 52cqh; }
+.ls-tile-wait { color: #aebccb; font-size: 12.5px; font-weight: 600; }
+.ls-tile.calling .ls-tile-wait { margin-top: 6px; }
+.ls-tile-screen-ic { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 16px; background: rgba(255, 255, 255, 0.07); color: #c9d5e0; }
+.ls-stage-film .ls-tile-screen-ic { width: 40px; height: 40px; border-radius: 10px; }
+.ls-tile-name { position: absolute; left: 8px; bottom: 8px; z-index: 2; max-width: calc(100% - 16px); display: flex; align-items: center; gap: 6px; padding: 4px 10px;
+  border-radius: 7px; background: rgba(5, 8, 12, 0.74); color: #f4f7fa; font-weight: 650; font-size: 13px; backdrop-filter: blur(4px); }
+.ls-tile-mic { display: inline-flex; color: #ff6b66; }
+.ls-live { position: absolute; left: 8px; top: 8px; z-index: 2; padding: 2px 7px; border-radius: 4px; background: linear-gradient(180deg, #f0504b, #c0302b); color: #fff;
+  font: 800 10.5px/1.5 var(--ls-font); letter-spacing: 0.08em; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4); }
+.ls-live.inline { position: static; flex: none; padding: 0 5px; font-size: 9.5px; box-shadow: none; }
+.ls-tile-corner { position: absolute; right: 8px; top: 8px; z-index: 2; display: flex; align-items: center; gap: 5px; transition: opacity 0.12s; }
+.ls-tile:hover .ls-tile-corner:has(+ .ls-tile-tools) { opacity: 0; }
+.ls-tile-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border: 0; border-radius: 6px; background: rgba(5, 8, 12, 0.74); color: #f2cd6b;
+  font: 700 11.5px var(--ls-font); white-space: nowrap; }
+.ls-tile-chip.bad { color: #ff8a85; }
+.ls-tile-chip.act { color: #fff; background: var(--ls-blue); cursor: pointer; }
+.ls-tile-chip.act:hover { filter: brightness(1.12); }
+.ls-tile-tools { position: absolute; right: 8px; top: 8px; z-index: 4; display: flex; gap: 4px; opacity: 0; transition: opacity 0.12s; }
+.ls-tile:hover .ls-tile-tools, .ls-tile:focus-within .ls-tile-tools { opacity: 1; }
+.ls-tile-tool { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border: 0; border-radius: 8px;
+  background: rgba(5, 8, 12, 0.74); color: #e9eef3; cursor: pointer; backdrop-filter: blur(4px); transition: background var(--ls-t1), transform var(--ls-t1) var(--ls-ease-out); }
+.ls-tile-tool:hover { background: rgba(5, 8, 12, 0.92); color: #fff; }
+.ls-tile-tool:active { transform: scale(0.92); }
+.ls-tile:fullscreen { border-radius: 0; cursor: default; }
+.ls-tile:fullscreen .ls-tile-video { object-fit: contain; }
+.ls-ringer { position: relative; display: grid; place-items: center; }
+.ls-tile.calling .ls-ringer::before, .ls-tile.calling .ls-ringer::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid rgba(143, 211, 255, 0.6);
+  animation: ls-ripple 1.8s ease-out infinite; }
+.ls-tile.calling .ls-ringer::after { animation-delay: 0.9s; }
+@keyframes ls-ripple { from { transform: scale(0.92); opacity: 0.9; } to { transform: scale(1.7); opacity: 0; } }
+
+.ls-bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; }
+.ls-bars i { width: 3px; border-radius: 1px; background: rgba(255, 255, 255, 0.22); }
+.ls-bars i:nth-child(1) { height: 5px; }
+.ls-bars i:nth-child(2) { height: 8px; }
+.ls-bars i:nth-child(3) { height: 12px; }
+.ls-bars.q3 i { background: var(--ls-green2); }
+.ls-bars.q2 i:nth-child(-n + 2) { background: var(--ls-yellow); }
+.ls-bars.q1 i:nth-child(1) { background: var(--ls-red); }
+.ls-tile-corner .ls-bars { padding: 5px 6px; border-radius: 6px; background: rgba(5, 8, 12, 0.6); height: 22px; }
+
+.ls-dock { flex: none; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 12px 14px 14px; }
+.ls-dock-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 50px; height: 50px; border: 0; border-radius: 50%; color: #e6edf4; cursor: pointer;
+  background: linear-gradient(180deg, #2e3e52, #1c2735); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), inset 0 0 0 1px rgba(255, 255, 255, 0.04), 0 4px 12px rgba(0, 0, 0, 0.45);
+  transition: filter 0.12s, transform 0.06s; }
+.ls-dock-btn:hover:not(:disabled) { filter: brightness(1.2); }
+.ls-dock-btn:active:not(:disabled), .ls-dock-leave:active { transform: translateY(1px); }
+.ls-dock-btn.on { background: linear-gradient(180deg, #ffffff, #cfd9e3); color: #0b1016; box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.12), 0 4px 14px rgba(0, 0, 0, 0.45); }
+.ls-dock-btn.off { background: var(--ls-red-face); color: #fff; }
+.ls-dock-btn:disabled { opacity: 0.4; cursor: default; }
+.ls-dock-btn:focus-visible, .ls-dock-leave:focus-visible, .ls-ring-btn:focus-visible, .ls-vbtn:focus-visible { outline: none; box-shadow: var(--ls-ring); }
+.ls-dock-sep { width: 1px; height: 30px; margin: 0 2px; background: rgba(255, 255, 255, 0.1); }
+.ls-dock-leave { display: inline-flex; align-items: center; gap: 8px; height: 50px; padding: 0 22px; border: 0; border-radius: 25px; color: #fff; cursor: pointer;
+  background: var(--ls-red-face); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 5px 16px rgba(194, 54, 49, 0.45);
+  font: 800 13px var(--ls-font); letter-spacing: 0.08em; text-transform: uppercase; transition: filter 0.12s, transform 0.06s; }
+.ls-dock-leave:hover { filter: brightness(1.1); }
+.ls-dock.join { flex-wrap: wrap; }
+@container ls-stage (max-width: 540px) {
+  .ls-dock { gap: 8px; padding: 10px 10px 12px; }
+  .ls-dock-btn { width: 44px; height: 44px; }
+  .ls-dock-leave { height: 44px; padding: 0 16px; }
+  .ls-dock-sep { display: none; }
+}
+@container ls-stage (max-width: 420px) {
+  .ls-dock { gap: 6px; }
+  .ls-dock-btn { width: 40px; height: 40px; }
+  .ls-dock-leave { justify-content: center; width: 54px; height: 40px; padding: 0; }
+  .ls-dock-leave span { display: none; }
+}
+@container ls-stage (max-width: 330px) {
+  .ls-dock { gap: 4px; padding: 8px 6px 10px; }
+  .ls-dock-btn { width: 38px; height: 38px; }
+  .ls-dock-leave { width: 48px; height: 38px; }
+}
+.ls-join { padding: 12px 26px; border-radius: 8px; font-size: 14px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 6px 18px rgba(79, 148, 25, 0.38); }
+.ls-join-alt { padding: 12px 18px; border-radius: 8px; font-weight: 700; }
+.ls-join-note { flex-basis: 100%; text-align: center; color: #8191a3; }
+.ls-tile-menu { width: 240px; }
+.ls-tile-menu .ls-range.wide, .ls-dev-menu .ls-input { width: calc(100% - 16px); margin: 0 8px 8px; }
+.ls-dev-menu { width: 290px; }
+.ls-dev-row { display: block; }
+.ls-dev-row .ls-sect { padding-top: 10px; }
+.ls-dev-note { margin: 4px 8px 6px; }
+
+/* the voice panel above the user panel: the top half of the same floating card */
+.ls-voice-panel { --ls-vp: var(--ls-bg); flex: none; margin: 2px 6px 0; padding: 10px 10px 8px; border: 1px solid var(--ls-line); border-bottom: 0; border-radius: var(--ls-r-lg) var(--ls-r-lg) 0 0;
+  background: var(--ls-vp); box-shadow: var(--ls-edge); }
+.ls-voice-panel + .ls-user-panel { margin-top: 0; border-radius: 0 0 var(--ls-r-lg) var(--ls-r-lg); border-top-color: var(--ls-line-soft); box-shadow: 0 12px 18px -10px rgba(0, 0, 0, 0.45); }
+html.ls-light .ls-voice-panel { --ls-vp: var(--ls-panel); }
+html.ls-light .ls-voice-panel + .ls-user-panel { box-shadow: 0 12px 18px -10px rgba(20, 30, 45, 0.16); }
+.ls-voice-panel.ok { background: linear-gradient(180deg, rgba(117, 176, 34, 0.1), transparent 80%), var(--ls-vp); }
+.ls-voice-panel.warn, .ls-voice-panel.bad { background: linear-gradient(180deg, rgba(229, 179, 58, 0.09), transparent 80%), var(--ls-vp); }
+.ls-voice-panel.ring { background: linear-gradient(180deg, rgba(102, 192, 244, 0.1), transparent 80%), var(--ls-vp); }
+.ls-voice-panel:empty { display: none; }
+.ls-voice-top { display: flex; align-items: center; gap: 8px; }
+.ls-voice-state { display: flex; align-items: center; gap: 7px; min-width: 0; font-weight: 800; font-size: 13.5px; }
+.ls-voice-panel.ok .ls-voice-state { color: var(--ls-green2); }
+.ls-voice-panel.warn .ls-voice-state { color: var(--ls-yellow); }
+.ls-voice-panel.bad .ls-voice-state { color: var(--ls-red); }
+.ls-voice-panel.ring .ls-voice-state { color: var(--ls-accent); }
+.ls-voice-panel .ls-bars i { background: color-mix(in srgb, currentColor 30%, transparent); }
+.ls-voice-panel .ls-bars.q3 i { background: var(--ls-green2); }
+.ls-voice-time { margin-left: auto; color: var(--ls-muted); font: 600 12px var(--ls-font); font-variant-numeric: tabular-nums; }
+.ls-voice-where { display: block; max-width: 100%; margin: 1px 0 8px; padding: 0; border: 0; background: none; color: var(--ls-muted); font-size: 12.5px; text-align: left; cursor: pointer; }
+.ls-voice-where:hover { color: var(--ls-strong); text-decoration: underline; }
+.ls-voice-acts { display: flex; gap: 6px; }
+/* the call buttons under it are .ls-btn faces: grey, blue when on, red to leave */
+.ls-vbtn { --lip: var(--ls-grey-lip); flex: 1; display: inline-flex; align-items: center; justify-content: center; height: 32px; margin-bottom: 2px; border: 0; border-radius: 7px; background: var(--ls-panel3); color: var(--ls-strong);
+  cursor: pointer; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 2px 0 var(--lip); transition: filter var(--ls-fast), transform 0.08s, box-shadow 0.08s; }
+.ls-vbtn:hover:not(:disabled) { filter: brightness(1.1); }
+.ls-vbtn:active:not(:disabled) { transform: translateY(2px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 0 var(--lip); }
+.ls-vbtn:disabled { opacity: 0.5; cursor: default; }
+.ls-vbtn.on { --lip: var(--ls-blue-lip); background: var(--ls-blue); color: #fff; }
+.ls-vbtn.leave { --lip: var(--ls-red-lip); background: var(--ls-red-face); color: #fff; }
+.ls-vbtn.on, .ls-vbtn.leave { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 2px 0 var(--lip); }
+.ls-voice-note { padding: 6px 0 0; color: var(--ls-yellow); font-size: 12.5px; }
+.ls-voice-note.info { color: var(--ls-muted); }
+.ls-voice-err { display: flex; gap: 6px; align-items: flex-start; color: var(--ls-red); font-size: 13px; }
+.ls-voice-err .ls-svg { margin-top: 1px; }
+
+/* someone is calling */
+.ls-ring-host { position: fixed; inset: 0; z-index: 2147483630; display: flex; justify-content: center; align-items: flex-start; padding: 76px 16px 0; pointer-events: none; }
+.ls-ring { pointer-events: auto; width: min(340px, 100%); padding: 26px 22px 20px; border-radius: var(--ls-r-xl); text-align: center; color: #c9d5e0;
+  background: radial-gradient(120% 80% at 50% 0%, #1d3b57 0%, #121c28 62%, #0e151e 100%); border: 1px solid #2a3b4f;
+  box-shadow: 0 26px 70px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.07); animation: ls-ring-in 0.24s cubic-bezier(0.2, 0.9, 0.3, 1.2); }
+@keyframes ls-ring-in { from { opacity: 0; transform: translateY(-14px) scale(0.96); } }
+/* answered, declined or missed: it lifts away (ui.js paintRing removes it after) */
+.ls-ring.out { animation: ls-ring-out 0.16s var(--ls-ease-in) forwards; pointer-events: none; }
+@keyframes ls-ring-out { to { opacity: 0; transform: translateY(-10px) scale(0.97); } }
+.ls-ring .ls-sub { color: #8191a3; }
+.ls-ring-av { position: relative; width: 88px; height: 88px; margin: 0 auto 16px; }
+.ls-ring-av .ls-av { position: relative; z-index: 1; border-radius: 50%; box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5); }
+.ls-ring-wave { position: absolute; inset: 0; border-radius: 50%; border: 2px solid rgba(130, 196, 42, 0.7); animation: ls-ripple 1.6s ease-out infinite; }
+.ls-ring-wave.b { animation-delay: 0.8s; }
+.ls-ring-kicker { color: #a6e061; font: 800 11px var(--ls-font); letter-spacing: 0.13em; text-transform: uppercase; }
+.ls-ring-name { margin: 3px 0 2px; color: #f4f7fa; font-size: 22px; font-weight: 800; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.ls-ring-hint { margin-top: 6px; color: #f2cd6b !important; }
+.ls-ring-acts { display: flex; justify-content: center; gap: 24px; margin-top: 20px; }
+.ls-ring-act { display: flex; flex-direction: column; align-items: center; gap: 7px; color: #8191a3; font-size: 12px; font-weight: 700; }
+.ls-ring-btn { display: inline-flex; align-items: center; justify-content: center; width: 58px; height: 58px; border: 0; border-radius: 50%; color: #fff; cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 7px 18px rgba(0, 0, 0, 0.45); transition: filter 0.12s, transform var(--ls-t1) var(--ls-ease-out); }
+.ls-ring-btn:hover { filter: brightness(1.12); }
+.ls-ring-btn:active { transform: scale(0.93); transition-duration: 0.05s; }
+.ls-ring-btn.decline { background: var(--ls-red-face); }
+.ls-ring-btn.video { background: var(--ls-blue); }
+.ls-ring-btn.accept { background: var(--ls-green-face); animation: ls-nudge 1.4s ease-in-out infinite; }
+@keyframes ls-nudge { 0%, 46%, 100% { transform: rotate(0); } 8% { transform: rotate(-14deg); } 16% { transform: rotate(14deg); } 24% { transform: rotate(-10deg); } 32% { transform: rotate(6deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .ls-pop, .ls-modal, .ls-modal-back, .ls-toast, .ls-toast.out { animation: none; }
+  .ls-ring-btn.accept, .ls-ring-wave, .ls-tile.calling .ls-ringer::before, .ls-tile.calling .ls-ringer::after, .ls-stage-dot { animation: none; }
+  .ls-msg-in, .ls-msg-settle .ls-msg-text, .ls-msg-settle .ls-img, .ls-msg-settle .ls-invite, .ls-activity-card, .ls-reply-bar, .ls-jump, .ls-seen, .ls-typing.on > *,
+  .ls-rail-item .ls-pill, .ls-composer-box.has-text:not(.locked) .ls-send, .ls-emoji-picker, .ls-tip, .ls-status-menu, .ls-pop.below, .ls-overlay-win { animation: none; }
+  .ls-activity-card.ls-act-in, .ls-status-menu.ls-menu-in { animation: none; }
+  .ls-typing-dots i, .ls-skel-av, .ls-skel-line, .ls-spin { animation: none; }
+  .ls-switch::after { transition: none; }
+  .ls-tools, .ls-msg:hover .ls-tools { transform: none; }
+  .ls-activity-card.ls-click:hover, .ls-msg-av:hover .ls-av { transform: none; }
+}
+@media (max-width: 640px) {
+  .ls-stage { min-height: clamp(230px, 40vh, 340px); }
+}
+
+
+.ls-members { min-height: 0; overflow-y: auto; padding: 0 8px 16px; background: var(--ls-bg2); border-left: 1px solid var(--ls-line); }
+.ls-member { display: flex; align-items: center; gap: 10px; padding: 5px 8px; margin: 1px 0; border-radius: 7px; cursor: pointer; color: var(--ls-text); transition: background 0.1s, opacity 0.1s, transform 0.06s; }
+.ls-member:hover { background: var(--ls-hover); }
+.ls-member:active { transform: translateY(1px); }
+.ls-member.off { opacity: 0.45; }
+.ls-member.off:hover { opacity: 0.85; }
+.ls-members > .ls-sect:first-child { padding-top: 20px; }
+.ls-members > .ls-btn.wide { margin-top: 12px; }
+/* a group's Add friends / Leave group, under a rule; leaving is the quieter red outline until hovered */
+.ls-members-foot { display: flex; flex-direction: column; gap: 8px; margin: 14px 0 0; padding: 14px 2px 0; border-top: 1px solid var(--ls-line); }
+.ls-members-foot .ls-btn.wide { margin: 0; }
+.ls-btn:is(.ls-leave, .ls-soft):not(:hover):not(:focus-visible):not(:active) { background: transparent; color: var(--ls-bad); box-shadow: inset 0 0 0 1px rgba(217, 68, 63, 0.5); }
+html.ls-light .ls-btn:is(.ls-leave, .ls-soft):not(:hover):not(:focus-visible):not(:active) { color: var(--ls-red); }
+.ls-profile-col { padding: 0; }
+
+/* profile */
+.ls-profile { width: 300px; max-width: 100%; }
+.ls-profile-col .ls-profile { width: 100%; }
+.ls-profile-banner { position: relative; height: 72px; box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.04); }
+/* playing something: that game's banner art, a little taller, with its name in a chip */
+.ls-profile-banner.art { height: 92px; }
+.ls-profile-playing { position: absolute; right: 10px; top: 9px; display: inline-flex; align-items: center; gap: 6px; max-width: calc(100% - 20px); padding: 3px 10px 3px 8px; border-radius: 999px;
+  background: rgba(5, 8, 12, 0.66); color: #fff; font: 700 11.5px/18px var(--ls-font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); }
+.ls-profile-playing .ls-live-dot { color: #8be04a; }
+.ls-profile-av { margin: -40px 0 0 14px; width: max-content; padding: 4px; border-radius: 50%; background: var(--ls-panel); }
+.ls-profile-col .ls-profile-av { background: var(--ls-bg2); }
+.ls-profile-name { padding: 4px 16px 0; font-size: 20px; line-height: 1.25; letter-spacing: -0.015em; color: var(--ls-strong); overflow-wrap: anywhere; }
+.ls-profile-name > b { font-weight: 750; }
+.ls-profile-status { padding: 0 16px; }
+/* the details sit on an inset card (darker than a popover, lighter than the DM side column) */
+.ls-profile-extra { margin: 12px 16px 0; padding: 0 4px 12px; border-radius: 10px; background: var(--ls-bg2); box-shadow: inset 0 0 0 1px var(--ls-line); }
+.ls-profile-col .ls-profile-extra { background: var(--ls-panel); }
+.ls-profile-extra > .ls-sect:first-child { padding-top: 12px; }
+.ls-profile-extra > .ls-sect { padding-top: 12px; padding-bottom: 4px; }
+.ls-profile-extra > .ls-role-chips { padding-top: 4px; }
+.ls-profile-line { padding: 0 8px; white-space: pre-line; font-size: 13.5px; color: var(--ls-strong); }
+.ls-profile-line.ls-sub { color: var(--ls-muted); }
+/* profile buttons fill each row (card and DM side column), so both edges line up */
+.ls-profile-actions > .ls-btn { flex: 1 1 auto; }
+.ls-profile-actions + .ls-profile-actions { padding-top: 4px; }
+.ls-played { max-height: 60vh; overflow-y: auto; margin: 0 -4px; }
+.ls-played-row:first-child { border-top: 0; }
+.ls-played-stat { text-align: right; font-size: 12.5px; color: var(--ls-muted); white-space: nowrap; }
+.ls-played-stat b { color: var(--ls-strong); font-size: 13.5px; }
+.ls-sect-btn.ls-played-more { font: inherit; }
+.ls-profile-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 16px 4px; }
+.ls-profile-actions:last-child { padding-bottom: 16px; }
+.ls-role-chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 8px; }
+.ls-role-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px 2px 7px; border-radius: 999px; background: var(--ls-panel3); font-size: 12px; font-weight: 600; }
+.ls-role-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+
+/* popovers, modals, toasts */
+.ls-pop { position: fixed; z-index: 2147483600; max-height: calc(100vh - 16px); overflow-y: auto; background: var(--ls-panel); border: 1px solid var(--ls-line); border-radius: 12px; box-shadow: var(--ls-e3), var(--ls-edge);
+  /* (it fades in quickly while its scale springs out of the side it hangs from; manage.js sets the origin) */
+  animation: ls-fade 0.14s ease-out, ls-spring-in 0.26s var(--ls-spring); }
+@keyframes ls-spring-in { from { transform: scale(0.93); } }
+.ls-pop > .ls-menu.static { padding: 6px; min-width: 220px; }
+/* a drop-down (under a header or button) unfolds from the top instead of popping from the middle */
+.ls-pop.below { transform-origin: top; animation: ls-fade 0.12s ease-out, ls-drop 0.24s var(--ls-spring); }
+@keyframes ls-drop { from { transform: translateY(-6px) scale(0.97); } }
+/* pinned messages: a header, then each pin like a message */
+.ls-pins { width: 380px; max-width: calc(100vw - 32px); padding: 0 0 6px; }
+.ls-pins-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 12px 14px; background: var(--ls-panel); border-bottom: 1px solid var(--ls-line); color: var(--ls-strong); }
+.ls-pins-head .ls-svg { color: var(--ls-muted); }
+.ls-pins-note { padding: 14px; }
+.ls-pin { padding: 10px 14px; border-top: 1px solid var(--ls-line); }
+.ls-pins-head + .ls-pin { border-top: 0; }
+.ls-pin-head { margin-bottom: 2px; }
+.ls-pin-head b { color: var(--ls-strong); }
+.ls-pin .ls-msg-text { font-size: 14px; line-height: 20px; }
+.ls-pins-empty { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 22px 24px 16px; text-align: center; line-height: 1.45; }
+.ls-pins-empty .ls-empty-art { width: 56px; height: 56px; margin-bottom: 6px; }
+.ls-pins-empty b { color: var(--ls-strong); }
+.ls-modal-back { position: fixed; inset: 0; z-index: 2147483500; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(3, 6, 10, 0.62);
+  -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); animation: ls-fade 0.16s ease-out; }
+/* (v2) a dialog rises a little as it fades in; its face catches a faint light at the top */
+.ls-modal { display: flex; flex-direction: column; width: min(480px, 100%); max-height: calc(100vh - 32px); background: var(--ls-panel) linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent 160px); border: 1px solid var(--ls-line); border-radius: 16px;
+  box-shadow: var(--ls-e3), var(--ls-edge); animation: ls-fade 0.16s ease-out, ls-modal-rise 0.32s var(--ls-spring); }
+@keyframes ls-modal-rise { from { transform: translateY(12px) scale(0.95); } }
+@keyframes ls-pop { from { opacity: 0; transform: scale(0.96); } }
+@keyframes ls-modal-in { from { opacity: 0; transform: translateY(10px) scale(0.97); } }
+@keyframes ls-fade { from { opacity: 0; } }
+/* leaving (manage.js leave()): the dim fades and the dialog sinks a little as it goes */
+.ls-modal-back.out { animation: ls-fade-out 0.14s var(--ls-ease-in) forwards; pointer-events: none; }
+.ls-modal-back.out > .ls-modal { animation: ls-modal-out 0.14s var(--ls-ease-in) forwards; }
+@keyframes ls-fade-out { to { opacity: 0; } }
+@keyframes ls-modal-out { to { opacity: 0; transform: translateY(6px) scale(0.98); } }
+/* Kept elements (the chat list, the composer) are put back on every redraw, which would play
+   their arrival again; ui.js marks one that has played, and clears it when it's shown anew. */
+.ls-anim-done { animation: none !important; }
+/* another conversation, channel or page: a soft fade (ui.js fadeIn carries it through redraws) */
+.ls-view-in { animation: ls-fade 0.2s var(--ls-ease-out) backwards; }
+@media (prefers-reduced-motion: reduce) {
+  .ls-view-in, .ls-pill.pop, .ls-msg-in.ls-msg-sent, .ls-chip-pop, .ls-tile-in, .ls-modal-back.out, .ls-modal-back.out > .ls-modal, .ls-chev-open, .ls-chev-fold { animation: none; }
+  .ls-typing > *, .ls-tile::after, .ls-av[data-vspeak]::after, .ls-msg-time, .ls-msg:hover .ls-msg-time, .ls-gif-cell img { transition: none; }
+}
+.ls-modal.wide { width: min(920px, 100%); height: min(720px, calc(100vh - 32px)); }
+.ls-modal-head { display: flex; align-items: center; gap: 8px; padding: 16px 16px 16px 20px; border-bottom: 1px solid var(--ls-line); }
+.ls-modal-head h2 { margin: 0; font-size: 17px; font-weight: 750; letter-spacing: -0.015em; color: var(--ls-strong); }
+.ls-modal > .ls-form, .ls-modal > .ls-settings, .ls-modal > div:nth-child(2) { flex: 1; min-height: 0; overflow-y: auto; }
+.ls-modal > .ls-form { padding: 18px 20px; }
+.ls-modal-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--ls-line); background: var(--ls-bg2); border-radius: 0 0 16px 16px; }
+html.ls-light .ls-modal-actions { background: var(--ls-panel2); }
+.ls-modal-head .ls-x { width: 32px; height: 32px; border-radius: 8px; }
+.ls-confirm { gap: 14px; }
+.ls-confirm p { line-height: 1.5; }
+/* the message a delete dialog is about, as it looks in the chat */
+.ls-confirm-preview { max-height: 220px; overflow: hidden; padding: 4px 0; border-radius: 10px; background: var(--ls-bg2); box-shadow: inset 0 0 0 1px var(--ls-line), 0 2px 8px rgba(0, 0, 0, 0.2); pointer-events: none; }
+.ls-confirm-preview .ls-msg { margin: 0; padding: 8px 14px; }
+.ls-confirm-preview .ls-msg:hover { background: none; }
+.ls-form { display: flex; flex-direction: column; gap: 10px; padding: 16px; }
+.ls-form p { margin: 0; }
+/* a section title in a dialog lines up with the fields under it */
+.ls-modal .ls-form > .ls-sect { padding: 10px 0 0; }
+.ls-modal .ls-form > .ls-sect:first-child { padding-top: 2px; }
+.ls-form-err { color: #ff8a85; font-size: 13.5px; }
+.ls-form-err:empty { display: none; }
+.ls-field { display: flex; flex-direction: column; gap: 5px; }
+.ls-field-label { color: var(--ls-muted); font: 700 11.5px var(--ls-font); text-transform: uppercase; letter-spacing: 0.04em; }
+.ls-check-list { display: flex; flex-direction: column; gap: 2px; }
+.ls-check { display: flex; align-items: center; gap: 10px; padding: 6px 6px; border-radius: 7px; cursor: pointer; transition: background 0.1s; }
+.ls-check:hover { background: var(--ls-hover); }
+/* a tick box: the input's own face, ticked in the accent blue */
+.ls-check > input[type="checkbox"] { -webkit-appearance: none; appearance: none; position: relative; flex: none; width: 18px; height: 18px; margin: 0; border: 1.5px solid #3a4a5e; border-radius: 5px;
+  background: var(--ls-bg); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.2); cursor: pointer; transition: background var(--ls-fast), border-color var(--ls-fast); }
+.ls-check:hover > input[type="checkbox"]:not(:checked):not(:disabled) { border-color: #4a5d74; }
+html.ls-light .ls-check > input[type="checkbox"] { border-color: #b9c4d1; background: #fff; box-shadow: none; }
+/* (the light rule above is more specific, so ticked has to say so again, or a ticked box looked empty) */
+.ls-check > input[type="checkbox"]:checked, html.ls-light .ls-check > input[type="checkbox"]:checked { border-color: var(--ls-accent2); background: linear-gradient(180deg, #2eaaff, #1a8be6); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), var(--ls-glow-sm); }
+html.ls-light .ls-check > input[type="checkbox"]:checked { background: var(--ls-blue); }
+.ls-check > input[type="checkbox"]:checked::after { content: ""; position: absolute; left: 4.5px; top: 1px; width: 5px; height: 9px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); animation: ls-tick var(--ls-t2) var(--ls-ease-out); }
+@keyframes ls-tick { from { opacity: 0; transform: rotate(45deg) scale(0.4); } }
+.ls-check > input[type="checkbox"]:disabled { opacity: 0.5; cursor: default; }
+.ls-check > input[type="checkbox"]:focus-visible { outline: none; box-shadow: var(--ls-ring); }
+.ls-perm { display: flex; align-items: center; gap: 12px; padding: 8px 4px; border-bottom: 1px solid var(--ls-line); cursor: pointer; }
+.ls-perm.off { opacity: 0.55; cursor: default; }
+/* (v2) a sunken track; the knob slides with a transform (not left, which re-lays it out every frame) */
+.ls-switch { appearance: none; flex: none; width: 40px; height: 22px; margin: 0; border-radius: 11px; background: var(--ls-panel3); position: relative; cursor: pointer;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.04); transition: background-color var(--ls-t2); }
+.ls-switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: linear-gradient(180deg, #fff, #e8edf2); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4); transition: transform var(--ls-t2) var(--ls-spring); }
+.ls-switch:checked { background: var(--ls-green2); box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.2), 0 0 12px -2px rgba(117, 176, 34, 0.55); }
+.ls-switch:checked::after { transform: translateX(18px); }
+.ls-switch:active:not(:disabled)::after { width: 19px; }
+.ls-switch:checked:active:not(:disabled)::after { transform: translateX(15px); }
+html.ls-light .ls-switch:not(:checked) { background: #cdd5df; box-shadow: inset 0 1px 2px rgba(20, 30, 45, 0.18); }
+html.ls-light .ls-switch:checked { box-shadow: inset 0 1px 2px rgba(20, 30, 45, 0.15); }
+.ls-switch:disabled { cursor: default; }
+.ls-switch:focus-visible { outline: none; box-shadow: var(--ls-ring); }
+.ls-color { width: 60px; height: 34px; padding: 0; border: 1px solid var(--ls-line); border-radius: 8px; background: none; cursor: pointer; }
+.ls-settings { display: flex; min-height: 0; height: 100%; }
+.ls-settings-nav { width: 200px; flex: none; padding: 8px; background: var(--ls-bg2); overflow-y: auto; }
+.ls-settings-pane { padding: 16px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+.ls-settings-pane h3 { margin: 4px 0 0; color: var(--ls-strong); }
+/* (buttons keep their own width, like the launcher's settings, instead of stretching across the pane) */
+.ls-settings-pane > .ls-btn { align-self: flex-start; }
+.ls-settings-pane > h3 + .ls-sub { margin: -4px 0 4px; }
+.ls-roles { display: flex; gap: 16px; min-height: 0; }
+.ls-role-list { width: 220px; flex: none; }
+.ls-role-edit { display: flex; flex-direction: column; gap: 8px; }
+.ls-ow { display: flex; gap: 16px; }
+.ls-ow-list { width: 210px; flex: none; display: flex; flex-direction: column; gap: 4px; }
+.ls-ow-edit { display: flex; flex-direction: column; }
+.ls-ow-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--ls-line); }
+.ls-tri { display: flex; border: 1px solid var(--ls-line); border-radius: 8px; overflow: hidden; }
+.ls-tri button { width: 32px; height: 26px; border: 0; background: none; color: var(--ls-muted); cursor: pointer; transition: background var(--ls-fast), color var(--ls-fast); }
+.ls-tri button:hover:not(.on) { background: var(--ls-hover); color: var(--ls-strong); }
+.ls-tri button:focus-visible { outline: none; box-shadow: inset var(--ls-ring); }
+.ls-tri button.on.deny { background: var(--ls-red); color: #fff; }
+.ls-tri button.on.inherit { background: var(--ls-panel3); color: var(--ls-strong); }
+.ls-tri button.on.allow { background: var(--ls-green); color: #fff; }
+.ls-audit-row { padding: 8px 0; border-bottom: 1px solid var(--ls-line); }
+.ls-icon-preview { display: flex; }
+.ls-icon-preview .ls-sicon { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 6px 16px rgba(0, 0, 0, 0.3); }
+/* creating a server: its icon (as the rail will show it) beside the name field */
+.ls-new-server { display: flex; align-items: flex-end; gap: 14px; }
+.ls-new-server > .ls-field { flex: 1; min-width: 0; }
+.ls-new-server-icon { flex: none; display: flex; padding: 3px; border-radius: 30%; background: var(--ls-bg2); box-shadow: inset 0 0 0 1px var(--ls-line); }
+.ls-new-server-icon .ls-sicon { font-size: 18px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 4px 12px rgba(0, 0, 0, 0.3); }
+/* "Create role" above the list, with room before the first role */
+.ls-role-list > .ls-btn.wide { margin: 0 0 8px; }
+.ls-lightbox { flex-direction: column; gap: 12px; cursor: zoom-out; }
+.ls-lightbox img { max-width: 92vw; max-height: 82vh; border-radius: 6px; }
+
+/* (the stack spans the page, so a toast on a phone gets the whole width; centred at left: 50% it only had half and wrapped) */
+.ls-toasts { position: fixed; top: 16px; left: 16px; right: 16px; z-index: 2147483640; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
+.ls-toast { display: flex; align-items: center; gap: 10px; max-width: min(520px, calc(100vw - 32px)); min-height: 48px; padding: 8px 8px 8px 14px; border-radius: 12px; background: var(--ls-panel2) linear-gradient(180deg, rgba(255, 255, 255, 0.03), transparent); color: var(--ls-strong);
+  border: 1px solid var(--ls-line); box-shadow: var(--ls-e3), var(--ls-edge); pointer-events: auto; font-size: 14px; font-weight: 550; line-height: 1.4; animation: ls-in var(--ls-t3) var(--ls-ease-out); }
+html.ls-light .ls-toast { background: var(--ls-panel); }
+.ls-toast.bad { border-color: rgba(217, 68, 63, 0.6); box-shadow: inset 3px 0 var(--ls-red), var(--ls-e3); }
+.ls-toast.out { animation: ls-out 0.18s var(--ls-ease-in) forwards; pointer-events: none; }
+.ls-toast-ic { flex: none; display: grid; place-items: center; width: 30px; height: 30px; margin-left: -2px; border-radius: 9px; color: var(--ls-accent); background: var(--ls-info-bg); box-shadow: inset 0 0 0 1px rgba(102, 192, 244, 0.18); }
+.ls-toast.bad .ls-toast-ic { color: #ff8a85; background: rgba(217, 68, 63, 0.16); box-shadow: inset 0 0 0 1px rgba(217, 68, 63, 0.25); }
+html.ls-light .ls-toast.bad .ls-toast-ic { color: var(--ls-red); }
+@keyframes ls-in { from { opacity: 0; transform: translateY(-10px) scale(0.97); } }
+@keyframes ls-out { to { opacity: 0; transform: translateY(-8px) scale(0.97); } }
+
+/* game overlay */
+/* (a plain dim, no blur: blurring a running game every frame is too much for a Chromebook) */
+.ls-overlay { position: fixed; inset: 0; z-index: 2147483000; display: flex; align-items: center; justify-content: center; padding: 4vh 3vw; background: rgba(5, 8, 12, 0.64);
+  animation: ls-fade var(--ls-t2) ease-out; }
+/* the window: a slim title bar (Social, its key, close) over the same layout as the launcher's page */
+/* (v2: a dialog's radius, lit edge and e3 shadow; it rises a little as it fades in, as dialogs do) */
+.ls-overlay-win { display: flex; flex-direction: column; width: min(1280px, 100%); height: min(880px, 100%); overflow: hidden; border-radius: var(--ls-r-xl); border: 1px solid var(--ls-line);
+  box-shadow: var(--ls-e3), var(--ls-edge); animation: ls-modal-in var(--ls-t3) var(--ls-ease-out); }
+.ls-overlay-win > .ls-social { flex: 1; min-height: 0; }
+.ls-overlay-bar { flex: none; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 6px 0 12px; background: var(--ls-bg); border-bottom: 1px solid var(--ls-line); color: var(--ls-strong); font-size: 13.5px; letter-spacing: 0.01em; }
+.ls-overlay-mark { display: inline-flex; }
+.ls-overlay-hint { color: var(--ls-muted); font-size: 12px; white-space: nowrap; }
+.ls-overlay-hint kbd { display: inline-block; margin: 0 2px 0 0; padding: 1px 6px; border-radius: 5px; background: var(--ls-panel2); color: var(--ls-text); font: 700 11px/1.45 var(--ls-font); box-shadow: inset 0 0 0 1px var(--ls-line), 0 1px 0 var(--ls-line); }
+.ls-overlay-bar .ls-x { width: 28px; height: 28px; }
+.ls-fab { position: fixed; right: 18px; bottom: 18px; z-index: 2147482000; display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border: 1px solid var(--ls-line); border-radius: 999px;
+  background: var(--ls-panel2); color: var(--ls-strong); font-weight: 600; font-size: 14px; cursor: pointer; box-shadow: var(--ls-edge), var(--ls-e2); }
+/* (v2: lifts a pixel under the pointer, presses in; transform only) */
+.ls-fab { transition: background-color var(--ls-t1), border-color var(--ls-t1), transform var(--ls-t1) var(--ls-ease-out); }
+.ls-fab:hover { background: var(--ls-panel3); border-color: var(--ls-line-strong); transform: translateY(-1px); }
+.ls-fab:active { transform: translateY(1px) scale(0.98); transition-duration: 0.04s; }
+/* (a keycap like the launcher's .lx-kbd; game pages style bare kbd, so this sets everything) */
+.ls-fab kbd { display: inline-block; min-width: 0; margin: 0; padding: 1px 6px; border-radius: 5px; background: var(--ls-bg); color: var(--ls-muted); font: 700 11px/1.45 var(--ls-font); vertical-align: 0;
+  box-shadow: inset 0 0 0 1px var(--ls-line); }
+.ls-fab.in-voice { box-shadow: 0 0 0 2px var(--ls-green2), var(--ls-e2); }
+
+/* narrow screens (container queries so the overlay adapts too) */
+@container (max-width: 1100px) { .ls-activity { display: none; } }
+@media (max-width: 900px) {
+  .ls-social, .ls-social.no-members { grid-template-columns: 72px 220px minmax(0, 1fr); }
+  .ls-members { display: none; }
+}
+@media (max-width: 640px) {
+  .ls-social, .ls-social.no-members { grid-template-columns: minmax(0, 1fr); }
+  .ls-rail, .ls-side { position: absolute; top: 0; bottom: 0; z-index: 10; transform: translateX(-110%); transition: transform 0.24s var(--ls-ease), visibility 0s 0.24s; visibility: hidden; }
+  .ls-rail { left: 0; width: 72px; }
+  /* The list sits right of the rail, so it moves its own width plus the rail's to be fully out of sight. */
+  .ls-side { left: 72px; width: min(280px, calc(100% - 72px)); box-shadow: var(--ls-shadow); transform: translateX(calc(-100% - 96px)); }
+  .ls-social.drawer-open .ls-rail, .ls-social.drawer-open .ls-side { transform: none; visibility: visible; transition: transform 0.24s var(--ls-ease); }
+  /* the chat dims behind the open drawer; a tap there closes it */
+  .ls-main { position: relative; }
+  .ls-main::after { content: ""; position: absolute; inset: 0; z-index: 9; background: rgba(3, 6, 10, 0.5); opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+  .ls-social.drawer-open .ls-main::after { opacity: 1; pointer-events: auto; }
+  .ls-drawer-btn { display: inline-flex; }
+  /* (room on the right for the Seen face, always, so it never wraps a line when it comes) */
+  .ls-msg { padding-right: 32px; }
+  .ls-seen-mark { right: 9px; }
+  /* friend rows: room for the name (tapping the row opens the chat, so no Message button) */
+  .ls-friend-list { padding: 4px 10px 16px; }
+  .ls-friend-row { gap: 10px; padding: 9px 8px; }
+  .ls-friend-row .ls-round { width: 34px; height: 34px; }
+  .ls-friend-row .ls-round-msg { display: none; }
+  /* the Friends tabs swipe sideways: a fade at the right edge says there's more */
+  .ls-main-head:has(> .ls-tab) { padding-right: 36px; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent); }
+  .ls-settings { flex-direction: column; }
+  .ls-settings-nav { width: auto; display: flex; flex-wrap: wrap; gap: 4px; }
+  .ls-roles, .ls-ow { flex-direction: column; }
+  .ls-role-list, .ls-ow-list { width: auto; }
+  .ls-overlay { padding: 0; }
+  .ls-overlay-win { border-radius: 0; border: 0; }
+  .ls-overlay-hint { display: none; }
+}
+
+/* emoji (Twemoji pictures) */
+.ls-emoji { display: inline-block; width: 1.375em; height: 1.375em; margin: 0 0.06em; vertical-align: -0.32em; object-fit: contain; }
+.ls-msg-text.jumbo .ls-emoji { width: 48px; height: 48px; margin: 0 2px 0 0; vertical-align: middle; }
+.ls-emoji-big { display: block; width: 32px; height: 32px; flex: none; }
+/* (v2) tooltips stay dark in both themes (they float over anything), lit along the top */
+.ls-tip { position: fixed; z-index: 2147483645; max-width: 280px; padding: 7px 11px; border-radius: 8px; background: #070b10; color: #e9eef3; border: 1px solid #1d2733;
+  font-size: 12.5px; font-weight: 550; line-height: 1.4; box-shadow: 0 1px 0 rgba(255, 255, 255, 0.05) inset, var(--ls-e2); pointer-events: none; animation: ls-pop 0.12s var(--ls-ease-out); }
+html.ls-light .ls-tip { border-color: #070b10; box-shadow: 0 2px 6px rgba(20, 30, 45, 0.18), 0 10px 24px rgba(20, 30, 45, 0.16); }
+.ls-tip-react { display: flex; align-items: center; gap: 10px; }
+.ls-tip-react b { color: #fff; }
+
+.ls-emoji-picker { position: fixed; z-index: 2147483620; height: 400px; display: flex; flex-direction: column; background: var(--ls-panel2); border: 1px solid var(--ls-line);
+  border-radius: 12px; box-shadow: var(--ls-e3), var(--ls-edge); overflow: hidden; animation: ls-fade 0.14s ease-out, ls-spring-in 0.26s var(--ls-spring); }
+.ls-emoji-search { margin: 10px 10px 6px; width: calc(100% - 20px); padding: 7px 10px; }
+.ls-emoji-tabs { display: flex; gap: 2px; padding: 0 8px 6px; border-bottom: 1px solid var(--ls-line); }
+.ls-emoji-tab { flex: 1; display: inline-flex; justify-content: center; padding: 5px 0; border: 0; border-radius: 6px; background: none; cursor: pointer; filter: grayscale(1); opacity: 0.7; transition: opacity var(--ls-t1), background var(--ls-t1); }
+.ls-emoji-tab:hover { filter: none; opacity: 1; background: var(--ls-panel3); }
+.ls-emoji-tab .ls-emoji { width: 20px; height: 20px; margin: 0; vertical-align: 0; }
+.ls-emoji-grid { flex: 1; min-height: 0; overflow-y: auto; padding: 0 6px 6px; }
+.ls-emoji-sect { position: sticky; top: 0; z-index: 1; padding: 8px 4px 4px; background: var(--ls-panel2); color: var(--ls-muted); font: 700 11px var(--ls-font); text-transform: uppercase; letter-spacing: 0.06em; }
+.ls-emoji-cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)); }
+.ls-emoji-cell { display: inline-flex; align-items: center; justify-content: center; height: 38px; border: 0; border-radius: 8px; background: none; cursor: pointer; transition: background 0.08s; }
+.ls-emoji-cell:hover, .ls-emoji-cell:focus-visible { background: var(--ls-panel3); outline: none; }
+.ls-emoji-cell .ls-emoji-big { width: 28px; height: 28px; transition: transform 0.12s var(--ls-spring); }
+.ls-emoji-cell:hover .ls-emoji-big { transform: scale(1.16); }
+.ls-emoji-cell:active .ls-emoji-big { transform: scale(0.94); }
+.ls-emoji-tab.on, .ls-emoji-tab:focus-visible { filter: none; opacity: 1; background: var(--ls-panel3); outline: none; }
+.ls-emoji-empty { padding: 30px 10px; text-align: center; }
+.ls-emoji-foot { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 8px 12px; border-top: 1px solid var(--ls-line); background: var(--ls-bg2); color: var(--ls-strong); font-weight: 600; font-size: 13.5px; }
+.ls-emoji-foot-pic:empty { display: none; }
+
+/* GIFs (gifs.js): the composer's GIF button, the picker (a tab per provider, two even columns) and GIF messages */
+.ls-gif-btn span { padding: 1px 4px; border: 1.6px solid currentColor; border-radius: 4px; font: 800 10px/1.2 var(--ls-font); letter-spacing: 0.04em; }
+.ls-gif-picker { height: 440px; }
+.ls-gif-tabs { display: flex; gap: 4px; padding: 10px 10px 0; }
+.ls-gif-tabs[hidden] { display: none; }
+.ls-gif-tab { flex: 1; padding: 6px 0; border: 0; border-radius: 7px; background: none; color: var(--ls-muted); font: 700 12.5px var(--ls-font); letter-spacing: 0.05em; cursor: pointer; transition: background var(--ls-t1), color var(--ls-t1); }
+.ls-gif-tab:hover { background: var(--ls-panel3); color: var(--ls-text); }
+.ls-gif-tab.on { background: var(--ls-panel3); color: var(--ls-strong); box-shadow: inset 0 -2px 0 var(--ls-accent2); }
+.ls-gif-chips { display: flex; gap: 6px; padding: 0 10px 8px; overflow-x: auto; scrollbar-width: none; }
+.ls-gif-chips[hidden] { display: none; }
+.ls-gif-chip { flex: none; padding: 4px 10px; border: 1px solid var(--ls-line); border-radius: 999px; background: var(--ls-panel3); color: var(--ls-text); font: 600 12px var(--ls-font); white-space: nowrap; cursor: pointer;
+  transition: border-color var(--ls-t1), color var(--ls-t1), transform 0.08s var(--ls-ease); }
+.ls-gif-chip:hover, .ls-gif-chip.on { border-color: var(--ls-accent2); color: var(--ls-strong); }
+.ls-gif-chip:active { transform: scale(0.95); }
+.ls-gif-grid { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 8px; border-top: 1px solid var(--ls-line); }
+.ls-gif-cols { display: flex; gap: 6px; padding-top: 8px; }
+.ls-gif-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.ls-gif-cell { display: block; padding: 0; border: 0; border-radius: 8px; overflow: hidden; background: var(--ls-panel3); cursor: pointer; }
+.ls-gif-cell img { display: block; width: 100%; height: auto; transition: transform 0.12s var(--ls-spring), opacity var(--ls-t2) var(--ls-ease-out); }
+/* (a GIF fades in over its placeholder once it has loaded, or failed: gifs.js) */
+.ls-gif-cell img.ls-gif-wait { opacity: 0; }
+.ls-gif-cell:hover img { transform: scale(1.04); }
+.ls-gif-cell:active img { transform: scale(0.99); }
+.ls-gif-cell:focus-visible { outline: none; box-shadow: var(--ls-ring); }
+.ls-gif-foot { padding: 6px 12px; border-top: 1px solid var(--ls-line); background: var(--ls-bg2); color: var(--ls-muted); font: 700 11px var(--ls-font); letter-spacing: 0.06em; text-align: right; }
+.ls-gif { height: auto; cursor: zoom-in; }
+
+/* achievements (achievements.js): icons, rarity, pop-ups */
+.ach-ic { position: relative; flex: none; display: grid; place-items: center; overflow: hidden; border-radius: 8px; background: var(--ls-panel3); }
+/* One crisp hairline edge over every icon (pictures and badges alike); no glows,
+   which blur into smudges at badge sizes. Rarity shows in the text beside them. */
+.ach-ic::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1); }
+html.ls-light .ach-ic::after { box-shadow: inset 0 0 0 1px rgba(15, 25, 40, 0.12); }
+.ach-ic img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.ach-ic.locked img, .ach-ic.locked .ach-badge { filter: grayscale(1) brightness(0.45); }
+.ach-lock { position: absolute; inset: 0; display: grid; place-items: center; color: rgba(255, 255, 255, 0.75); }
+.ach-badge { width: 100%; height: 100%; display: grid; place-items: center; color: #fff; }
+/* Minecraft's frames, all the same square: task grey, goal blue, challenge (the rare ones) gold */
+.ach-badge.f-task { background: linear-gradient(180deg, #6b7b8c, #3d4955); }
+.ach-badge.f-goal { background: linear-gradient(180deg, #4f8fd6, #23558f); }
+.ach-badge.f-challenge { background: linear-gradient(180deg, #f2c24f, #b8791a); color: #2b1a00; }
+/* Minecraft's badges carry its app icon in the frame */
+.ach-badge.mc { box-shadow: inset 0 0 0 2px rgba(0, 0, 0, 0.22), inset 0 2px 0 rgba(255, 255, 255, 0.18); }
+.ach-badge.mc.f-task { background: linear-gradient(180deg, #5c6873, #333c45); }
+.ach-badge.mc img { width: 62%; height: 62%; object-fit: contain; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.35)); }
+
+.ach-pops { position: fixed; right: 18px; bottom: 18px; z-index: 2147483000; display: flex; flex-direction: column; gap: 10px; pointer-events: none; font-family: var(--ls-font); }
+.ach-pop { display: flex; align-items: center; gap: 14px; width: min(380px, calc(100vw - 36px)); padding: 12px 16px 12px 12px; border-radius: 12px;
+  background: linear-gradient(135deg, #1d2a39, #121a24); border: 1px solid #2c3b4d; color: #c9d5e0;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06); transform: translateY(24px) scale(0.96); opacity: 0;
+  transition: transform 0.38s cubic-bezier(0.2, 0.9, 0.25, 1.15), opacity 0.3s ease; }
+.ach-pop.in { transform: none; opacity: 1; }
+.ach-pop.out { transform: translateX(40px); opacity: 0; transition-duration: 0.32s; }
+.ach-pop.t-ultra { border-color: rgba(240, 184, 71, 0.6); background: linear-gradient(135deg, #3a2c12, #17140d 70%); }
+.ach-pop.t-rare { border-color: rgba(95, 182, 255, 0.5); }
+.ach-pop-text { min-width: 0; flex: 1; }
+.ach-pop-kicker { font-size: 11px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: #66c0f4; }
+.ach-pop.t-ultra .ach-pop-kicker { color: #f0b847; }
+.ach-pop-name { margin: 2px 0; font-size: 15px; font-weight: 700; color: #f4f7fa; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ach-pop-sub { font-size: 12px; color: #8191a3; }
+.ach-pop-row { display: flex; gap: 4px; margin-top: 6px; }
+.ach-pop .ach-ic { animation: ach-shine 1.1s ease 0.25s both; }
+@keyframes ach-shine { 0% { transform: scale(0.6) rotate(-12deg); } 60% { transform: scale(1.08) rotate(3deg); } 100% { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .ach-pop, .ach-pop.out { transition: opacity 0.2s; transform: none; } .ach-pop .ach-ic { animation: none; } }
+
+/* Name tags (core.js S.nametags; Admin > Name tags) */
+.ls-ntag { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding: 1px 7px; border-radius: 6px; border: 1px solid transparent; font-size: 11px; font-weight: 650; line-height: 16px; vertical-align: 1px; white-space: nowrap; max-width: 180px; overflow: hidden; text-overflow: ellipsis; cursor: default; flex: none; text-decoration: none; }
+.ls-ntag.bold { font-weight: 850; letter-spacing: 0.04em; text-transform: uppercase; font-size: 10px; }
+.ls-ntag-outline { background: transparent; }
+.ls-ntag-plain { padding: 0 2px; background: none; }
+.ls-ntag-img { width: 14px; height: 14px; object-fit: contain; image-rendering: auto; flex: none; }
+.ls-ntag-ic { font-size: 12px; line-height: 1; flex: none; }
+.ls-ntag-row { display: flex; flex-wrap: wrap; gap: 6px 0; margin-top: 4px; }
+.ls-ntag-row .ls-ntag:first-child { margin-left: 0; }
+.ls-ntag-big { font-size: 13px; padding: 2px 9px; line-height: 20px; }
+.ls-ntag-big .ls-ntag-img { width: 18px; height: 18px; }
+.ls-profile-name .ls-ntag { vertical-align: 3px; letter-spacing: normal; }
+.ls-profile-playing > .ls-ell { min-width: 0; }
+/* A name with tags is one line: the tags always sit to the right of the name. Tags that
+   don't fit wrap onto a second row, which is pushed far down and clipped, so a tag is
+   either shown whole or not at all (never a sliver). The profile pop-up shows them all. */
+div:has(> .ls-ntag):not(.sq-tier-top, .ls-profile-name, .lx-nt-order-chip), h1:has(> .ls-ntag), .sq-who:has(> .ls-ntag) {
+  display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; row-gap: 200px; min-width: 0; max-height: max(1.5em, 22px); overflow: hidden; overflow-wrap: normal; word-break: keep-all; }
+:is(div, h1, .sq-who):has(> .ls-ntag) > :not(.ls-ntag) { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+h1:has(> .ls-ntag) { max-height: 1.3em; }
+.ls-ntag { flex: none; }
+.ls-profile-name:has(> .ls-ntag) { display: flex; flex-wrap: wrap; align-items: center; row-gap: 4px; }
+.ls-profile-name:has(> .ls-ntag) > .ls-sub { flex-basis: 100%; }
+@media (max-width: 640px) { .lx-profile-id h1:has(> .ls-ntag) { justify-content: center; } }
+.ls-head-tagged { flex: 0 1 auto; }
+
+/* A name that is a picture link shows as the picture (core.js S.nameEl). */
+.ls-name-img { display: inline-block; height: 1.4em; max-width: 9em; vertical-align: middle; object-fit: contain; border-radius: 3px; }
+
+/* Link embeds under a message (ui.js embedsFor, server/embeds.js) */
+.ls-embed-slot:empty { display: none; }
+.ls-embed-img { max-width: min(100%, 420px); max-height: 320px; }
+.ls-embed-video { display: block; max-width: min(100%, 420px); max-height: 320px; margin-top: 6px; border-radius: 10px; background: #000; }
+.ls-embed { display: flex; gap: 12px; max-width: 432px; margin-top: 6px; padding: 10px 12px 12px; border-left: 4px solid var(--ls-panel3); border-radius: 6px; background: var(--ls-panel2); }
+.ls-embed-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+.ls-embed-site { color: var(--ls-muted); font-size: 12px; }
+.ls-embed-title { color: var(--ls-accent2, #00a8fc); font-weight: 700; font-size: 15px; text-decoration: none; overflow-wrap: anywhere; }
+.ls-embed-title:hover { text-decoration: underline; }
+.ls-embed-desc { color: var(--ls-text); font-size: 13.5px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.ls-embed-pic { width: 80px; height: 80px; flex: none; object-fit: cover; border-radius: 6px; cursor: zoom-in; }
+.ls-embed-pic.big { width: 100%; height: auto; max-height: 260px; margin-top: 6px; object-fit: cover; }
