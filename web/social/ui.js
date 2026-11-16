@@ -1552,7 +1552,7 @@
     }
 
     if (ui.friendsTab === "add") {
-      const input = h("input.ls-input", { placeholder: "Enter a username", maxLength: 16, autocomplete: "off", spellcheck: false });
+      const input = h("input.ls-input", { placeholder: "Enter a username", autocomplete: "off", spellcheck: false });
       const go = btn("ls-btn", "Send Friend Request", async () => {
         const name = input.value.trim();
         if (!name) return;

@@ -2942,7 +2942,7 @@
     pane.append(paneHead("Admins", "Give people exactly the admin permissions they need. Only you (the head admin) can change this. Admins can't act on each other."));
     const list = h("div.lx-table", null, skelRows(1));
     const err = h("div.ls-form-err");
-    const name = h("input.ls-input", { placeholder: "Username to make an admin", maxLength: 16, spellcheck: false, autocapitalize: "off", "aria-label": "Username to make an admin" });
+    const name = h("input.ls-input", { placeholder: "Username to make an admin", spellcheck: false, autocapitalize: "off", "aria-label": "Username to make an admin" });
     const choose = btn("ls-btn", "Choose permissions", async () => {
       err.textContent = "";
       try {
