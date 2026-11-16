@@ -466,6 +466,36 @@
   const currentServer = () => (ui.view.kind === "server" ? servers.get(ui.view.server) : null);
   const channelOf = (id) => currentServer()?.channels.find((ch) => ch.id === id) || null;
   const memberOf = (srv, name) => srv?.members.find((m) => m.name === name) || null;
+  // @mentions: the longest known username after each "@" (names can have spaces
+  // and any characters: admin renames). A copy of server/util.js findMentions.
+  const findMentions = (text, names, simple = false) => {
+    const out = [];
+    const body = String(text || "");
+    if (!body.includes("@")) return out;
+    const low = body.toLowerCase();
+    const word = /[A-Za-z0-9_]/;
+    const list = [...new Set(names.filter(Boolean))].map((n) => [n, n.toLowerCase()]).sort((a, b) => b[1].length - a[1].length);
+    for (let i = low.indexOf("@"); i >= 0; i = low.indexOf("@", i + 1)) {
+      if (i > 0 && word.test(body[i - 1])) continue; // (an email address, not a mention)
+      let hit = null;
+      for (const [n, l] of list) {
+        if (!low.startsWith(l, i + 1)) continue;
+        const after = body[i + 1 + l.length];
+        if (after && word.test(after) && word.test(l[l.length - 1])) continue; // "@Bob" isn't in "@Bobby"
+        hit = { at: i, len: l.length + 1, name: n };
+        break;
+      }
+      if (!hit && simple) { const m = /^[A-Za-z0-9_]{3,16}\b/.exec(body.slice(i + 1)); if (m) hit = { at: i, len: m[0].length + 1, name: m[0] }; }
+      if (hit) { out.push(hit); i += hit.len - 1; }
+    }
+    return out;
+  };
+  // The usernames a message here could mention: the server's members, or your friends, chats and groups.
+  const knownNames = (srv) => {
+    const d = core.data || {};
+    return [meName(), ...(srv?.members || []).map((m) => m.name), ...(d.friends || []).map((f) => f.name), ...(d.dms || []).map((f) => f.name),
+      ...(d.parties || []).flatMap((p) => (p.members || []).map((m) => m.name))];
+  };
   function topColor(srv, member) {
     if (!srv || !member) return null;
     let best = null;
@@ -1908,8 +1938,7 @@
 
   function mentionsMe(m, srv) {
     if (m.mine) return false;
-    const me = meName().toLowerCase();
-    if (new RegExp(`(^|[^A-Za-z0-9_])@${me}\\b`, "i").test(m.body)) return true;
+    if (findMentions(m.body, [meName()]).length) return true;
     if (srv && /(^|\s)@(everyone|here)\b/.test(m.body)) return true;
     if (srv) {
       const mine = memberOf(srv, meName())?.roles || [];
@@ -2063,10 +2092,10 @@
     return box;
   }
   function inline(text, into, srv) {
-    const re = /(https?:\/\/[^\s<>"]+)|(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(__[^_\n]+__)|(~~[^~\n]+~~)|(\*[^*\n]+\*)|(<@&\d+>)|(@(?:everyone|here)\b)|(@[A-Za-z0-9_]{3,16}\b)/g;
+    const re = /(https?:\/\/[^\s<>"]+)|(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(__[^_\n]+__)|(~~[^~\n]+~~)|(\*[^*\n]+\*)|(<@&\d+>)|(@(?:everyone|here)\b)/g;
     let at = 0;
     for (const m of text.matchAll(re)) {
-      if (m.index > at) emo.render(text.slice(at, m.index), into);
+      if (m.index > at) withMentions(text.slice(at, m.index), into, srv);
       const t = m[0];
       if (m[1]) into.append(h("a", { href: t, target: "_blank", rel: "noopener noreferrer", text: t }));
       else if (m[2]) into.append(h("code", { text: t.slice(1, -1) }));
@@ -2078,8 +2107,17 @@
         const role = srv?.roles.find((r) => r.id === Number(t.slice(3, -1)));
         into.append(h("span.ls-mention", { text: "@" + (role?.name || "deleted-role"), style: role?.color ? { color: role.color } : null }));
       } else if (m[8]) into.append(h("span.ls-mention", { text: t }));
-      else into.append(h("span.ls-mention.ls-click", { text: t, onclick: (e) => S.manage.profile(t.slice(1), e.currentTarget, srv) }));
       at = m.index + t.length;
+    }
+    if (at < text.length) withMentions(text.slice(at), into, srv);
+  }
+  // Plain text with its @username mentions (shown by nickname / display name; click for the profile).
+  function withMentions(text, into, srv) {
+    let at = 0;
+    for (const x of findMentions(text, knownNames(srv), true)) {
+      if (x.at > at) emo.render(text.slice(at, x.at), into);
+      into.append(h("span.ls-mention.ls-click", { text: "@" + displayName(srv, x.name), title: x.name, onclick: (e) => S.manage.profile(x.name, e.currentTarget, srv) }));
+      at = x.at + x.len;
     }
     if (at < text.length) emo.render(text.slice(at), into);
   }
@@ -2338,8 +2376,9 @@
       paintAc(input);
       return;
     }
-    const m = upto.match(/(^|\s)@([A-Za-z0-9_]{0,16})$/);
-    if (!m) return closeAc();
+    // (after "@": anything up to 48 characters, since usernames can have spaces now)
+    const m = upto.match(/(^|\s)@([^@\n]{0,48})$/);
+    if (!m || /^\s/.test(m[2])) return closeAc();
     const q = m[2].toLowerCase();
     ac.items = mentionCandidates().filter((x) => x.key.toLowerCase().split(/\s+/).some((w) => w.startsWith(q)) || x.key.toLowerCase().includes(q)).slice(0, 8);
     if (!ac.items.length) return closeAc();

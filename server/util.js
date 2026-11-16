@@ -11,6 +11,35 @@ export const NAME_RE = /^[A-Za-z0-9_]{3,16}$/;
 // and it shows instead of the username across the site; the username stays the
 // same and is what sign-in, friends and games still use. Any characters, 32 at most
 // (invisible/direction-flipping ones become spaces). Pages get {lowercase name: shown}.
+/**
+ * @mentions in a message: at each "@", the longest of these usernames written
+ * right after it (any case). Usernames can have spaces and any characters
+ * (admin renames), so this matches known names instead of a pattern.
+ * (simple: also take an unknown 3-16 letters/numbers/_ name; a copy is in web/social/ui.js)
+ */
+export const findMentions = (text, names, simple = false) => {
+  const out = [];
+  const body = String(text || "");
+  if (!body.includes("@")) return out;
+  const low = body.toLowerCase();
+  const word = /[A-Za-z0-9_]/;
+  const list = [...new Set(names.filter(Boolean))].map((n) => [n, n.toLowerCase()]).sort((a, b) => b[1].length - a[1].length);
+  for (let i = low.indexOf("@"); i >= 0; i = low.indexOf("@", i + 1)) {
+    if (i > 0 && word.test(body[i - 1])) continue; // (an email address, not a mention)
+    let hit = null;
+    for (const [n, l] of list) {
+      if (!low.startsWith(l, i + 1)) continue;
+      const after = body[i + 1 + l.length];
+      if (after && word.test(after) && word.test(l[l.length - 1])) continue; // "@Bob" isn't in "@Bobby"
+      hit = { at: i, len: l.length + 1, name: n };
+      break;
+    }
+    if (!hit && simple) { const m = /^[A-Za-z0-9_]{3,16}\b/.exec(body.slice(i + 1)); if (m) hit = { at: i, len: m[0].length + 1, name: m[0] }; }
+    if (hit) { out.push(hit); i += hit.len - 1; }
+  }
+  return out;
+};
+
 export const DISPLAY_MAX = 32;
 export const cleanDisplay = (v) => [...String(v ?? "").replace(/[\x00-\x1f\x7f-\x9f​‌‎‏‪-‮⁠-⁤⁦-⁯﻿￹-￻]/g, " ")
   .replace(/\s+/g, " ").trim()].slice(0, DISPLAY_MAX).join("").trim() || null;
