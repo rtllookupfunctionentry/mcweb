@@ -6,6 +6,16 @@ export const NAME_RE = /^[A-Za-z0-9_]{3,16}$/;
 // Minecraft only takes 3-16 letters, numbers or _, so a name outside that plays
 // under one made from it: its letters/numbers/_ plus "_<id>" (unique), 16 at most.
 // Pages get it as me.gameName (boot and sync).
+
+// Display names (friends/migrate-33): anyone sets their own (social.js display_name)
+// and it shows instead of the username across the site; the username stays the
+// same and is what sign-in, friends and games still use. Any characters, 32 at most
+// (invisible/direction-flipping ones become spaces). Pages get {lowercase name: shown}.
+export const DISPLAY_MAX = 32;
+export const cleanDisplay = (v) => [...String(v ?? "").replace(/[\x00-\x1f\x7f-\x9f​‌‎‏‪-‮⁠-⁤⁦-⁯﻿￹-￻]/g, " ")
+  .replace(/\s+/g, " ").trim()].slice(0, DISPLAY_MAX).join("").trim() || null;
+export const displayNamesStep = (db) => db.prepare("SELECT name, display_name FROM users WHERE display_name IS NOT NULL");
+export const displayNamesFrom = (rows) => Object.fromEntries(rows.map((r) => [r.name.toLowerCase(), r.display_name]));
 export const gameName = (user) => {
   const name = String(user?.name || "");
   if (NAME_RE.test(name)) return name;

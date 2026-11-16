@@ -5,7 +5,7 @@ import { P } from "./perms.js";
 import { channelChat, recordMentions, serverSummaries } from "./servers.js";
 import { SEQUEL_TAGS_KEY, sequelTags } from "./sequel.js";
 import { profileFrom, profileSteps } from "./stats.js";
-import { DAY, NAME_RE, gameName, avatarUrl, fail, int, json, randomKey, text, userByName } from "./util.js";
+import { DAY, NAME_RE, avatarUrl, cleanDisplay, displayNamesFrom, displayNamesStep, fail, gameName, int, json, randomKey, text, userByName } from "./util.js";
 
 const ONLINE_WINDOW_MS = 120_000;
 const STATUSES = new Set(["online", "away", "dnd", "invisible"]);
@@ -108,7 +108,7 @@ export async function state(c) {
   const { db, user, now } = c;
   const id = user.id;
   // Servers are read at the same time as the rest.
-  const [[friends, incoming, outgoing, unread, blocks, parties, members, partyUnread, dms], servers] = await Promise.all([db.batch([
+  const [[friends, incoming, outgoing, unread, blocks, parties, members, partyUnread, dms, shown], servers] = await Promise.all([db.batch([
     db.prepare("SELECT u.* FROM friends f JOIN users u ON u.id = f.b WHERE f.a = ?").bind(id),
     db.prepare("SELECT u.name, u.avatar, r.created FROM requests r JOIN users u ON u.id = r.from_id WHERE r.to_id = ? ORDER BY r.created DESC").bind(id),
     db.prepare("SELECT u.name, u.avatar, r.created FROM requests r JOIN users u ON u.id = r.to_id WHERE r.from_id = ? ORDER BY r.created DESC").bind(id),
@@ -123,6 +123,7 @@ export async function state(c) {
     // Recent one-to-one chats, friends or not, newest first.
     db.prepare("SELECT u.*, x.last, x.last_at FROM (SELECT CASE WHEN from_id = ? THEN to_id ELSE from_id END AS other, MAX(id) AS last, MAX(created) AS last_at FROM messages "
       + "WHERE (from_id = ? OR to_id = ?) AND party_id IS NULL AND channel_id IS NULL AND to_id != 0 GROUP BY other ORDER BY last DESC LIMIT 40) x JOIN users u ON u.id = x.other").bind(id, id, id),
+    displayNamesStep(db),
   ]), serverSummaries(c)]);
   const punread = Object.fromEntries(partyUnread.results.map((r) => [r.party_id, r.n]));
   const friendNames = new Set(friends.results.map((f) => f.name));
@@ -130,8 +131,10 @@ export async function state(c) {
   const seen = (u) => (shut.has(u.name.toLowerCase()) ? unnoted(presence(u, now)) : presence(u, now));
   const note = liveNote(user, now);
   return {
-    me: { id: user.id, name: user.name, gameName: gameName(user), avatar: avatarUrl(user.name, user.avatar), status: user.status, note, noteUntil: note ? user.note_until || null : null, created: user.created, hasPassword: !!user.pw_hash },
+    me: { id: user.id, name: user.name, gameName: gameName(user), avatar: avatarUrl(user.name, user.avatar), status: user.status, note, noteUntil: note ? user.note_until || null : null, created: user.created, hasPassword: !!user.pw_hash, displayName: user.display_name || null },
     now,
+    // displayNames: {lowercase username: display name} for everyone who set one (core.js S.shown)
+    displayNames: displayNamesFrom(shown.results),
     friends: friends.results.map(seen),
     dms: dms.results.map((u) => ({ ...seen(u), friend: friendNames.has(u.name), last: u.last, lastAt: u.last_at })),
     incoming: incoming.results.map((r) => ({ ...r, avatar: avatarUrl(r.name, r.avatar) })),
@@ -291,6 +294,16 @@ export const socialRoutes = {
    * until it's cleared). Empty text clears it. Answers with just the caller's
    * own fields: nothing else changed.
    */
+  /** Your display name: any characters, up to DISPLAY_MAX (util.js); empty clears it (shows the username). */
+  async display_name(c, body) {
+    const { db, user } = c;
+    const shown = cleanDisplay(body.name);
+    if ((user.display_name || null) === shown) return json({ ok: true, displayName: shown });
+    await db.prepare("UPDATE users SET display_name = ? WHERE id = ?").bind(shown, user.id).run();
+    user.display_name = shown;
+    return json({ ok: true, displayName: shown });
+  },
+
   async status_note(c, body) {
     const { db, user, now } = c;
     const note = cleanNote(body.text);

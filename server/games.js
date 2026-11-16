@@ -5,7 +5,7 @@ import { adminPerms, prefsOf } from "./auth.js";
 import { END_KEY, endFrom } from "./mcserver.js";
 import { HZ_END_KEY } from "./hzserver.js";
 import { nametagWhoStep, nametagsFrom } from "./nametags.js";
-import { HEAD_ADMIN_ID, avatarUrl, gameName, json } from "./util.js";
+import { HEAD_ADMIN_ID, avatarUrl, displayNamesFrom, displayNamesStep, gameName, json } from "./util.js";
 
 export const GAME_ID_RE = /^[a-z0-9-]{2,32}$/;
 export const GAME_PATH_RE = /^\/games\/[a-z0-9-]{2,32}\/$/;
@@ -78,6 +78,7 @@ export const gameRoutes = {
       // (Feedback: how many of your submissions an admin has answered since you last looked)
       db.prepare("SELECT COUNT(*) AS n FROM feedback WHERE user_id = ? AND player_unread = 1").bind(user.id),
       ...(head ? [] : [db.prepare("SELECT perm FROM admin_grants WHERE user_id = ?").bind(user.id)]),
+      displayNamesStep(db),
       nametagWhoStep(db), // (who wears which name tag: server/nametags.js; always last)
     ]);
     const perms = head ? null : out[5].results.map((r) => r.perm); // as adminPerms gives them
@@ -90,7 +91,7 @@ export const gameRoutes = {
     // A game's own banner (Admin > Site), shown on that game's page instead of the main one.
     const gameBanners = Object.fromEntries(games.filter((g) => set[`banner:${g.id}`]).map((g) => [g.id, set[`banner:${g.id}`]]));
     return json({
-      me: { id: user.id, name: user.name, gameName: gameName(user), avatar: avatarUrl(user.name, user.avatar), created: user.created, status: user.status },
+      me: { id: user.id, name: user.name, gameName: gameName(user), avatar: avatarUrl(user.name, user.avatar), created: user.created, status: user.status, displayName: user.display_name || null },
       head: user.id === HEAD_ADMIN_ID,
       admin: perms === null ? "all" : perms,
       prefs: prefsOf(user),
@@ -105,6 +106,8 @@ export const gameRoutes = {
         gifs: { klipy: set.gif_klipy || null, giphy: set.gif_giphy || null },
         // nametags: the admin-made name tags and who wears them (server/nametags.js)
         nametags: nametagsFrom(set.nametags, out[out.length - 1].results),
+        // displayNames: {lowercase username: display name} (server/social.js; core.js S.shown)
+        displayNames: displayNamesFrom(out[out.length - 2].results),
         // servers: which game's own server checked in during the last 3 minutes (server/mcserver.js, hzserver.js)
         servers: { minecraft: serverUp(set, "mcserver"), horizon: serverUp(set, "hzserver") } },
     });

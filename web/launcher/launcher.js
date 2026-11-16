@@ -361,7 +361,7 @@
     };
     const user = h("div.lx-user", { onclick: openMenu, onkeydown: (e) => { if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown") { e.preventDefault(); openMenu(e); } },
       tabIndex: 0, role: "button", "aria-haspopup": "menu", "aria-label": "Account menu", "data-k": userKey(me) },
-      avatar(me, 32, core.shownStatus()), h("div.lx-user-text", null, h("div.ls-name", null, me.name, ...S.nametags(me.name, { max: 6 })), h("div.ls-sub", { text: STATUS_LABEL[core.myStatus()] || "" })), h("span.ls-sub.lx-caret", null, S.icon("chevronDown", 16)));
+      avatar(me, 32, core.shownStatus()), h("div.lx-user-text", null, h("div.ls-name", null, S.shown(me.name), ...S.nametags(me.name, { max: 6 })), h("div.ls-sub", { text: STATUS_LABEL[core.myStatus()] || "" })), h("span.ls-sub.lx-caret", null, S.icon("chevronDown", 16)));
     // Keyboard users can jump past the top bar straight to the page.
     const skip = h("button.lx-skip", { type: "button", onclick: () => { const m = document.querySelector(".lx-content"); m?.setAttribute("tabindex", "-1"); m?.focus(); } }, "Skip to content");
     bar.append(skip, h("a.lx-brand", { href: "#/library", "aria-label": "Launcher home" }, h("span.lx-logo", null, S.logo(26)), h("span", { text: "LAUNCHER" })), nav, h("span.ls-grow"), user);
@@ -1087,7 +1087,7 @@
       const g = gameById(f.game);
       const where = UH.whereText(f);
       body.append(h("div.lx-now-row", null, profileLink(f.name, avatar(f, 38, f.status)),
-        h("div.lx-now-text", null, h("div.ls-ell", null, profileLink(f.name, h("b", { text: f.name })), ...S.nametags(f.name, { max: 6 })),
+        h("div.lx-now-text", null, h("div.ls-ell", null, profileLink(f.name, h("b", { text: S.shown(f.name) })), ...S.nametags(f.name, { max: 6 })),
           h("div.ls-sub.ls-ell.lx-now-game-line", { title: [core.gameName(f.game), where].filter(Boolean).join(" · ") }, h("span.lx-now-gname", { text: core.gameName(f.game) }), where ? h("span.lx-now-where", { text: " · " + where }) : null),
           f.since ? h("div.lx-now-time", null, S.icon("clock", 12), UH.since(f.since)) : null),
         f.worldCode && f.playingWith !== core.data.me.name && g?.path ? btn("ls-btn.small.green", "Join", () => S.ui.joinWorld(f.name, f.worldCode, f.game))
@@ -1453,7 +1453,7 @@
     for (const f of all ? rows : rows.slice(0, FWP_SHOWN)) {
       const now = f.game === game.id && f.status !== "offline";
       body.append(h("div.ls-friend-row.lx-fwp" + (now ? ".now" : ""), null, profileLink(f.name, avatar(f, 34, f.status)),
-        h("div.ls-grow.ls-ell", null, h("div", null, profileLink(f.name, h("b", { text: f.name })), ...S.nametags(f.name, { max: 6 })),
+        h("div.ls-grow.ls-ell", null, h("div", null, profileLink(f.name, h("b", { text: S.shown(f.name) })), ...S.nametags(f.name, { max: 6 })),
           h("div.ls-sub.ls-ell", { text: now ? S.ui.helpers.statusText(f) : `Last played ${core.ago(f.played)}` })),
         now && f.worldCode && game.path ? btn("ls-btn.small.green", "Join", () => S.ui.joinWorld(f.name, f.worldCode, game.id))
           : f.ms > 0 ? h("div.lx-fwp-hrs", null, h("b", { text: hours(f.ms) }), h("span.ls-sub", { text: "on record" })) : null));
@@ -1517,7 +1517,9 @@
         h("div.lx-profile-av.s-" + tone, null, avatar(who, 128, who.status)),
         h("div.ls-grow.lx-profile-id", null,
           // (the admin-made name tags sit in the name line, like the Sequel tags: core.js S.nametags)
-          h("h1", null, who.name || name, SQ?.tags(p?.sequel), S.nametags(who.name || name, { max: 12 }).map((el) => { el.classList.add("ls-ntag-big"); return el; })),
+          h("h1", null, S.shown(who.name || name), SQ?.tags(p?.sequel), S.nametags(who.name || name, { max: 12 }).map((el) => { el.classList.add("ls-ntag-big"); return el; })),
+          // (the username under a display name)
+          S.shown(who.name || name) !== (who.name || name) ? h("div.ls-sub.lx-profile-user", { text: who.name || name }) : null,
           who.status ? h("div.lx-profile-status.s-" + tone, null, playingGame ? artFor(playingGame, "icon") : h("i.lx-profile-dot"), h("span.ls-ell", { text: S.ui.helpers.statusText(who) }))
             : p ? null : skel(".lx-skel-pill"),
           // Their custom status (left out across a block, server/social.js), as a bubble under the status.
@@ -2085,8 +2087,21 @@
     const err = h("div.ls-form-err");
     pane.append(paneHead("My Account", "Your name, picture and password."),
       h("div.lx-account-card", null, avatar(me, 88, core.shownStatus()), h("div.ls-grow", null,
-        h("div.lx-account-name", null, me.name, ...S.nametags(me.name, { max: 6 })), h("div.ls-sub", { text: `Member since ${shortDate(me.created)} · usernames can't be changed` }),
+        h("div.lx-account-name", null, S.shown(me.name), ...S.nametags(me.name, { max: 6 })), h("div.ls-sub", { text: `Username ${me.name} (can't be changed) · member since ${shortDate(me.created)}` }),
         h("div.ls-row-gap.lx-account-btns", null,
+          // Display name: anyone, any time (server/social.js display_name); the username stays.
+          btn("ls-btn.small", "Change display name", async () => {
+            const name = await S.manage.ask("Display name", "What everyone sees instead of your username. Change it whenever you like; leave it empty to show your username. Your username stays the same for signing in, friends and games.", { value: core.data?.me?.displayName || core.boot.me.displayName || "", ok: "Save", maxLength: 32, label: "Display name", placeholder: me.name });
+            if (name === null) return;
+            try {
+              const out = await core.run("display_name", { name });
+              core.boot.me.displayName = out.displayName;
+              if (core.data?.me) core.data.me.displayName = out.displayName;
+              await core.sync?.();
+              render();
+              toast(out.displayName ? `Display name set to ${out.displayName}.` : "Display name cleared.");
+            } catch (e) { toast(e.message || "That didn't save.", true); }
+          }),
           btn("ls-btn.small", "Change picture", () => S.ui.pickFile("image/*", async (file) => {
             try {
               const bmp = await createImageBitmap(file);
