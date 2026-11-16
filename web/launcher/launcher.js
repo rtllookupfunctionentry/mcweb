@@ -1,0 +1,3447 @@
+// The launcher page: sign-in / sign-up / recovery, then a Steam-style shell
+// with the game library, the social page, settings and (for admins) the
+// admin dashboard. Social itself lives in /social/*.js.
+(() => {
+  const S = globalThis.LauncherSocial;
+  const core = S.core;
+  const { h, btn, avatar, STATUS_LABEL } = S.ui.helpers;
+  const app = document.getElementById("app");
+  const toast = (t, bad) => S.ui.toast(t, bad);
+  const NAME_RE = /^[A-Za-z0-9_]{3,16}$/;
+
+  // Old links: "/?join=..." used to open Minecraft directly.
+  const qs = new URLSearchParams(location.search);
+  if (qs.has("join")) { location.replace(`/games/minecraft/#join=${encodeURIComponent(qs.get("join"))}`); return; }
+
+  let site = { downloads: null, signupOpen: false };
+  let screen = "signin"; // signin | signup | recover | suspended | app
+  // ---- problem reports: a launcher that sticks on its loading outline or breaks
+  // tells the server where (boot_reports, game "launcher"; read with wrangler) ----
+  let reportsLeft = 4, startStage = "scripts";
+  function reportProblem(kind, step, extra) {
+    if (reportsLeft-- <= 0 || !core.boot) return;
+    let loads = [];
+    try { loads = [...cache].slice(0, 30).map(([k, c]) => `${k}:${c.busy ? "busy" : c.error ? "err" : c.data == null ? "none" : "ok"}`); } catch {}
+    const report = { kind, step: String(step).slice(0, 80), route: location.hash.slice(0, 80), stage: startStage, core: core.bootStage || null, screen,
+      ms: Math.round(performance.now()), loads, ua: navigator.userAgent.slice(0, 160), ...extra };
+    core.api("boot_report", { game: "launcher", report }, { quiet: true }).catch(() => {});
+  }
+  const errorText = (e) => ({ message: String(e?.message || e).slice(0, 300), stack: String(e?.stack || "").slice(0, 1500) });
+  addEventListener("error", (e) => reportProblem("error", e.message || "error", errorText(e.error || e.message)));
+  addEventListener("unhandledrejection", (e) => reportProblem("error", e.reason?.message || "rejection", errorText(e.reason)));
+  let suspended = null;
+  const socialEl = h("div.lx-social-host");
+  let socialMounted = false;
+
+  // ---- helpers ----
+  const field = (label, input, hint) => h("label.ls-field", null, h("span.ls-field-label", { text: label }), input, hint ? h("span.ls-sub", { text: hint }) : null);
+  async function attempt(errEl, fn) {
+    errEl.textContent = "";
+    try { return await fn(); } catch (e) {
+      errEl.textContent = e.message;
+      // (the message slides in under what it's about; it ends where it's drawn even if cut short)
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) try { errEl.animate([{ opacity: 0, transform: "translateY(-4px)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: EASE_OUT }); } catch {}
+      return undefined;
+    }
+  }
+  /** Runs `fn` with `button` showing a spinner (and not pressable) until it's done. */
+  async function busy(button, fn) {
+    button.disabled = true;
+    button.classList.add("busy");
+    try { return await fn(); } finally { button.disabled = false; button.classList.remove("busy"); }
+  }
+  // A password box with an eye to show what was typed, and a Caps Lock warning under it.
+  const EYE = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+  const EYE_OFF = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.6 5.1A10.4 10.4 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-2.6 3.5M6.6 6.6A17.4 17.4 0 0 0 2 12s3.6 7 10 7a9.8 9.8 0 0 0 5.4-1.6M3 3l18 18M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+  function pwField(label, input, hint) {
+    const eye = h("button.lx-pw-eye", { type: "button", title: "Show password", "aria-label": "Show password", "aria-pressed": "false" });
+    eye.innerHTML = EYE;
+    eye.addEventListener("click", () => {
+      const show = input.type === "password";
+      input.type = show ? "text" : "password";
+      eye.innerHTML = show ? EYE_OFF : EYE;
+      eye.title = show ? "Hide password" : "Show password";
+      eye.setAttribute("aria-label", eye.title);
+      eye.setAttribute("aria-pressed", String(show));
+      input.focus();
+    });
+    const caps = h("span.lx-caps", { text: "Caps Lock is on", hidden: true });
+    const check = (e) => { if (e.getModifierState) caps.hidden = !e.getModifierState("CapsLock"); };
+    input.addEventListener("keydown", check);
+    input.addEventListener("keyup", check);
+    input.addEventListener("blur", () => { caps.hidden = true; });
+    return h("label.ls-field", null, h("span.ls-field-label", { text: label }), h("div.lx-pw", null, input, eye), caps, hint ? h("span.ls-sub", { text: hint }) : null);
+  }
+  /** A friendly "nothing here" line: an icon, what's missing and what to do about it. */
+  const emptyState = (icon, text, sub) => h("div.lx-empty", null, h("span.lx-empty-ic", null, S.icon(icon, 20)),
+    h("div.lx-empty-body", null, h("div.lx-empty-text", { text }), sub ? h("div.ls-sub", { text: sub }) : null));
+  /** Placeholder rows while a list loads. */
+  const loadingRows = (n = 3, cls = ".lx-skel-row") => h("div.lx-loading-rows", { "aria-busy": "true", "aria-label": "Loading" }, ...Array.from({ length: n }, () => h("div.lx-skel" + cls)));
+  // Settings and admin pages: a title with a line under it, then groups of rows on cards.
+  const paneHead = (title, sub, ...extra) => h("header.lx-pane-head", null, h("div.ls-grow", null, h("h2", { text: title }), sub ? h("p.ls-sub", { text: sub }) : null), ...extra);
+  const group = (title, sub, ...kids) => h("section.lx-group", null,
+    title ? h("div.lx-group-head", null, h("h3", null, title), sub ? h("p.ls-sub", { text: sub }) : null) : null,
+    h("div.lx-group-body", null, ...kids));
+  // Something that can't be undone, apart from the rest: a red-edged card with what it does and its button(s).
+  const dangerZone = (title, text, ...buttons) => h("section.lx-group.lx-danger", null, h("div.lx-danger-row", null,
+    h("span.lx-danger-ic", null, S.icon("alert", 18)), h("div.ls-grow", null, h("h3", { text: title }), h("p.ls-sub", { text })), h("div.lx-danger-btns", null, ...buttons)));
+  // A count beside a group's title ("Blocked 3"), and a date the way the admin and settings pages write it.
+  const countPill = (n) => h("span.lx-count", { text: String(n) });
+  const shortDate = (t) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  /** Placeholder rows in the shape of a list row: a picture and two lines. */
+  const skelRows = (n, pic = ".lx-skel-pic") => h("div.lx-loading-rows.lx-skel-rows", { "aria-busy": "true", "aria-label": "Loading" },
+    ...Array.from({ length: n }, (_, i) => h("div.lx-skel-trow", { style: `--w: ${[62, 48, 70, 55, 40, 66][i % 6]}%` }, h("i.lx-skel" + pic), h("div.ls-grow", null, h("i.lx-skel.lx-skel-l1"), h("i.lx-skel.lx-skel-l2")))));
+  /** A failed load: what went wrong, and a way to try again. */
+  const errorState = (title, msg, retry) => h("div.lx-fail", { role: "alert" }, emptyState("wifiOff", title, msg), retry ? btn("ls-btn.grey.small", [S.icon("refresh", 15), "Try again"], retry) : null);
+  // On a phone the side menu is a row of tabs: the open one scrolls into view when the page opens.
+  const showTab = (nav) => requestAnimationFrame(() => {
+    const on = nav.querySelector(".on");
+    if (!on || !nav.closest(".lx-fresh") || nav.scrollWidth <= nav.clientWidth) return;
+    const a = on.getBoundingClientRect(), b = nav.getBoundingClientRect();
+    nav.scrollLeft += a.left + a.width / 2 - (b.left + b.width / 2);
+  });
+  const route = () => {
+    const raw = location.hash.replace(/^#\/?/, "");
+    const [page, ...rest] = raw.split("/");
+    // (no hash at all is the library too: "".split gives [""], which a default wouldn't catch)
+    return { page: page || "library", rest };
+  };
+  const go = (hash) => { if (location.hash !== hash) location.hash = hash; else render(); };
+  S.openSettings = () => go("#/settings/account");
+  S.openProfile = (name) => go(`#/profile/${encodeURIComponent(name)}`);
+
+  // ---- game art: the game's banner or cover picture with its official logo (or a plain colour tile); the small icon is its app icon ----
+  const ART_COLOUR = { minecraft: "#3f6b34", gardendless: "#2d6496", terraria: "#4f86c9", gettingoverit: "#4f7898", plague: "#6e1420", amongus: "#c61111", btd6: "#2f7fd1", stickfight: "#14122e", stardew: "#2c5d9e", brotato: "#5b4a32", escapists2: "#d9731c", horizon: "#3f6b34", fnaf1: "#3a2a1a", fnaf2: "#3a2a1a", fnaf3: "#3a2a1a", fnaf4: "#3a2a1a", fnaf4he: "#3a2a1a", fnafworld: "#3a2a1a", fnafsl: "#3a2a1a", fnafucn: "#3a2a1a", fnafcollection: "#1a1410" };
+  // Stick Fight has no separate logo (its cover carries the name). Horizon has no
+  // pictures at all: a plain colour tile with its name.
+  const NO_PICTURES = new Set(["horizon"]);
+  // "fnafcollection" is the FNAF Collection's own art (a layout of all eight games); it has no logo, so its name is written on it.
+  // The FNAF games' banners, covers, logos and icons are from SteamGridDB (the user, 2026-11-15; tools/fnaf/art/CREDITS.txt).
+  const NO_LOGO = new Set(["stickfight", "fnafcollection"]);
+  // A picture's address changes with its version here, so devices drop a stale copy: the FNAF art (v2, 2026-11-16)
+  // was asked for before it existed, and phones kept Pages' "not found" answer (the launcher page) for a day.
+  const ART_V = { fnaf1: 2, fnaf2: 2, fnaf3: 2, fnaf4: 2, fnaf4he: 2, fnafworld: 2, fnafsl: 2, fnafucn: 2, fnafcollection: 2 };
+  const artUrl = (path, id) => (ART_V[id] ? `${path}?v=${ART_V[id]}` : path);
+  const ART_LOGO = Object.fromEntries(Object.keys(ART_COLOUR).filter((id) => !NO_LOGO.has(id) && !NO_PICTURES.has(id)).map((id) => [id, artUrl(`/launcher/logos/${id}.webp`, id)]));
+  const ART_ICON = Object.fromEntries(Object.keys(ART_COLOUR).filter((id) => !NO_PICTURES.has(id)).map((id) => [id, artUrl(`/launcher/logos/${id}-icon.webp`, id)]));
+  // Banner (hero) and cover (capsule) pictures in /launcher/art: Steam's library
+  // art for the Steam games, a view of Minecraft's title panorama. Steam's covers
+  // carry the game's name already; the others get the logo on top.
+  const ART_PICS = new Set(["minecraft", "terraria", "gettingoverit", "plague", "btd6", "stickfight", "amongus", "gardendless", "stardew", "brotato", "escapists2",
+    "fnaf1", "fnaf2", "fnaf3", "fnaf4", "fnaf4he", "fnafworld", "fnafsl", "fnafucn", "fnafcollection"]);
+  // Gardendless's cover is PvZ2's own title art, which carries the name.
+  const NAMED_COVERS = new Set(["terraria", "gettingoverit", "plague", "btd6", "stickfight", "gardendless", "stardew", "brotato", "escapists2", "fnaf1", "fnaf2", "fnaf3", "fnaf4", "fnaf4he", "fnafworld", "fnafsl", "fnafucn"]);
+  // Every picture is fetched once and kept in memory as a blob. The library
+  // repaints often (presence, stats), and a repaint used to throw away <img>
+  // elements while they were still downloading, so on a slow connection a
+  // banner could start over again and again and never show. Now a repaint gets
+  // the finished picture at once (no refetch, no blank frame). An answer that
+  // isn't a picture (Pages answers a missing file with the launcher page) or a
+  // failed download is tried again a little later, and the tile shows its logo
+  // or name meanwhile.
+  const picLoads = new Map(); // src -> { state: "busy" | "ok" | "bad", url, wait: Promise<boolean> }
+  function loadPic(src, priority) {
+    let p = picLoads.get(src);
+    if (!p) {
+      p = { state: "busy", url: src };
+      p.wait = fetch(src, priority ? { priority } : {})
+        .then((r) => { if (!r.ok || !/^image\//.test(r.headers.get("content-type") || "")) throw new Error(`${src}: ${r.status}`); return r.blob(); })
+        .then((blob) => { p.url = URL.createObjectURL(blob); p.state = "ok"; return true; },
+          () => { p.state = "bad"; setTimeout(() => picLoads.delete(src), 15_000); return false; });
+      picLoads.set(src, p);
+    }
+    return p;
+  }
+  /** An <img> for `src` that shows once the picture is in; `onFail` runs instead if it can't load. */
+  function artImg(sel, src, attrs, onFail) {
+    const p = loadPic(src, attrs?.fetchPriority);
+    const fail = (img) => { if (img.isConnected) onFail?.(img); };
+    if (p.state === "ok") {
+      const img = h(sel + ".in", { alt: "", ...attrs, src: p.url, decoding: "sync", draggable: false });
+      img.addEventListener("error", () => fail(img), { once: true });
+      return img;
+    }
+    const img = h(sel, { ...attrs, alt: attrs?.alt ?? "", draggable: false });
+    p.wait.then((good) => {
+      if (!good) return fail(img);
+      img.addEventListener("load", () => img.classList.add("in"), { once: true });
+      img.addEventListener("error", () => fail(img), { once: true });
+      img.decoding = "async";
+      img.src = p.url;
+    });
+    return img;
+  }
+  const pic = (src, attrs, onFail) => artImg("img.lx-art-pic", src, attrs, onFail);
+  // A game's logo over its banner on profiles (its app icon when it has no logo).
+  const gameLogo = (game) => {
+    const src = ART_LOGO[game.art] || ART_ICON[game.art];
+    return src ? artImg("img.lx-pgame-logo", src, { alt: game.name }, (img) => img.remove()) : null;
+  };
+  function artFor(game, kind) {
+    const box = h("div.lx-art.lx-art-" + kind);
+    const art = game.art || "";
+    const letter = () => h("span.lx-art-letter", { text: game.name[0] });
+    if (kind === "icon" && ART_ICON[art]) {
+      box.classList.add("lx-art-has-icon");
+      box.append(artImg("img.lx-art-ic", ART_ICON[art], {}, (img) => { box.classList.remove("lx-art-has-icon"); box.style.background = ART_COLOUR[art]; img.replaceWith(letter()); }));
+      return box;
+    }
+    box.style.background = ART_COLOUR[art] || (/^#[0-9a-f]{6}$/i.test(art) ? art : `hsl(${[...game.name].reduce((x, c) => (x * 31 + c.charCodeAt(0)) % 360, 7)} 35% 32%)`);
+    const src = !ART_PICS.has(art) ? null : kind === "hero" || kind === "banner" ? artUrl(`/launcher/art/${art}-hero.webp`, art) : kind === "capsule" ? artUrl(`/launcher/art/${art}-capsule.webp`, art) : null;
+    // A logo (or, without one, the name) over a plain tile; also what a picture that won't load falls back to.
+    const name = () => ART_LOGO[art] ? artImg("img.lx-art-logo", ART_LOGO[art], { alt: game.name }, (img) => img.replaceWith(h("div.lx-art-title", { text: game.name }))) : h("div.lx-art-title", { text: game.name });
+    const bare = kind === "banner" || (kind === "capsule" && src && NAMED_COVERS.has(art));
+    if (src) {
+      box.classList.add("lx-art-has-pic");
+      box.append(pic(src, kind === "hero" ? { fetchPriority: "high" } : {}, (img) => {
+        box.classList.remove("lx-art-has-pic");
+        img.remove();
+        if (bare && kind !== "banner") box.append(name());
+      }));
+    }
+    if (kind === "icon") box.append(letter());
+    else if (!bare) box.append(name());
+    return box;
+  }
+
+  // ---- installed games: each game page keeps its install in this browser's Cache Storage ----
+  // game id -> false (not installed) or the installed build (builds.js); games
+  // without a check always show Play. The last answer is remembered so the
+  // button doesn't flip while a slow check runs.
+  const INSTALLED_KEY = "lx-installed";
+  const BUILDS = globalThis.McWebBuilds;
+  // Each game's file type (the tutorial lists them); these are also the games
+  // whose install is checked, so a new game goes here.
+  const GAME_FILE = { minecraft: ".mcweb", terraria: ".tgame", gardendless: ".exe", gettingoverit: ".goigame", plague: ".plaguegame", amongus: ".augame", stickfight: ".sfgame", btd6: ".btd6game", stardew: ".svgame", brotato: ".btgame", escapists2: ".e2game", horizon: ".hzgame", fnaf1: ".fnafgame", fnaf2: ".fnafgame", fnaf3: ".fnafgame", fnaf4: ".fnafgame", fnaf4he: ".fnafgame", fnafworld: ".fnafgame", fnafsl: ".fnafgame", fnafucn: ".fnafgame" };
+  const installed = new Map((() => { try { return Object.entries(JSON.parse(localStorage.getItem(INSTALLED_KEY)) || {}); } catch { return []; } })());
+  const updateNeeded = (game) => !!game.path && !!BUILDS?.needsUpdate(game, installed.get(game.id));
+  // An optional new game file (patch note "optional"): offered in blue, PLAY stays.
+  const updateOffered = (game) => !!game.path && !!BUILDS?.updateAvailable?.(game, installed.get(game.id));
+  /** True when every game here that needs a game file is known not to be loaded in this browser. */
+  function noGamesLoaded() {
+    const games = (core.boot?.games || []).filter((g) => g.path && GAME_FILE[g.id]);
+    return games.length > 0 && games.every((g) => installed.get(g.id) === false);
+  }
+  async function checkInstalls() {
+    if (!globalThis.caches || !BUILDS) return;
+    const none = screen === "app" && noGamesLoaded();
+    let changed = false;
+    await Promise.all(Object.keys(GAME_FILE).map(async (id) => {
+      const have = await BUILDS.installed(id);
+      if (have !== undefined && installed.get(id) !== have) { installed.set(id, have); changed = true; }
+    }));
+    if (!changed) return;
+    try { localStorage.setItem(INSTALLED_KEY, JSON.stringify(Object.fromEntries(installed))); } catch {}
+    if (screen === "app" && noGamesLoaded() !== none && !document.activeElement?.matches?.("input, textarea, [contenteditable]")) return void render(); // the tabs move
+    if (screen === "app" && route().page === "library") quietRender(true);
+  }
+  const installsChecked = checkInstalls();
+  addEventListener("pageshow", (e) => { if (e.persisted) checkInstalls(); });
+
+  const bannerEl = (text) => h("div.lx-banner", { role: "status" }, h("span.lx-banner-ic", null, S.icon("megaphone", 16)), h("span.lx-banner-text", { text }));
+
+  // ---- signed-out screens (no banner here: it's for signed-in players) ----
+  function authShell(title, sub, form, foot, icon) {
+    const card = h("div.lx-auth-card", null,
+      h("div.lx-brand.big", null, h("span.lx-logo", null, S.logo(36)), h("span", { text: "LAUNCHER" })),
+      icon ? h("div.lx-auth-ic" + (icon === "ban" ? ".bad" : ""), null, S.icon(icon, 26)) : null,
+      h("h1", { text: title }), sub ? h("p.ls-sub", { text: sub }) : null, form, foot);
+    if (icon === "ban") return h("div.lx-auth", null, card);
+    // On a wide screen, what the launcher is sits beside the card (CSS hides it on narrow ones).
+    const point = (ic, title, text) => h("li", null, h("span.lx-auth-point-ic", null, S.icon(ic, 18)), h("div", null, h("b", { text: title }), h("span.ls-sub", { text })));
+    const side = h("div.lx-auth-side", null,
+      h("div.lx-brand.lx-auth-brand", null, h("span.lx-logo", null, S.logo(44)), h("span", { text: "LAUNCHER" })),
+      h("h2.lx-auth-hello", null, "Your games.", h("br"), h("span", { text: "Your friends." })),
+      h("p.lx-auth-pitch", { text: "One launcher for every game here, with chat, voice calls and achievements built in." }),
+      h("ul.lx-auth-points", null,
+        point("gamepad", "Play in your browser", "Load a game once, then play it right here."),
+        point("users", "Friends and voice chat", "See who's online, send a message or start a call."),
+        point("trophy", "Achievements", "Unlock them in every game and show them off.")));
+    return h("div.lx-auth", null, h("div.lx-auth-wrap", null, side, card));
+  }
+  function signinView() {
+    const name = h("input.ls-input", { autocomplete: "username", spellcheck: false, autocapitalize: "off" });
+    const pw = h("input.ls-input", { type: "password", autocomplete: "current-password", maxLength: 200 });
+    const err = h("div.ls-form-err", { role: "alert" });
+    const submit = btn("ls-btn.lx-big", "Sign in", () => attempt(err, async () => {
+      if (!name.value.trim() || !pw.value) throw new Error("Enter your username and password.");
+      await busy(submit, async () => {
+        await core.api("login", { name: name.value.trim(), password: pw.value });
+        await start(true);
+      });
+    }));
+    const form = h("form.ls-form.lx-auth-form", { onsubmit: (e) => e.preventDefault(), onkeydown: (e) => { if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); submit.click(); } } },
+      field("Username", name), pwField("Password", pw), err, submit);
+    setTimeout(() => name.focus(), 0);
+    return authShell("Sign in", "Welcome back! Sign in to play with your friends.", form, h("div.lx-auth-foot", null,
+      btn("ls-link", "Forgot your password?", () => { screen = "recover"; render(); }),
+      btn("ls-link", "Create an account", () => { screen = "signup"; render(); })));
+  }
+  function signupView() {
+    const name = h("input.ls-input", { autocomplete: "username", maxLength: 16, spellcheck: false, autocapitalize: "off" });
+    const pw = h("input.ls-input", { type: "password", autocomplete: "new-password", maxLength: 200 });
+    const pw2 = h("input.ls-input", { type: "password", autocomplete: "new-password", maxLength: 200 });
+    const phrase = h("input.ls-input", { type: "password", autocomplete: "off", maxLength: 100 });
+    const err = h("div.ls-form-err", { role: "alert" });
+    const submit = btn("ls-btn.lx-big", "Create account", () => attempt(err, async () => {
+      const n = name.value.trim();
+      if (!NAME_RE.test(n)) throw new Error("Usernames are 3-16 letters, numbers or underscores.");
+      if (pw.value.length < 6) throw new Error("Passwords need at least 6 characters.");
+      if (pw.value !== pw2.value) throw new Error("The passwords don't match.");
+      if (!phrase.value.trim()) throw new Error("Enter the secret phrase.");
+      if (!(await S.manage.confirm(`Create the account "${n}"?`, "This username is permanent and can never be changed. Make sure it isn't offensive.", { ok: "Create account" }))) return;
+      await busy(submit, async () => {
+        await core.api("register", { name: n, password: pw.value, phrase: phrase.value });
+        await start(true);
+        toast(`Welcome, ${n}!`);
+      });
+    }));
+    const form = h("form.ls-form.lx-auth-form", { onsubmit: (e) => e.preventDefault(), onkeydown: (e) => { if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); submit.click(); } } },
+      field("Username", name, "Permanent. It's also your in-game name. 3-16 letters, numbers or _."),
+      pwField("Password", pw, "At least 6 characters."), pwField("Password again", pw2),
+      pwField("Secret phrase", phrase, "Ask the person who runs this launcher for it."), err, submit);
+    setTimeout(() => name.focus(), 0);
+    return authShell("Create an account", site.signupOpen ? null : "Sign-up is closed right now.", form,
+      h("div.lx-auth-foot", null, btn("ls-link", "Back to sign in", () => { screen = "signin"; render(); })));
+  }
+  function recoverView() {
+    const name = h("input.ls-input", { autocomplete: "username", spellcheck: false, autocapitalize: "off" });
+    const code = h("input.ls-input", { autocomplete: "one-time-code", maxLength: 40, spellcheck: false, placeholder: "XXXX-XXXX-XXXX-XXXX-XXXX" });
+    const pw = h("input.ls-input", { type: "password", autocomplete: "new-password", maxLength: 200 });
+    const pw2 = h("input.ls-input", { type: "password", autocomplete: "new-password", maxLength: 200 });
+    const err = h("div.ls-form-err", { role: "alert" });
+    const submit = btn("ls-btn.lx-big", "Set new password", () => attempt(err, async () => {
+      if (pw.value !== pw2.value) throw new Error("The passwords don't match.");
+      await busy(submit, async () => {
+        await core.api("recover", { name: name.value.trim(), token: code.value, password: pw.value });
+        await start(true);
+        toast("Password changed. You're signed in, and every other device was signed out.");
+      });
+    }));
+    const form = h("form.ls-form.lx-auth-form", { onsubmit: (e) => e.preventDefault(), onkeydown: (e) => { if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); submit.click(); } } },
+      field("Username", name), field("Recovery code", code, "An admin gives you this code. It works once and expires after 30 minutes."),
+      pwField("New password", pw), pwField("New password again", pw2), err, submit);
+    setTimeout(() => name.focus(), 0);
+    return authShell("Reset your password", "Lost your password? Ask an admin for a recovery code, then enter it here.", form,
+      h("div.lx-auth-foot", null, btn("ls-link", "Back to sign in", () => { screen = "signin"; render(); })), "lock");
+  }
+  function suspendedView() {
+    return authShell("Account suspended", suspended?.error || "This account is suspended.", h("div.ls-form", null,
+      btn("ls-btn.grey.lx-big", "Sign out", async () => { await core.logout(); })), null, "ban");
+  }
+
+  // ---- signed-in shell ----
+  // What the top bar's account button shows: updateBadges() repaints it when this changes.
+  const userKey = (me) => [core.shownStatus(), core.myStatus(), me.avatar].join("|");
+  function topbar() {
+    const r = route();
+    const bar = h("header.lx-top");
+    const nav = h("nav.lx-nav");
+    const tab = (id, label, badge) => nav.append(h("a.lx-nav-item" + (r.page === id ? ".on" : ""), { href: `#/${id}`, "aria-current": r.page === id ? "page" : null }, label, badge ? h("span.ls-pill.inline", { text: String(badge) }) : null));
+    // With no game loaded yet the tutorial comes first (and opens on its own, see start()).
+    const firstTime = noGamesLoaded();
+    if (firstTime) tab("tutorial", "TUTORIAL");
+    tab("library", "LIBRARY");
+    tab("social", "SOCIAL", core.unreadTotal());
+    if (!firstTime) tab("tutorial", "TUTORIAL");
+    tab("feedback", "FEEDBACK", core.boot.feedbackUnread || 0);
+    tab("settings", "SETTINGS");
+    const admin = core.boot.admin;
+    if (admin === "all" || admin?.length) tab("admin", "ADMIN");
+    if (core.boot.site.downloads) nav.append(h("a.lx-nav-item", { href: core.boot.site.downloads, target: "_blank", rel: "noopener noreferrer" }, "DOWNLOADS", S.icon("external", 14)));
+    const me = core.data?.me || core.boot.me;
+    // A second click on the open menu closes it (the click outside it already did, see userMenu).
+    const openMenu = (e) => {
+      e.stopPropagation();
+      const anchor = e.currentTarget;
+      const shut = Number(anchor.dataset.shut || 0);
+      delete anchor.dataset.shut;
+      if (e.type === "click" && Date.now() - shut < 800) return;
+      userMenu(anchor, e.type === "keydown");
+    };
+    const user = h("div.lx-user", { onclick: openMenu, onkeydown: (e) => { if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown") { e.preventDefault(); openMenu(e); } },
+      tabIndex: 0, role: "button", "aria-haspopup": "menu", "aria-label": "Account menu", "data-k": userKey(me) },
+      avatar(me, 32, core.shownStatus()), h("div.lx-user-text", null, h("div.ls-name", null, me.name, ...S.nametags(me.name, { max: 6 })), h("div.ls-sub", { text: STATUS_LABEL[core.myStatus()] || "" })), h("span.ls-sub.lx-caret", null, S.icon("chevronDown", 16)));
+    // Keyboard users can jump past the top bar straight to the page.
+    const skip = h("button.lx-skip", { type: "button", onclick: () => { const m = document.querySelector(".lx-content"); m?.setAttribute("tabindex", "-1"); m?.focus(); } }, "Skip to content");
+    bar.append(skip, h("a.lx-brand", { href: "#/library", "aria-label": "Launcher home" }, h("span.lx-logo", null, S.logo(26)), h("span", { text: "LAUNCHER" })), nav, h("span.ls-grow"), user);
+    // On a phone the tabs scroll sideways: keep the open one in view.
+    setTimeout(() => {
+      const on = nav.querySelector(".on");
+      if (on && on.offsetLeft + on.offsetWidth > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = on.offsetLeft + on.offsetWidth - nav.clientWidth + 8;
+    }, 0);
+    return bar;
+  }
+  function userMenu(anchor, byKey) {
+    const menu = h("div.ls-menu.static", { role: "menu", "aria-label": "Account" });
+    const close = (refocus) => {
+      pop.remove();
+      removeEventListener("mousedown", away, true);
+      anchor.setAttribute("aria-expanded", "false");
+      if (refocus && anchor.isConnected) anchor.focus();
+    };
+    const item = (cls, kids, onclick, extra) => h("button.ls-menu-item" + cls, { type: "button", role: extra?.role || "menuitem", ...extra, onclick: () => { close(); onclick(); } }, ...kids);
+    const current = core.myStatus();
+    // The custom status first (social ui.js editNote sets, changes or clears it), then the four statuses.
+    const note = core.noteOf(core.data?.me);
+    if (core.data?.me) {
+      menu.append(item(".lx-note-item", [S.icon("smile", 18), h("span.ls-grow.ls-ell", { text: note || "Set a custom status", title: note || undefined })], () => S.ui.editNote()), h("hr.lx-hr"));
+    }
+    for (const s of ["online", "away", "dnd", "invisible"]) {
+      menu.append(item(s === current ? ".lx-cur" : "", [h("span.ls-dot.static.ls-" + s), h("span.ls-grow", { text: STATUS_LABEL[s] }), s === current ? h("span.lx-menu-check", null, S.icon("check", 16)) : null],
+        () => core.setStatus(s), { role: "menuitemradio", "aria-checked": String(s === current) }));
+    }
+    menu.append(h("hr.lx-hr"),
+      item("", [S.icon("user", 18), h("span", { text: "My profile" })], () => go(`#/profile/${encodeURIComponent(core.boot.me.name)}`)),
+      item("", [S.icon("settings", 18), h("span", { text: "Settings" })], () => go("#/settings/account")),
+      item(".danger", [S.icon("logout", 18), h("span", { text: "Sign out" })], () => core.logout()));
+    document.querySelector(".ls-pop")?.remove();
+    // Arrow keys move through the menu, Esc closes it and Tab leaves it.
+    const pop = h("div.ls-pop.ls-theme.lx-user-pop", { onclick: (e) => e.stopPropagation(), onkeydown: (e) => {
+      const items = [...menu.querySelectorAll("button")];
+      const i = items.indexOf(document.activeElement);
+      const down = e.key === "ArrowDown";
+      if (down || e.key === "ArrowUp") { e.preventDefault(); items[i < 0 ? (down ? 0 : items.length - 1) : (i + (down ? 1 : -1) + items.length) % items.length].focus(); }
+      else if (e.key === "Home" || e.key === "End") { e.preventDefault(); items[e.key === "Home" ? 0 : items.length - 1].focus(); }
+      else if (e.key === "Escape") { e.preventDefault(); close(true); }
+      else if (e.key === "Tab") close();
+    } }, menu);
+    document.body.append(pop);
+    anchor.setAttribute("aria-expanded", "true");
+    const rect = anchor.getBoundingClientRect();
+    Object.assign(pop.style, { top: rect.bottom + 6 + "px", right: Math.max(8, innerWidth - rect.right) + "px" });
+    const away = (e) => {
+      if (pop.contains(e.target)) return;
+      close();
+      if (anchor.contains(e.target)) anchor.dataset.shut = String(Date.now());
+    };
+    setTimeout(() => addEventListener("mousedown", away, true), 0);
+    if (byKey) menu.querySelector("button")?.focus();
+  }
+
+  // ---- library data: play time, friends and achievements (stats.js) ----
+  // Kept for a minute, so the library's repaints (it repaints on presence
+  // changes) show what they have at once instead of placeholders.
+  // A load that fails is tried again a few seconds later (longer each time it
+  // fails again), and meanwhile the page says what went wrong (loadError)
+  // instead of showing placeholders until the minute is up.
+  const STATS_TTL_MS = 60_000;
+  const cache = new Map(); // key -> { until, data, busy, error, fails }
+  function cached(key, load) {
+    const c = cache.get(key);
+    if (c && (c.busy || Date.now() < c.until)) return c.data ?? null;
+    const entry = { until: 0, data: c?.data ?? null, busy: true, error: c?.error ?? null, fails: c?.fails || 0 };
+    cache.set(key, entry);
+    load().then((data) => {
+      Object.assign(entry, { data, error: null, fails: 0, until: Date.now() + STATS_TTL_MS });
+    }, (e) => {
+      const wait = Math.min(STATS_TTL_MS, 3000 * 2 ** entry.fails++);
+      Object.assign(entry, { error: e?.message || "Something went wrong. Try again.", until: Date.now() + wait });
+      setTimeout(() => { if (cache.get(key) === entry) repaintSoon(); }, wait + 50);
+    }).finally(() => {
+      entry.busy = false;
+      repaintSoon();
+    });
+    return entry.data;
+  }
+  /** Why `key`'s data couldn't be loaded, while there's none to show; else null. */
+  const loadError = (key) => { const c = cache.get(key); return c && c.data == null ? c.error : null; };
+  /** A "Try again" for loadError: loads `key` again now. */
+  const retryLoad = (key) => () => { dropCache(key); render(); };
+  const dropCache = (prefix) => { for (const k of [...cache.keys()]) if (k.startsWith(prefix)) cache.delete(k); };
+  let repaintTimer = null;
+  const repaintSoon = () => { clearTimeout(repaintTimer); repaintTimer = setTimeout(() => quietRender(true), 30); };
+
+  // ---- quiet repaints: the library and profiles show fresh presence and stats ----
+  // Presence comes every 15-45 s and a repaint rebuilds the whole page, so a
+  // repaint is skipped when nothing it shows has changed (the minute is part of
+  // that, so "5m ago" and play times still move on), waits while a hidden tab
+  // is hidden, and holds off while someone types, has a menu open or points at
+  // a card (a new card under the pointer would lift all over again), unless
+  // the page still shows loading placeholders: those fill in at once.
+  const presenceKey = () => {
+    const d = core.data;
+    const friends = (d?.friends || []).map((f) => [f.name, f.status, f.game, f.since, f.worldCode, f.playingWith, f.activity, f.idleSince, f.avatar, core.noteOf(f)].join("|")).join(";");
+    return [Math.floor(Date.now() / 60_000), core.shownStatus(), d?.me?.name, d?.me?.avatar, core.noteOf(d?.me), (d?.outgoing || []).map((r) => r.name).join(), friends].join("#");
+  };
+  let paintedKey = "";
+  let quietTimer = null, hoverWaitSince = 0;
+  let staleWhileHidden = false;
+  function quietRender(changed) {
+    clearTimeout(quietTimer);
+    const page = route().page;
+    if (screen !== "app" || (page !== "library" && page !== "profile")) return;
+    if (!changed && presenceKey() === paintedKey) return;
+    if (document.hidden) { staleWhileHidden = true; return; }
+    const later = (ms) => { quietTimer = setTimeout(() => quietRender(true), ms); };
+    if (document.activeElement?.matches?.("input, textarea, select, [contenteditable]") || document.querySelector(".ls-pop")) return later(2000);
+    if (scrollingNow()) return later(800);
+    // (placeholders on show: fill them now even under a resting pointer. The Sequel page's
+    // are its own, marked aria-busy; missing them left it waiting for the mouse to move)
+    if (canHover.matches && !document.querySelector(".lx-content :is(.lx-skel, [aria-busy='true'], [data-loading])") && document.querySelector(".lx-content :is(a, button, summary):hover")
+      && performance.now() - (hoverWaitSince ||= performance.now()) < 6000) return later(1200); // (a pointer resting for good can't hold new data back for long)
+    hoverWaitSince = 0;
+    render();
+  }
+  const canHover = matchMedia("(hover: hover)");
+  addEventListener("visibilitychange", () => { if (!document.hidden && staleWhileHidden) { staleWhileHidden = false; quietRender(true); } });
+  core.on("achievements", () => { dropCache("game:"); dropCache("feed"); dropCache("profile:"); });
+  const playStats = () => cached("play", () => core.api("play_stats"));
+  const gameStats = (id) => cached("game:" + id, () => core.api("game_stats", { game: id }));
+  const feedData = () => cached("feed", () => core.api("feed"));
+  const profileData = (name) => cached("profile:" + name.toLowerCase(), () => core.api("profile", { name }).catch((e) => ({ error: e.message, status: e.status })));
+  // The opening page's own data goes out alongside boot, not after it: none of
+  // it needs boot's answer (the library home's own profile is under the name
+  // remembered from last time), so the page fills in one round trip sooner.
+  const ME_KEY = "lx-me";
+  function prefetch() {
+    const { page, rest } = route();
+    let id = /^[a-z0-9-]{2,32}$/.test(rest[0] || "") ? rest[0] : null;
+    // (a group's address: the game picked there last time, if any)
+    const grp = GROUPS.find((x) => x.id === id);
+    if (grp) id = grp.members.includes(picks[grp.id]) ? picks[grp.id] : null;
+    if (page === "library") {
+      playStats();
+      // (The Sequel's page: its own data, not the game page's)
+      if (id === "horizon" && rest[1] === "sequel" && SQ) { if (rest[2] === "chronicle" && SQ.prefetchChronicle) SQ.prefetchChronicle(); else SQ.prefetch(); }
+      else if (id) {
+        gameStats(id);
+        if (!rest[1]) core.api("patch_notes", { game: id }).then((data) => { if (!notesCache.has(id)) notesCache.set(id, { ...data, at: Date.now() }); }, () => {});
+      } else {
+        feedData();
+        let me = null;
+        try { me = localStorage.getItem(ME_KEY); } catch {}
+        if (me) profileData(me);
+      }
+    } else if (page === "profile" && rest[0]) profileData(decodeURIComponent(rest[0]));
+  }
+  // A new sign-in (or another account in this tab) starts with nothing kept from before.
+  function forgetData() {
+    cache.clear();
+    notesCache.clear();
+    adminInfo = null;
+  }
+
+  const hours = (ms) => {
+    const hrs = ms / 3_600_000;
+    if (hrs >= 10) return `${Math.round(hrs).toLocaleString()} hrs`;
+    if (hrs >= 0.1) return `${hrs.toFixed(1)} hrs`;
+    return ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : "under a minute";
+  };
+
+  // ---- unlock countdowns: a coming-soon game with an unlock time goes live by itself then ----
+  // Counted on the server's clock (boot.now), so a wrong device clock doesn't unlock early.
+  let skewBoot = null, skew = 0, unlockCheck = 0;
+  const serverNow = () => {
+    if (core.boot && core.boot !== skewBoot) { skewBoot = core.boot; skew = core.boot.now ? core.boot.now - Date.now() : 0; }
+    return Date.now() + skew;
+  };
+  const pad2 = (n) => String(n).padStart(2, "0");
+  // "8:38:12" (or "2d 03:10:00"); short: "8h 38m" (or "2d 3h", "4m 12s").
+  const untilText = (ms, short) => {
+    const s = Math.max(0, Math.ceil(ms / 1000)), d = Math.floor(s / 86400), hr = Math.floor(s / 3600) % 24, m = Math.floor(s / 60) % 60, sec = s % 60;
+    if (short) return d ? `${d}d ${hr}h` : hr ? `${hr}h ${m}m` : `${m}m ${sec}s`;
+    return d ? `${d}d ${pad2(hr)}:${pad2(m)}:${pad2(sec)}` : `${hr}:${pad2(m)}:${pad2(sec)}`;
+  };
+  const countdown = (sel, game, short, prefix = "") => h(`${sel}.lx-countdown`, { "data-unlocks": game.unlocks, "data-short": short ? "1" : "", "data-prefix": prefix,
+    text: prefix + untilText(game.unlocks - serverNow(), short), title: `Unlocks ${new Date(game.unlocks).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` });
+  setInterval(() => {
+    let due = false;
+    for (const el of document.querySelectorAll(".lx-countdown")) {
+      const left = Number(el.dataset.unlocks) - serverNow();
+      if (left <= 0) due = true;
+      el.textContent = el.dataset.prefix + untilText(left, !!el.dataset.short);
+    }
+    // Time's up: ask the server again (every few seconds until it agrees), then say which games opened.
+    if (!due || Date.now() < unlockCheck) return;
+    unlockCheck = Date.now() + 5000;
+    const waiting = core.boot.games.filter((g) => g.unlocks && g.unlocks <= serverNow()).map((g) => g.id);
+    core.reboot().then(() => {
+      for (const id of waiting) { const g = gameById(id); if (g?.path) toast(`${g.name} is unlocked. Press PLAY!`); }
+    });
+  }, 1000);
+
+  const skel = (cls = "") => h("div.lx-skel" + cls);
+  // Placeholder people (a face and two lines), the shape of the friend and activity rows they stand in for.
+  const personSkel = (n, cls = "") => Array.from({ length: n }, () => h("div.lx-skel-person" + cls, { "aria-hidden": "true" }, skel(".lx-skel-avc"),
+    h("div.lx-skel-lines", null, skel(".lx-skel-ln"), skel(".lx-skel-ln.short")), cls === ".feed" ? skel(".lx-skel-sq") : null));
+  const gameById = (id) => core.boot.games.find((g) => g.id === id);
+  const rise = (el, i = 0) => { el.classList.add("lx-rise"); el.style.setProperty("--i", i); return el; };
+  // Settings, Admin and Feedback load their own parts: what arrives where its
+  // placeholder stood fades up, a few rows at a time (lx-in). from: only the
+  // children after it (rows a Load older added). Not for repaints after a save.
+  // (The class comes off once it's played: a part put back by a later repaint
+  // would play it again, and a fade some browser left stuck ends there too.)
+  const arrive = (box, from = 0) => {
+    const els = [...box.children].slice(from);
+    els.forEach((el, i) => { el.classList.add("lx-in"); el.style.setProperty("--i", Math.min(i, 8)); });
+    setTimeout(() => { for (const el of els) el.classList.remove("lx-in"); }, 700);
+    liven();
+    return box;
+  };
+  // A Chromebook or a small machine (the friends' 4 GB Chromebooks): the
+  // effects that run all the time (the banner drift, PLAY's shine) stay off.
+  const lowEnd = /\bCrOS\b/.test(navigator.userAgent) || (navigator.deviceMemory || 8) <= 4 || (navigator.hardwareConcurrency || 8) <= 4;
+  document.documentElement.classList.toggle("lx-low", lowEnd);
+  // The motion tokens of social.css (--ls-ease-out, --ls-spring), for the Web Animations here.
+  const EASE_OUT = "cubic-bezier(0.16, 1, 0.3, 1)", SPRING = "cubic-bezier(0.2, 0.9, 0.3, 1.18)";
+  // ---- first-show touches: big numbers count up, bars fill, badges and tags pop ----
+  // Each runs once per page opening, on what's shown the first time (also when
+  // it comes in later, where a placeholder stood); a repaint of the same thing
+  // doesn't play it again. Web Animations with "backwards" fill only, so if one
+  // is cut short (the part is swapped, the tab hidden) it ends as drawn.
+  let livened = new Set();
+  const LIVEN = [
+    ["count", ".lx-mini b, .lx-stat-n, .lx-pstat-n, .lx-pgame-hrs b, .lx-ach-count b, .lx-ring-text b, .lx-ach-tier b, .lx-gstat-value > b"],
+    ["bar", ".lx-bar > span"],
+    ["ring", ".lx-ring-track"],
+    ["pop", ".lx-ach-cell, .lx-cap-tag"],
+  ];
+  function liven() {
+    if (screen !== "app" || calm.matches) return;
+    const bottom = innerHeight + 40;
+    for (const [kind, sel] of LIVEN) {
+      app.querySelectorAll(sel).forEach((el, i) => {
+        const key = `${kind}:${i}`;
+        if (livened.has(key)) return;
+        // (players' and usage bars are the Usage page's own; parts out of sight just show)
+        if (kind === "bar" && el.closest(".lx-usage, .lx-players, .lx-player")) return;
+        const r = el.getBoundingClientRect();
+        if (!r.width && !r.height) return; // (hidden: wait till it shows)
+        livened.add(key);
+        if (r.top > bottom || r.bottom < 0) return;
+        try {
+          if (kind === "count") countUp(el);
+          else if (kind === "bar") el.animate([{ transform: "scaleX(0)", transformOrigin: "0 50%" }, { transform: "scaleX(1)", transformOrigin: "0 50%" }], { duration: 800, delay: 120, easing: EASE_OUT, fill: "backwards" });
+          else if (kind === "ring") el.animate([{ opacity: 0, transform: "rotate(-110deg) scale(0.86)" }, { opacity: 1, transform: "none" }], { duration: 700, easing: SPRING, fill: "backwards" });
+          else {
+            const n = [...el.parentElement.children].indexOf(el);
+            el.animate([{ opacity: 0, transform: "scale(0.6)" }, { opacity: 1, transform: "none" }], { duration: 320, delay: 140 + Math.min(n, 10) * 28, easing: SPRING, fill: "backwards" });
+          }
+        } catch {}
+      });
+    }
+  }
+  // A number counts up from 0 to what it says (its first number only: "118" of
+  // "118 hrs", "1,204" of "1,204 of 1,500"), padded with figure spaces so the
+  // line keeps its width. Its own words are put back at the end, whatever happens.
+  function countUp(el) {
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walk.nextNode()) && !/\d/.test(node.data));
+    if (!node) return;
+    const text = node.data;
+    const m = /(\d[\d,]*)(\.\d+)?/.exec(text);
+    const goal = Number(m[1].replace(/,/g, "") + (m[2] || ""));
+    if (!(goal >= 2)) return;
+    const places = m[2] ? m[2].length - 1 : 0;
+    const grouped = m[1].includes(",");
+    const head = text.slice(0, m.index), tail = text.slice(m.index + m[0].length);
+    const right = /right|end/.test(getComputedStyle(el).textAlign);
+    const show = (v) => {
+      const s = grouped ? v.toLocaleString("en-US", { minimumFractionDigits: places, maximumFractionDigits: places }) : v.toFixed(places);
+      return right ? s.padStart(m[0].length, " ") : s.padEnd(m[0].length, " ");
+    };
+    const t0 = performance.now(), ms = 750;
+    const done = () => { if (node.data !== text) node.data = text; };
+    const step = (now) => {
+      if (!node.isConnected) return;
+      const k = Math.min(1, (now - t0) / ms);
+      if (k >= 1) return done();
+      node.data = head + show((1 - (1 - k) ** 3) * goal) + tail;
+      requestAnimationFrame(step);
+    };
+    node.data = head + show(0) + tail;
+    requestAnimationFrame(step);
+    setTimeout(done, ms + 600); // (a hidden tab draws no frames)
+  }
+  // ---- the hero and game banners drift very slowly (Ken Burns) ----
+  // All in step with the page clock (startTime 0), so a repaint that swaps the
+  // banner carries on where it was. Only while it's in sight and the tab shows;
+  // never on a low-end machine. PLAY's shine (CSS) waits on the same thing.
+  const DRIFT_SEL = ".lx-continue > .lx-art > .lx-art-pic, .lx-game .lx-hero > .lx-art > .lx-art-pic";
+  const drifts = new Map(); // img -> Animation | null
+  const inSight = new Set();
+  const driftWatch = typeof IntersectionObserver === "function" ? new IntersectionObserver((list) => {
+    for (const e of list) e.isIntersecting ? inSight.add(e.target) : inSight.delete(e.target);
+    driftNow();
+  }) : null;
+  function driftNow() {
+    const on = !document.hidden;
+    for (const [img, a] of drifts) {
+      const want = on && inSight.has(img) && img.isConnected;
+      if (want && !a) {
+        try {
+          const n = img.animate([{ transform: "scale(1.03)" }, { transform: "scale(1.1) translate3d(-1.4%, -0.9%, 0)" }], { duration: 26000, iterations: Infinity, direction: "alternate", easing: "ease-in-out" });
+          n.startTime = 0;
+          drifts.set(img, n);
+        } catch {}
+      } else if (!want && a) { a.cancel(); drifts.set(img, null); }
+    }
+    document.documentElement.classList.toggle("lx-art-away", !on || ![...inSight].some((img) => img.isConnected));
+  }
+  function driftArt() {
+    for (const [img, a] of drifts) if (!img.isConnected) { a?.cancel(); driftWatch?.unobserve(img); inSight.delete(img); drifts.delete(img); }
+    if (lowEnd || calm.matches || !driftWatch) return;
+    for (const img of app.querySelectorAll(DRIFT_SEL)) if (!drifts.has(img)) { drifts.set(img, null); driftWatch.observe(img); }
+    driftNow();
+  }
+  document.addEventListener("visibilitychange", driftNow);
+  // At the start of a list's paint, for box.replaceChildren(): its rows arrive
+  // only when it held placeholders (the first paint), not on later repaints.
+  const clearFor = (box) => {
+    const first = !!box.querySelector(":scope > .lx-loading-rows, :scope > .lx-skel");
+    box.replaceChildren();
+    if (first) queueMicrotask(() => arrive(box));
+  };
+
+  // ---- groups: several library games shown as ONE library entry ----
+  // The library (side list, search, Recent, the home covers) shows a group's
+  // games as one entry with a count under its name ("2 versions", "3 games");
+  // its panel has a dropdown to pick which one to show, remembered in this
+  // browser. With nothing picked yet the panel tells the games apart instead.
+  // Everything else (the games' own pages, presence, friends, achievements,
+  // profiles, admin, patch notes, the tutorial) stays per game.
+  // A new collection is one more entry here:
+  //   id       the panel's address (#/library/<id>); must not be a game's id
+  //   title    the entry's name in the library
+  //   unit     "versions" or "games": the count reads "<n> <unit>"
+  //   members  game ids, in dropdown order (ones this player can't see are left out;
+  //            with only one left, that game shows on its own as before)
+  //   labels   game id -> its name in the dropdown
+  //   about    game id -> what sets it apart (the panel with nothing picked)
+//   best     game id -> what it's best for (optional; a "Best for" line)
+//   points   game id -> a short list of what to know about it (optional)
+  //   intro, note, disclaimer   optional lines for that panel
+  const GROUPS = [{
+    id: "minecraft-editions", title: "Minecraft", unit: "versions", members: ["minecraft", "horizon"],
+    labels: { minecraft: "Java Edition", horizon: "Horizon Edition" },
+    servers: ["minecraft", "horizon"], // (the MC-Web Server and the Horizon Server)
+    intro: "Minecraft is here in two versions. For single player, friends' worlds and the MC-Web Server, play Java Edition. To play The Sequel on the Horizon Server, play Horizon Edition. You can switch at any time.",
+    about: {
+      minecraft: "The full Java game (Minecraft 26.2) running in your browser.",
+      horizon: "A rebuilt client (Minecraft 26.3) with The Sequel's mods built in, for the Horizon Server.",
+    },
+    // A line saying what each one is best for, and what to know about it.
+    best: {
+      minecraft: "Single player, friends' worlds and the MC-Web Server",
+      horizon: "The Sequel on the Horizon Server",
+    },
+    points: {
+      minecraft: [
+        "Plays like normal Minecraft: it is the real Java game",
+        "Loads faster than Horizon Edition",
+        "Built-in extras: minimap, world map, waypoints and more",
+        "Heavier while you play: on a Chromebook, lower the render distance and graphics",
+      ],
+      horizon: [
+        "The Sequel's mods are built in: Quark, SecurityCraft, Sophisticated Backpacks, Applied Energistics 2, Jade, JEI and more",
+        "Slower to load than Java Edition because of those mods. The first start after a new game file takes the longest",
+        "Starts on low settings made for Chromebooks and slower laptops",
+        "Newer and still in testing, so expect the odd bug",
+      ],
+    },
+    note: "Both run from your own game file, which stays on this device. Each version has its own game file to load.",
+    disclaimer: "NOT AN OFFICIAL MINECRAFT PRODUCT OR SERVICE. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.",
+  }, {
+    // (the user, 2026-11-15: each game separate with its own page, unified under one collection like Minecraft's versions)
+    id: "fnaf-collection", title: "FNAF Collection", unit: "games", art: "fnafcollection", // (its own banner, cover and icon; each game keeps its own on its panel)
+    countEach: true, // (the user: "Your games" counts every FNAF game, not the collection as one)
+    members: ["fnaf1", "fnaf2", "fnaf3", "fnaf4", "fnaf4he", "fnafworld", "fnafsl", "fnafucn"],
+    labels: {
+      fnaf1: "FNAF 1", fnaf2: "FNAF 2", fnaf3: "FNAF 3", fnaf4: "FNAF 4", fnaf4he: "FNAF 4: Halloween Edition",
+      fnafworld: "FNaF World", fnafsl: "Sister Location", fnafucn: "Ultimate Custom Night",
+    },
+    intro: "Every Five Nights at Freddy's game, from the first one to Ultimate Custom Night. Pick one to see its page.",
+    about: {
+      fnaf1: "The first game: five nights in the office at Freddy Fazbear's Pizza.",
+      fnaf2: "No doors this time: the mask, the flashlight and the music box.",
+      fnaf3: "Thirty years later at Fazbear's Fright.",
+      fnaf4: "A bedroom, a flashlight and listening at the doors.",
+      fnaf4he: "FNAF 4's Halloween update as its own game.",
+      fnafworld: "The role-playing game: build a party and explore.",
+      fnafsl: "Five nights of work at Circus Baby's Entertainment and Rental.",
+      fnafucn: "Pick from 50 animatronics and set each one's difficulty.",
+    },
+    note: "Each game runs from its own game file, which stays on this device. Load each game you want to play on its own page.",
+    disclaimer: "NOT AN OFFICIAL FIVE NIGHTS AT FREDDY'S PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH SCOTT CAWTHON.",
+  }];
+  // The game picked in each group's dropdown, kept in this browser: { group id: game id }.
+  const PICK_KEY = "lx-group-pick";
+  const picks = (() => { try { const v = JSON.parse(localStorage.getItem(PICK_KEY)); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; } catch { return {}; } })();
+  /** The group's games this player can see (the boot list already leaves out hidden ones), in the group's order. */
+  const groupGames = (grp) => grp.members.map(gameById).filter(Boolean);
+  /** The group a game is listed under: only while at least two of its games are visible. */
+  // A group with art of its own (the FNAF Collection) shows it, with the group's name, wherever the group is one entry.
+  const groupArt = (g, grp) => (grp?.art ? { ...g, art: grp.art, name: grp.title } : g);
+  // The tutorial's "what game files look like" cards: a group with its own art whose games share one file type
+  // (the FNAF Collection: eight .fnafgame files) is one card with the group's icon and name, e.g. "FNAF Collection · 8 games".
+  const tutFiles = (games) => {
+    const seen = new Set();
+    return games.flatMap((g) => {
+      const grp = GROUPS.find((x) => x.art && x.members.includes(g.id));
+      const mine = grp ? games.filter((x) => grp.members.includes(x.id)) : [];
+      if (!grp || mine.length < 2 || mine.some((x) => GAME_FILE[x.id] !== GAME_FILE[g.id])) return [[g, g.name]];
+      if (seen.has(grp.id)) return [];
+      seen.add(grp.id);
+      return [[groupArt(g, grp), `${grp.title} · ${mine.length} ${grp.unit}`]];
+    });
+  };
+  const groupOf = (id) => { const grp = GROUPS.find((x) => x.members.includes(id)); return grp && groupGames(grp).length > 1 ? grp : null; };
+  /** The game picked in the group's dropdown, or null (nothing picked yet, or it can't be seen any more). */
+  const pickedIn = (grp) => (grp.members.includes(picks[grp.id]) && gameById(picks[grp.id])) || null;
+  function setPick(grp, id) {
+    if (id) picks[grp.id] = id; else delete picks[grp.id];
+    try { localStorage.setItem(PICK_KEY, JSON.stringify(picks)); } catch {}
+  }
+  const groupCount = (grp) => `${groupGames(grp).length} ${grp.unit}`;
+  // "version" / "game": the unit for one of them.
+  const groupOne = (grp) => grp.unit.replace(/s$/, "");
+  // Where the group's entry leads: the picked game's panel, else the panel that tells them apart.
+  const groupHref = (grp) => `#/library/${pickedIn(grp)?.id || grp.id}`;
+  // The games the entry stands for right now: the picked one, else all of them.
+  const groupShown = (grp) => { const cur = pickedIn(grp); return cur ? [cur] : groupGames(grp); };
+  /** Library entries for a list of games: [game, group | null], a group's games as one entry where the first of them stood. */
+  function libEntries(games) {
+    const out = [], seen = new Set();
+    for (const g of games) {
+      const grp = groupOf(g.id);
+      if (!grp) out.push([g, null]);
+      else if (!seen.has(grp.id)) { seen.add(grp.id); out.push([pickedIn(grp) || groupGames(grp)[0], grp]); }
+    }
+    return out;
+  }
+  // (the library lists games A to Z by what the list shows: the group's title or the game's name)
+  const entryTitle = ([g, grp]) => (grp ? grp.title : g.name) || "";
+  const byTitle = (list) => [...list].sort((a, b) => entryTitle(a).localeCompare(entryTitle(b), undefined, { sensitivity: "base", numeric: true }));
+  // The dropdown: the group's games by their labels, and the panel that tells them apart.
+  // (a menu, not a <select>: each game shows whether its own server is up, a green
+  // dot and "Server", grey while it is off; boot.site.servers, server/games.js)
+  // (live: the same status calls as the game panels' server box, kept a minute; boot's
+  // answer until the first one comes back)
+  const STATUS_CALL = { minecraft: "mc_status", horizon: "hz_status" };
+  const serverOn = (id) => {
+    const call = STATUS_CALL[id];
+    const live = call ? cached(call, () => core.api(call, {}, { quiet: true })) : null;
+    return live ? !!live.online : !!core.boot?.site?.servers?.[id];
+  };
+  const serverTag = (grp, g) => {
+    if (!grp.servers?.includes(g.id)) return null;
+    const on = serverOn(g.id);
+    return h("span.lx-srv" + (on ? ".on" : ""), { title: on ? "Its server is online" : "Its server is offline" }, h("span.lx-srv-dot"), h("span", { text: "Server" }));
+  };
+  function groupPicker(grp, current) {
+    const label = (g) => grp.labels?.[g.id] || g.name;
+    const choose = (id) => { setPick(grp, id || null); go(`#/library/${id || grp.id}`); };
+    const open = (e) => {
+      if (Date.now() - Number(btn.dataset.shut || 0) < 300) return;
+      const byKey = e.type === "keydown";
+      const close = (refocus) => { pop.remove(); removeEventListener("mousedown", away, true); btn.setAttribute("aria-expanded", "false"); if (refocus && btn.isConnected) btn.focus(); };
+      const item = (id, kids) => h("button.ls-menu-item" + (id === (current?.id || "") ? ".lx-cur" : ""), { type: "button", role: "menuitemradio", "aria-checked": String(id === (current?.id || "")),
+        onclick: () => { close(); choose(id); } }, ...kids);
+      const check = (id) => id === (current?.id || "") ? h("span.lx-menu-check", null, S.icon("check", 16)) : null;
+      const menu = h("div.ls-menu.static", { role: "menu", "aria-label": `${grp.title} ${grp.unit}` },
+        item("", [h("span.ls-grow", { text: `About the ${grp.unit}` }), check("")]),
+        ...groupGames(grp).map((g) => item(g.id, [h("span.ls-grow", { text: label(g) }), serverTag(grp, g), check(g.id)])));
+      document.querySelector(".ls-pop")?.remove();
+      const pop = h("div.ls-pop.ls-theme.lx-user-pop.lx-group-pop", { onclick: (ev) => ev.stopPropagation(), onkeydown: (ev) => {
+        const items = [...menu.querySelectorAll("button")];
+        const i = items.indexOf(document.activeElement);
+        const down = ev.key === "ArrowDown";
+        if (down || ev.key === "ArrowUp") { ev.preventDefault(); items[i < 0 ? (down ? 0 : items.length - 1) : (i + (down ? 1 : -1) + items.length) % items.length].focus(); }
+        else if (ev.key === "Escape") { ev.preventDefault(); close(true); }
+        else if (ev.key === "Tab") close();
+      } }, menu);
+      document.body.append(pop);
+      btn.setAttribute("aria-expanded", "true");
+      const rect = btn.getBoundingClientRect();
+      Object.assign(pop.style, { top: rect.bottom + 6 + "px", left: Math.max(8, Math.min(rect.left, innerWidth - pop.offsetWidth - 8)) + "px" });
+      const away = (ev) => { if (pop.contains(ev.target)) return; close(); if (btn.contains(ev.target)) btn.dataset.shut = String(Date.now()); };
+      setTimeout(() => addEventListener("mousedown", away, true), 0);
+      if (byKey) menu.querySelector("button")?.focus();
+    };
+    const btn = h("button.ls-input.lx-inline-select.lx-group-select", { type: "button", "aria-haspopup": "menu", "aria-expanded": "false",
+      "aria-label": `${grp.title}: which ${groupOne(grp)} to show`, title: `${grp.title} has ${groupCount(grp)}. Your choice is remembered on this device.`,
+      onclick: open, onkeydown: (e) => { if (e.key === "ArrowDown") { e.preventDefault(); open(e); } } },
+      h("span", { text: current ? label(current) : `Choose a ${groupOne(grp)}` }), current ? serverTag(grp, current) : null, S.icon("chevronDown", 16));
+    return btn;
+  }
+  const profileLink = (name, kids) => h("a.lx-plink", { href: `#/profile/${encodeURIComponent(name)}`, title: `${name}'s profile` }, kids ?? name);
+
+  // ---- library ----
+  // The last play order seen on this device (per account): while play times
+  // load, the hero, the covers and the Recent list show at once in that order,
+  // instead of a placeholder hero and covers swapping places when they arrive.
+  const memoKey = () => `lx-lib-order:${core.boot.me.name}`;
+  let libMemo = null, libMemoFor = "";
+  function playedOrder(stats) {
+    // (null: never seen on this device)
+    if (libMemoFor !== core.boot.me.name) {
+      libMemoFor = core.boot.me.name;
+      try { const ids = JSON.parse(localStorage.getItem(memoKey())); libMemo = Array.isArray(ids) ? ids : null; } catch { libMemo = null; }
+    }
+    if (!stats) return (libMemo || []).map((id) => ({ s: null, g: gameById(id) })).filter((x) => x.g);
+    const played = stats.games.map((s) => ({ s, g: gameById(s.game) })).filter((x) => x.g);
+    const ids = played.map((x) => x.g.id);
+    if (!libMemo || ids.join() !== libMemo.join()) { libMemo = ids; try { localStorage.setItem(memoKey(), JSON.stringify(ids)); } catch {} }
+    return played;
+  }
+  // Loaded content fades in where its placeholder stood, once (a later repaint
+  // of the same thing doesn't fade it again; a page that opens rises instead).
+  const skelShown = new Set();
+  const filled = (key, loading, el) => {
+    if (loading) skelShown.add(key);
+    else if (skelShown.delete(key)) el.classList.add("lx-fill");
+    return el;
+  };
+  let libQuery = "";
+  function libraryView(rest) {
+    const games = core.boot.games;
+    // A game's address opens that game; inside a group it opens the group's
+    // panel with that game showing (the saved pick is left alone: only the
+    // dropdown changes it). A group's own address opens the game picked there
+    // last time, or with none the panel that tells its games apart.
+    const routeGroup = GROUPS.find((x) => x.id === rest[0]);
+    const openGroup = routeGroup ? (groupGames(routeGroup).length > 1 ? routeGroup : null) : rest[0] && gameById(rest[0]) ? groupOf(rest[0]) : null;
+    const selectedId = routeGroup ? (openGroup ? pickedIn(openGroup)?.id : groupGames(routeGroup)[0]?.id) || null : rest[0] && gameById(rest[0]) ? rest[0] : null;
+    const home = !selectedId && !openGroup;
+    const stats = playStats();
+    const wrap = h("div.lx-library");
+    const side = h("aside.lx-lib-side");
+    // "/" jumps here from anywhere in the library (see the keydown below); Esc clears it.
+    const search = h("input.ls-input.lx-search", { type: "search", placeholder: "Search games", "aria-label": "Search games", value: libQuery, spellcheck: false,
+      oninput: (e) => { libQuery = e.target.value; paintList(); },
+      onkeydown: (e) => { if (e.key === "Escape" && search.value) { e.preventDefault(); e.stopPropagation(); search.value = libQuery = ""; paintList(); } } });
+    const list = h("div.lx-lib-list", { role: "navigation", "aria-label": "Games" });
+    // A game's tags go on a line under its name, so the name keeps the row's width.
+    // (a group's entry: its title and count; the rest is the picked game's, or with none picked all of its games')
+    const row = ([g, grp]) => {
+      // (the open group's row follows the game its panel shows, e.g. one opened by a link, not the saved pick)
+      if (grp && grp === openGroup && selectedId) g = gameById(selectedId);
+      const of = !grp ? [g] : grp === openGroup && selectedId ? [g] : groupShown(grp);
+      const one = of.length === 1 ? of[0] : null;
+      const soon = of.every((x) => x.state === "soon");
+      const need = of.find(updateNeeded), offer = of.find(updateOffered);
+      const tags = [grp ? h("span.lx-test-tag.lx-count-tag", { text: groupCount(grp).toUpperCase(), title: `${grp.title}: ${groupGames(grp).map((x) => grp.labels?.[x.id] || x.name).join(", ")}` }) : null,
+        soon ? null
+        : need ? h("span.lx-update-tag", { text: "UPDATE", title: "Update needed: a newer build needs a new game file" })
+        : offer ? h("span.lx-update-tag.opt", { text: "UPDATE", title: `${offer.optionalUpdate.recommended ? "Recommended" : "Optional"} update: ${offer.optionalUpdate.title}` })
+        : one?.tag ? h("span.lx-test-tag", { text: one.tag.toUpperCase(), title: one.tag }) : null,
+      one?.rebuild ? rebuildTag("lx-test-tag") : null].filter(Boolean);
+      // While searching, the part of the name that matches is lit.
+      const title = grp ? grp.title : g.name;
+      const at = libQuery ? title.toLowerCase().indexOf(libQuery.toLowerCase()) : -1;
+      const name = at < 0 ? title : [title.slice(0, at), h("mark.lx-hit", { text: title.slice(at, at + libQuery.length) }), title.slice(at + libQuery.length)];
+      const on = grp ? grp === openGroup : g.id === selectedId;
+      return h("a.lx-lib-row" + (on ? ".on" : "") + (of.every((x) => !x.path) ? ".dim" : of.every((x) => !x.path || installed.get(x.id) === false) ? ".off" : ""), { href: grp ? groupHref(grp) : `#/library/${g.id}` },
+        artFor(groupArt(g, grp), "icon"),
+        h("span.ls-grow.lx-lib-row-text", null, h("span.ls-ell", null, name), tags.length ? h("span.lx-lib-row-tags", null, ...tags) : null),
+        soon ? (of[0].unlocks ? countdown("span.ls-sub", of[0], true) : h("span.ls-sub", { text: "Soon" })) : null);
+    };
+    // (a group is found by its title, its games' names and their dropdown labels)
+    const entryNames = ([g, grp]) => (grp ? [grp.title, ...groupGames(grp).flatMap((x) => [x.name, grp.labels?.[x.id] || ""])] : [g.name]);
+    const paintList = () => {
+      const q = libQuery.toLowerCase();
+      list.replaceChildren(h("a.lx-lib-row.lx-lib-home" + (home ? ".on" : ""), { href: "#/library" }, h("span.lx-lib-home-ic", null, S.icon("home", 18)), h("span.ls-grow", { text: "Home" })));
+      const recent = q ? [] : libEntries(playedOrder(stats).map((x) => x.g).filter((g) => g.path)).slice(0, 3);
+      if (recent.length) list.append(h("div.ls-sect", { text: "Recent" }), ...recent.map((e) => { const r = row(e); r.classList.add("lx-lib-recent"); return r; }));
+      const shown = byTitle(libEntries(games)).filter((e) => entryNames(e).some((n) => n.toLowerCase().includes(q)));
+      list.append(h("div.ls-sect", { text: `Games (${shown.length})` }), ...shown.map(row));
+      if (!shown.length) list.append(h("div.lx-lib-none", { role: "status" }, h("span.lx-lib-none-ic", null, S.icon("search", 18)),
+        h("div.lx-lib-none-title", { text: "No games found" }), h("div.ls-sub.lx-lib-none-q", { text: `Nothing matches "${libQuery.trim()}".` }),
+        btn("ls-link", "Clear search", () => { search.value = libQuery = ""; paintList(); search.focus(); })));
+    };
+    paintList();
+    side.append(h("div.lx-search-wrap", null, search, h("kbd.lx-kbd", { title: "Press / to search", "aria-hidden": "true", text: "/" })), list);
+    const game = selectedId && games.find((g) => g.id === selectedId);
+    const main = !game ? (openGroup ? groupView(openGroup, stats) : homeView(games, stats)) : rest[1] === "achievements" ? achievementsView(game) : rest[1] === "sequel" && game.id === "horizon" && SQ ? (rest[2] === "chronicle" && SQ.chronicle ? SQ.chronicle(game) : SQ.page(game)) : gameView(game, stats, openGroup);
+    wrap.append(side, main);
+    return wrap;
+  }
+
+  // ---- library home: continue playing, every game's cover, friends playing now, friend activity ----
+  // The page: the game played last as a big hero, every game's cover with your
+  // progress under it, and a column for friends (playing now, online) and activity.
+  function homeView(games, stats) {
+    const main = h("section.lx-lib-main.lx-home");
+    const played = playedOrder(stats);
+    const last = played.find((x) => x.g.path);
+    if (last) main.append(rise(continueHero(last.g, last.s)));
+    // (a placeholder hero only when this device has never seen the play order, so it can't vanish again)
+    else if (!stats && !libMemo && !loadError("play")) main.append(rise(filled("hero", true, heroSkel())));
+    // Every game's cover, A to Z.
+    // (a group's games are one cover, with their play time added up)
+    // (A to Z, like the side list: the user wants every game list alphabetical)
+    const order = byTitle(libEntries(games));
+    const timeOf = (g, grp) => {
+      if (!grp) return played.find((x) => x.g.id === g.id)?.s;
+      const all = played.filter((x) => x.s && groupOf(x.g.id) === grp).map((x) => x.s);
+      return all.length ? { ms: all.reduce((n, s) => n + (s.ms || 0), 0), last: Math.max(...all.map((s) => s.last || 0)) } : undefined;
+    };
+    const shelf = h("div.lx-shelf");
+    order.forEach(([g, grp], i) => shelf.append(rise(capsule(g, timeOf(g, grp), stats, grp), Math.min(i + 1, 9))));
+    main.append(h("div.lx-home-body", null,
+      h("div.lx-home-main", null, h("div.lx-shelf-head", null, h("h3", { text: played.length || !stats ? "Your games" : "Games" }), countPill(order.reduce((n, [, grp]) => n + (grp?.countEach ? groupGames(grp).length : 1), 0))), shelf, progressCard(stats)),
+      h("aside.lx-home-rail", { "aria-label": "Friends" }, friendsNowCard(), activityCard())));
+    return main;
+  }
+  // Continue playing: the art large under a scrim, the logo as the title, your time in it, and PLAY.
+  function continueHero(g, s) {
+    const tint = ART_COLOUR[g.art] || (/^#[0-9a-f]{6}$/i.test(g.art || "") ? g.art : null);
+    const named = () => h("div.lx-continue-name", { text: g.name });
+    const title = ART_LOGO[g.art] ? artImg("img.lx-continue-logo", ART_LOGO[g.art], { alt: g.name }, (img) => img.replaceWith(named())) : named();
+    const meta = h("div.lx-continue-meta", null, ...(s ? [
+      s.ms > 0 ? h("span.lx-continue-stat", null, S.icon("clock", 15), h("b", { text: hours(s.ms) }), " played") : null,
+      h("span.lx-continue-stat", null, "Last played ", h("b", { text: core.ago(s.last) }))] : loadError("play") ? [] : [skel(".lx-skel-meta")]));
+    // The same word as the game page's button: a game removed from this browser says INSTALL.
+    const play = installed.get(g.id) === false ? h("span.ls-btn.lx-continue-play.lx-install", null, S.icon("download", 20), "INSTALL")
+      : updateNeeded(g) ? h("span.ls-btn.lx-continue-play.lx-update", null, S.icon("download", 20), "UPDATE")
+      : h("span.ls-btn.green.lx-continue-play", null, S.icon("play", 20), "PLAY");
+    return filled("hero", false, h("a.lx-continue", { href: `#/library/${g.id}`, style: tint ? `--lx-tint: ${tint}` : null },
+      artFor(g, "banner"),
+      h("div.lx-continue-info", null, h("div.lx-kicker", { text: "Continue playing" }), h("div.lx-continue-title", null, title), filled("hero-meta", !s && !loadError("play"), meta)),
+      play));
+  }
+  // The hero's placeholder: the same box, with the words and the button where they will be.
+  const heroSkel = () => h("div.lx-continue.lx-continue-skel", { "aria-busy": "true", "aria-label": "Loading" },
+    h("div.lx-continue-info", null, skel(".lx-skel-kick"), skel(".lx-skel-logo"), h("div.lx-continue-meta", null, skel(".lx-skel-meta"))), skel(".lx-skel-play"));
+  // The home page's outline while the launcher boots (bootView): the hero, the covers and the friends column, in the real page's boxes.
+  const homeSkel = () => h("section.lx-lib-main.lx-home", null, heroSkel(), h("div.lx-home-body", null,
+    h("div.lx-home-main", null, h("div.lx-shelf-head", null, skel(".lx-boot-head")),
+      h("div.lx-shelf", null, ...Array.from({ length: 8 }, () => h("div.lx-cap", null, skel(".lx-boot-cap"), skel(".lx-boot-cap-name"))))),
+    h("aside.lx-home-rail", null, ...[[2, ""], [6, ".feed"]].map(([n, cls]) => h("div.lx-card", null, h("div.lx-card-head", null, skel(".lx-boot-head")), h("div.lx-rows", null, ...personSkel(n, cls)))))));
+  // A game's cover: it lifts, its picture zooms inside the frame and its edge lights on hover.
+  // (grp: the cover stands for a group; g is then its picked game, or its first with none picked)
+  function capsule(g, s, stats, grp) {
+    const of = grp ? groupShown(grp) : [g];
+    const one = of.length === 1 ? of[0] : null;
+    const need = of.find(updateNeeded), offer = of.find(updateOffered);
+    const path = of.some((x) => x.path);
+    const soon = of.every((x) => x.state === "soon");
+    // The tags sit on the cover's bottom corner (clear of the title art), so the name under it has the whole width.
+    const tags = [need ? h("span.lx-cap-tag.up", { text: "UPDATE", title: "Update needed: a newer build needs a new game file" })
+      : offer ? h("span.lx-cap-tag.opt", { text: "UPDATE", title: offer.optionalUpdate?.recommended ? "Recommended update available" : "Optional update available" }) : null,
+      one?.tag ? h("span.lx-cap-tag.test", { text: one.tag.toUpperCase(), title: one.tag }) : null,
+      one?.rebuild ? rebuildTag("lx-cap-tag") : null].filter(Boolean);
+    const off = path && of.every((x) => !x.path || installed.get(x.id) === false);
+    // (play times that couldn't be loaded: a dash; the progress card says why)
+    const loading = !stats && path && !(soon && of[0].unlocks) && !loadError("play");
+    const sub = soon && of[0].unlocks ? countdown("div.lx-cap-sub.ls-ell", of[0], true, "Unlocks in ")
+      // (play times still loading: a placeholder, not "Not played yet")
+      : loading ? h("div.lx-cap-sub", null, skel(".lx-skel-text.lx-cap-skel"))
+      : h("div.lx-cap-sub.ls-ell", { text: s ? (s.ms > 0 ? `${hours(s.ms)} · ${core.ago(s.last)}` : `Played ${core.ago(s.last)}`) : soon ? "Coming soon" : !path ? "No access" : !stats ? "—" : "Not played yet" });
+    const title = grp ? grp.title : g.name;
+    // (a light sweeps across the cover once as it's pointed at)
+    const art = artFor(groupArt(g, grp), "capsule");
+    art.append(h("i.lx-cap-shine", { "aria-hidden": "true" }));
+    return h("a.lx-cap" + (!path ? ".dim" : off ? ".off" : ""), { href: grp ? groupHref(grp) : `#/library/${g.id}`, title },
+      h("div.lx-cap-art", null, art, tags.length ? h("div.lx-cap-tags", null, ...tags) : null),
+      h("div.lx-cap-name", { text: title }),
+      // A group's count, on its own line under the name.
+      grp ? h("div.lx-cap-count", null, h("span.lx-test-tag.lx-count-tag", { text: groupCount(grp).toUpperCase() })) : null,
+      filled("cap:" + (grp ? grp.id : g.id), loading, sub),
+      // On its own line, so the play time above it isn't cut short.
+      off ? h("div.lx-cap-sub.lx-cap-off", null, S.icon("download", 12), h("span", { text: "Not installed" })) : null);
+  }
+
+  // Your own numbers across every game, and the latest things you unlocked.
+  function progressCard(stats) {
+    const me = core.boot.me.name;
+    const p = profileData(me);
+    const card = rise(h("div.lx-card.lx-progress", null, h("div.lx-card-head", null, h("h3", null, S.icon("trophy", 18), "Your progress"), h("span.ls-grow"),
+      h("a.ls-btn.small.grey", { href: `#/profile/${encodeURIComponent(me)}` }, "Profile"))), 10);
+    // (a load that failed says so, with Try again, instead of placeholders)
+    const failed = p?.error ? ["profile:" + me.toLowerCase(), p.error] : !stats && loadError("play") ? ["play", loadError("play")] : null;
+    const body = filled("progress", !failed && (!p || !stats), h("div.lx-rows"));
+    card.append(body);
+    if (failed) { body.append(errorState("Couldn't load your progress", failed[1], retryLoad(failed[0]))); return card; }
+    if (!p || !stats) {
+      body.append(h("div.lx-minis", { "aria-hidden": "true" }, ...[0, 1, 2].map(() => skel(".lx-skel-mini"))), skel(".lx-skel-sect"),
+        h("div.lx-ach-row", { "aria-hidden": "true" }, ...Array.from({ length: 10 }, () => skel(".lx-skel-ic.small"))));
+      return card;
+    }
+    const total = stats.games.reduce((n, g) => n + g.ms, 0);
+    const mini = (icon, n, label) => h("div.lx-mini", null, h("span.lx-mini-ic", null, S.icon(icon, 16)), h("b", { text: n, title: n }), h("span.ls-sub", { text: label }));
+    body.append(h("div.lx-minis", null, mini("clock", total > 0 ? hours(total) : "—", "played"), mini("gamepad", p.games.length.toLocaleString(), p.games.length === 1 ? "game" : "games"),
+      mini("trophy", p.achCount.toLocaleString(), p.achCount === 1 ? "achievement" : "achievements")));
+    if (p.recentAch.length) {
+      body.append(h("div.ls-sect", { text: "Latest unlocks" }), h("div.lx-ach-row", null, ...p.recentAch.slice(0, 10).map((a) =>
+        h("span.lx-ach-cell", { title: `${a.name} (${core.gameName(a.game)}) · ${S.ach.pctText(a.pct)} of players · ${core.ago(a.at)}` }, S.ach.icon(a, 40)))));
+    } else body.append(emptyState("trophy", "No achievements yet", "Unlock achievements in any game and they show up here."));
+    return card;
+  }
+
+  // Who's in a game right now (Join when they host), then everyone else who's online as faces.
+  function friendsNowCard() {
+    const friends = core.data?.friends || [];
+    const now = friends.filter((f) => f.game && f.status !== "offline");
+    const online = friends.filter((f) => !f.game && f.status !== "offline");
+    const card = rise(h("div.lx-card.lx-friends-now", null, h("div.lx-card-head", null, h("h3", null, S.icon("gamepad", 18), "Playing now"), now.length ? countPill(now.length) : null)), 2);
+    const body = filled("now", !core.data, h("div.lx-rows"));
+    card.append(body);
+    if (!core.data) return body.append(...personSkel(2)), card;
+    if (!now.length) body.append(emptyState("users", "Nobody's playing right now", friends.length ? "Friends show up here while they're in a game." : "Add friends from the Social tab to see what they play."));
+    // Each row: the game, what they're doing in it, and how long (counting up in place, social ui.js since).
+    const UH = S.ui.helpers;
+    for (const f of now) {
+      const g = gameById(f.game);
+      const where = UH.whereText(f);
+      body.append(h("div.lx-now-row", null, profileLink(f.name, avatar(f, 38, f.status)),
+        h("div.lx-now-text", null, h("div.ls-ell", null, profileLink(f.name, h("b", { text: f.name })), ...S.nametags(f.name, { max: 6 })),
+          h("div.ls-sub.ls-ell.lx-now-game-line", { title: [core.gameName(f.game), where].filter(Boolean).join(" · ") }, h("span.lx-now-gname", { text: core.gameName(f.game) }), where ? h("span.lx-now-where", { text: " · " + where }) : null),
+          f.since ? h("div.lx-now-time", null, S.icon("clock", 12), UH.since(f.since)) : null),
+        f.worldCode && f.playingWith !== core.data.me.name && g?.path ? btn("ls-btn.small.green", "Join", () => S.ui.joinWorld(f.name, f.worldCode, f.game))
+          : g ? h("a.lx-now-game", { href: `#/library/${g.id}`, title: g.name }, artFor(g, "icon")) : null));
+    }
+    if (online.length) {
+      body.append(h("div.lx-online", null, h("div.lx-online-label", null, h("span.lx-online-dot"), `Online · ${online.length.toLocaleString()}`),
+        h("div.lx-face-row", null, ...online.slice(0, 9).map((f) => profileLink(f.name, avatar(f, 30, f.status))),
+          online.length > 9 ? h("span.lx-face-more", { text: `+${(online.length - 9).toLocaleString()}` }) : null)));
+    }
+    return card;
+  }
+
+  // Friend activity: achievements (a burst from old saves shows as one item) and first plays.
+  // Who and what on top; when (and how rare) under it; the badge on the right.
+  function feedItem(it) {
+    const g = gameById(it.game);
+    const who = { name: it.who, avatar: it.avatar };
+    const gameLink = g ? h("a.lx-feed-game", { href: `#/library/${g.id}` }, g.name) : h("b", { text: it.game });
+    const name = profileLink(it.who, h("b", { text: it.who }));
+    const meta = h("div.lx-feed-meta", null, h("time.lx-feed-when", { text: core.ago(it.at), title: new Date(it.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) }));
+    let line, extra = null, pic = null;
+    if (it.kind === "play") {
+      line = [name, " played ", gameLink, " for the first time"];
+      pic = g ? artFor(g, "icon") : null;
+    } else if (it.list.length === 1) {
+      const a = it.list[0];
+      line = [name, " unlocked ", h("b.lx-feed-ach", { text: a.name, title: a.descr || a.name }), " in ", gameLink];
+      meta.append(h("span.lx-rarity.t-" + S.ach.tier(a.pct), { text: `${S.ach.pctText(a.pct)} of players` }));
+      pic = h("span.lx-feed-pic", { title: a.descr ? `${a.name}: ${a.descr}` : a.name }, S.ach.icon(a, 40));
+    } else {
+      line = [name, ` unlocked ${it.list.length.toLocaleString()} achievements in `, gameLink];
+      extra = h("div.lx-feed-strip");
+      // (six and a count fit one line of the column)
+      for (const a of it.list.slice(0, 6)) extra.append(h("span", { title: `${a.name} · ${S.ach.pctText(a.pct)} of players` }, S.ach.icon(a, 28)));
+      if (it.list.length > 6) extra.append(h("span.lx-feed-more", { text: `+${(it.list.length - 6).toLocaleString()}` }));
+    }
+    return h("div.lx-feed-item", null, profileLink(it.who, avatar(who, 34)),
+      h("div.lx-feed-text", null, h("div.lx-feed-line", null, ...line), meta, extra), pic);
+  }
+  // Back-to-back unlocks by one player in one game (one play session) read as one item.
+  function groupFeed(items) {
+    const out = [];
+    for (const it of items) {
+      const last = out[out.length - 1];
+      if (it.kind === "ach" && last?.kind === "ach" && last.who === it.who && last.game === it.game && last.at - it.at < 3 * 3_600_000) last.list.push(...it.list);
+      else out.push(it.kind === "ach" ? { ...it, list: [...it.list] } : it);
+    }
+    return out;
+  }
+  // (six to start: the column beside the covers then ends about where they do)
+  let feedShown = 6;
+  function activityCard() {
+    const data = feedData();
+    const card = rise(h("div.lx-card.lx-activity", null, h("div.lx-card-head", null, h("h3", null, S.icon("activity", 18), "Activity"))), 3);
+    const err = !data && loadError("feed");
+    const body = filled("feed", !data && !err, h("div.lx-rows"));
+    card.append(body);
+    if (err) body.append(errorState("Couldn't load the activity", err, retryLoad("feed")));
+    else if (!data) body.append(...personSkel(6, ".feed"));
+    else if (!data.items.length) body.append(emptyState("activity", "Nothing yet", "Achievements and new games from you and your friends show up here."));
+    else {
+      const items = groupFeed(data.items);
+      for (const it of items.slice(0, feedShown)) body.append(feedItem(it));
+      if (items.length > feedShown) card.append(btn("ls-btn.grey.lx-show-more", `Show more (${(items.length - feedShown).toLocaleString()})`, () => { feedShown += 10; render(); }));
+    }
+    return card;
+  }
+
+  // ---- one game: banner, play bar with stats, achievements, friends who play ----
+  // (grp: the game is one of a group's; its dropdown goes beside the name)
+  function gameView(game, stats, grp) {
+    const main = h("section.lx-lib-main.lx-game");
+    const gs = gameStats(game.id);
+    const mine = stats?.games.find((s) => s.game === game.id) || gs?.me || null;
+    const locked = game.state === "soon" && !!game.unlocks;
+    const tint = ART_COLOUR[game.art] || (/^#[0-9a-f]{6}$/i.test(game.art || "") ? game.art : null);
+    const hero = h("div.lx-hero", { style: tint ? `--lx-tint: ${tint}` : null }, artFor(game, "hero"),
+      locked ? h("div.lx-unlock", null, h("span.lx-unlock-label", null, S.icon("clock", 18), "This game will unlock in:"), countdown("span.lx-unlock-time", game, false)) : null);
+    const needsInstall = !!game.path && installed.get(game.id) === false;
+    const needsUpdate = updateNeeded(game);
+    const offered = !needsUpdate && updateOffered(game);
+    // UPDATE opens the game page (where the new file is loaded); UPDATE NOW opens the admins' Update link in a new tab.
+    const updateUrl = needsUpdate || offered ? BUILDS.updateLink() : null;
+    const play = needsInstall ? h("a.ls-btn.lx-play.lx-install", { href: game.path }, S.icon("download", 20), "INSTALL")
+      : needsUpdate ? h("a.ls-btn.lx-play.lx-update", { href: game.path }, S.icon("download", 20), "UPDATE")
+      : game.path ? h("a.ls-btn.green.lx-play", { href: game.path, title: game.state === "soon" ? "Admins can play before it unlocks for everyone" : null }, S.icon("play", 20), game.state === "soon" ? "PLAY EARLY" : "PLAY")
+      : locked ? h("span.ls-btn.grey.lx-play", { "aria-disabled": "true" }, S.icon("lock", 20), "LOCKED")
+      : h("span.ls-btn.grey.lx-play", { "aria-disabled": "true" }, game.state === "soon" ? "COMING SOON" : "NO ACCESS");
+    const friendsHere = (core.data?.friends || []).filter((f) => f.game === game.id && f.status !== "offline");
+    const ach = gs?.achievements || null;
+    const got = ach ? ach.filter((a) => a.at).length : 0;
+    // A number under a small label; a placeholder of the same size while it loads (then it fades in).
+    // (lx-gstat: the profile page has lx-pstat cells of its own)
+    const stat = (key, loading, label, value, extra) => h("div.lx-gstat", null, h("div.lx-gstat-label", { text: label }),
+      filled(`${key}:${game.id}`, loading, h("div.lx-gstat-value", null, loading ? skel(".lx-skel-text.lx-gstat-skel") : value, extra)));
+    // (a load that failed: no placeholders; the times are known from either answer, else a dash)
+    const gsErr = !gs && loadError("game:" + game.id);
+    const timeLoading = !mine && !stats && !(loadError("play") && (gs || gsErr));
+    // The MC-Web Server (the owner's laptop): up or not, and how many are on.
+    const mc = game.id === "minecraft" ? cached("mc_status", () => core.api("mc_status", {}, { quiet: true })) : null;
+    const hz = game.id === "horizon" ? cached("hz_status", () => core.api("hz_status", {}, { quiet: true })) : null;
+    const statsRow = h("div.lx-gstats", null,
+      stat("last", timeLoading, "Last played", mine?.last ? core.ago(mine.last) : stats || gs ? "Never" : "—"),
+      stat("time", timeLoading, "Play time", mine?.ms > 0 ? hours(mine.ms) : "—"),
+      ach?.length ? stat("ach", false, "Achievements", [h("b", { text: got.toLocaleString() }), h("span.lx-gstat-of", { text: ` / ${ach.length.toLocaleString()}` })],
+        h("div.lx-bar", null, h("span", { style: { width: `${(got / ach.length) * 100}%` } })))
+        // (an empty bar keeps the card its loaded height)
+        : !gs && !gsErr ? stat("ach", true, "Achievements", null, h("div.lx-bar")) : null,
+      game.id === "minecraft" ? stat("server", !mc && !loadError("mc_status"), "MC-Web Server",
+        h("span.lx-mcserver" + (mc?.online ? ".on" : ""), null, h("i.lx-mcserver-dot"),
+          !mc ? "—" : !mc.online ? "Offline" : mc.players == null ? "Online"
+            : h("span", null, h("b", { text: String(mc.players) }), h("span.lx-gstat-of", { text: ` / ${mc.max ?? 20} online` })))) : null,
+      game.id === "horizon" ? stat("server", !hz && !loadError("hz_status"), "Horizon Server",
+        h("span.lx-mcserver" + (hz?.online ? ".on" : ""), null, h("i.lx-mcserver-dot"), !hz ? "—" : hz.online ? "Online" : "Offline")) : null,
+      // Friends in the game right now, as faces (the same row as the other numbers).
+      friendsHere.length ? stat("here", false, `${friendsHere.length} friend${friendsHere.length > 1 ? "s" : ""} playing`,
+        h("div.lx-face-row", null, ...friendsHere.slice(0, 5).map((f) => profileLink(f.name, avatar(f, 26, f.status))),
+          friendsHere.length > 5 ? h("span.lx-face-more", { text: `+${friendsHere.length - 5}` }) : null)) : null);
+    const bar = h("div.lx-playbar", null, play, h("div.lx-playbar-info", null,
+      h("div.lx-playbar-name", null, h("span", { text: game.name }), game.tag ? h("span.lx-tag", { text: game.tag }) : null, game.rebuild ? rebuildTag("lx-tag") : null, grp ? groupPicker(grp, game) : null),
+      needsUpdate ? (updateUrl
+        ? h("div.lx-update-line", null, h("a.lx-update-now", { href: updateUrl, target: "_blank", rel: "noopener noreferrer" }, "UPDATE NOW ↗"), ` build ${game.gameFileBuild} needs a new game file`)
+        : h("a.lx-update-line", { href: game.path }, h("b", { text: "Update needed" }), ` · build ${game.gameFileBuild} needs a new game file`))
+      : offered ? (updateUrl
+        ? h("div.lx-update-line.opt", null, h("a.lx-update-now", { href: updateUrl, target: "_blank", rel: "noopener noreferrer" }, "GET UPDATE ↗"), ` ${game.optionalUpdate.recommended ? "optional, recommended" : "optional"} · build ${game.optionalUpdate.build}: ${game.optionalUpdate.title}`)
+        : h("a.lx-update-line.opt", { href: game.path }, h("b", { text: game.optionalUpdate.recommended ? "Recommended update" : "Update available" }), ` · ${game.optionalUpdate.recommended ? "optional, recommended" : "optional"} · build ${game.optionalUpdate.build}: ${game.optionalUpdate.title}`)) : null,
+      locked ? h("div.ls-sub", null, game.path ? "Unlocks for everyone in " : "Unlocks in ", countdown("b", game, false), ` · ${new Date(game.unlocks).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}`, game.path ? " · you can play early as an admin" : null)
+      : h("div.ls-sub", { text: needsInstall ? "Not installed on this device yet"
+        : needsUpdate ? (updateUrl ? "Get the new file with UPDATE NOW, then press UPDATE and load it on the game page; your saves stay" : "Load it on the game page; your saves stay")
+        : game.path ? (game.state === "soon" ? "Not released yet · you can play early as an admin" : "Opens in this tab") : game.state === "soon" ? "Not released yet" : "Ask an admin for access" },
+        (needsInstall || needsUpdate) && GAME_FILE[game.id] ? [" · ", h("a.lx-tut-link", { href: "#/tutorial", text: "How do I load the game file?" })] : null)),
+      statsRow);
+    const about = h("div.lx-about", null);
+    // (the Horizon Server's world border, The Sequel: sequel.js)
+    if (game.id === "horizon" && SQ) about.append(rise(SQ.card(), 2));
+    if (ach?.length || !gs) about.append(rise(achievementsCard(game, ach, gsErr), 2));
+    about.append(rise(h("div.lx-card.lx-about-card", null, h("h3", null, S.icon("gamepad", 18), `About ${game.name}`), game.tagline ? h("p.lx-tagline", { text: game.tagline }) : null, game.rebuild ? rebuildNote() : null, ...aboutText(game)), 3));
+    about.append(rise(patchNotes(game), 4));
+    const right = h("div.lx-lib-right", null, rise(friendsWhoPlay(game, gs), 3));
+    // The play card overlaps the bottom of the banner, which fades into the page under it.
+    main.append(hero, h("div.lx-game-body", null, rise(bar, 1), game.id === "horizon" ? endBanner(game.id) : null, h("div.lx-lib-cols", null, about, right)));
+    return main;
+  }
+  // A group's panel with nothing picked yet: no PLAY, just what sets its games
+  // apart, the dropdown, and a button per game that picks it (remembered).
+  function groupView(grp, stats) {
+    const main = h("section.lx-lib-main.lx-game.lx-group");
+    const games = groupGames(grp);
+    const lead = games[0];
+    const tint = ART_COLOUR[lead.art] || (/^#[0-9a-f]{6}$/i.test(lead.art || "") ? lead.art : null);
+    const hero = h("div.lx-hero", { style: tint ? `--lx-tint: ${tint}` : null }, artFor({ ...lead, name: grp.title, art: grp.art || lead.art }, "hero"));
+    const one = groupOne(grp);
+    const bar = h("div.lx-playbar", null, h("div.lx-playbar-info", null,
+      h("div.lx-playbar-name", null, h("span", { text: grp.title }), h("span.lx-tag.lx-count-tag", { text: groupCount(grp) }), groupPicker(grp, null)),
+      h("div.ls-sub", { text: `Choose a ${one} to see its PLAY button, updates and patch notes. Your choice is remembered on this device, and you can change it at any time.` })));
+    const choose = (g) => { setPick(grp, g.id); go(`#/library/${g.id}`); };
+    const cards = h("div.lx-group-cards", null, ...games.map((g, i) => {
+      const label = grp.labels?.[g.id] || g.name;
+      const mine = stats?.games.find((s) => s.game === g.id);
+      // Where this one stands on this device, in the game panel's own words.
+      const state = !g.path ? (g.state === "soon" ? "Not released yet" : "Ask an admin for access")
+        : installed.get(g.id) === false ? "Not installed on this device yet"
+        : updateNeeded(g) ? `Update needed · build ${g.gameFileBuild} needs a new game file`
+        : typeof installed.get(g.id) === "number" ? "Installed on this device" : null;
+      return rise(h("div.lx-card.lx-group-card", null,
+        h("h3", null, artFor(g, "icon"), h("span", { text: label }), g.tag ? h("span.lx-tag", { text: g.tag }) : null, g.rebuild ? rebuildTag("lx-tag") : null, serverTag(grp, g)),
+        h("div.lx-group-text", null,
+          h("p", { text: grp.about?.[g.id] || g.tagline || "" }),
+          grp.best?.[g.id] ? h("p.lx-group-best", null, h("b", { text: "Best for: " }), grp.best[g.id]) : null,
+          grp.points?.[g.id]?.length ? h("ul.lx-group-points", null, ...grp.points[g.id].map((t) => h("li", { text: t }))) : null),
+        h("div.ls-sub.lx-group-state", { text: [state, mine?.ms > 0 ? `${hours(mine.ms)} played` : null].filter(Boolean).join(" · ") }),
+        btn("ls-btn.lx-group-choose", `Choose ${label}`, () => choose(g))), 2 + i);
+    }));
+    const about = h("div.lx-about", null, cards,
+      grp.intro || grp.note || grp.disclaimer ? rise(h("div.lx-card.lx-about-card", null, h("h3", null, S.icon("gamepad", 18), `About ${grp.title}`), grp.intro ? h("p", { text: grp.intro }) : null,
+        grp.note ? h("p.ls-sub", { text: grp.note }) : null, grp.disclaimer ? h("p.lx-disclaimer", { text: grp.disclaimer }) : null), 2 + games.length) : null);
+    main.append(hero, h("div.lx-game-body", null, rise(bar, 1), h("div.lx-group-page", null, about)));
+    return main;
+  }
+  // The MC-Web Server's End stays locked until the owner opens it for the
+  // dragon fight (server/mcserver.js); the open notice shows for 3 days. The
+  // Horizon Server has its own (server/hzserver.js, site.hzEnd).
+  // Same text as the game pages (dev/mc-social.js paintEnd, games/horizon/horizon.js).
+  function endBanner(id) {
+    const end = id === "horizon" ? core.boot?.site?.hzEnd : core.boot?.site?.mcEnd;
+    const where = id === "horizon" ? "the Horizon Server" : "the MC-Web Server";
+    if (!end || (end.open && !(end.since && (core.boot.now || Date.now()) - end.since < 3 * 86_400_000))) return null;
+    return h("div.lx-banner.lx-end-banner" + (end.open ? ".open" : ""), { role: "status" }, h("span.lx-banner-ic", null, S.icon(end.open ? "unlock" : "lock", 16)),
+      h("span.lx-banner-text", { text: end.open ? `The End is open on ${where}. Go fight the Ender Dragon!`
+        : id === "horizon" ? "The End is locked on the Horizon Server until The Deep Nether tier is complete. Once it unlocks, Fellahead will open it to everyone when lots of people are online at once."
+        : `The End is locked on ${where}. The Ender Dragon fight is a server event: the End opens when as many people as possible are online.` }));
+  }
+  // A rebuild (Admin > Game library): the original can't be converted for the
+  // browser, so its code was written again; the art and sounds are still the
+  // player's own copy.
+  function rebuildTag(cls) {
+    return h(`span.${cls}.rebuild`, { text: cls === "lx-tag" ? "Rebuild" : "REBUILD",
+      title: "Rebuild: the original game's code can't run in a browser, so it was written again from scratch to play the same way. The art, maps and sounds come from your own copy." });
+  }
+  function rebuildNote() {
+    return h("div.lx-rebuild-note", null, h("span.lx-rebuild-ic", null, S.icon("tool", 18)), h("div", null,
+      h("b", { text: "This game is a rebuild" }),
+      h("p", { text: "The original game's code can't be converted to run in a browser, so it was written again from scratch to play the same way. The art, maps and sounds still come from your own copy of the game, and a few small details may feel slightly different from the original." })));
+  }
+  function aboutText(game) {
+    const p = (text) => h("p.ls-sub", { text });
+    const dis = (text) => h("p.lx-disclaimer", { text });
+    switch (game.id) {
+      case "minecraft": return [p("Minecraft runs from your own game file, which stays on this device. Load it once on the game page; your worlds are saved in this browser. Press your social hotkey in game to chat, call and invite friends. Your advancements count as achievements here."),
+        dis("NOT AN OFFICIAL MINECRAFT PRODUCT OR SERVICE. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.")];
+      case "gardendless": return [p("Gardendless runs from your own copy: load the Windows download (pvzge-<version>.exe) once on the game page and it is unpacked into this browser. It works on Chromebooks too, since the file is only read, never run. Each account on this device keeps its own save."),
+        dis("PVZ2 GARDENDLESS IS A FAN GAME BY ITS OWN DEVELOPERS. NOT AFFILIATED WITH OR APPROVED BY ELECTRONIC ARTS OR POPCAP GAMES.")];
+      case "terraria": return [p("Terraria runs from your own game file: build it on a Windows PC from your Steam copy (tools\\terraria\\build.ps1 in MC-Web), then load it once on the game page. Characters and worlds are saved in this browser, separately for each account. Host & Play gives a world code friends can join with."),
+        dis("NOT AN OFFICIAL TERRARIA PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH RE-LOGIC.")];
+      case "gettingoverit": return [p("Getting Over It runs from your own game file: build it on a Windows PC from your Steam copy (tools\\gettingoverit\\build.ps1 in MC-Web), then load it once on the game page. Your climb is saved in this browser, separately for each account. Reach the top and your time goes on the fastest-climbs board under your username."),
+        dis("NOT AN OFFICIAL GETTING OVER IT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH BENNETT FODDY.")];
+      case "plague": return [p("Plague Inc: Evolved runs from your own game file: build it on a Windows PC from your Steam copy (tools\\plague\\build.ps1 in MC-Web), then load it once on the game page. Your games are saved in this browser, separately for each account. Single player only for now; expansions you don't own on Steam stay locked."),
+        dis("NOT AN OFFICIAL PLAGUE INC PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH NDEMIC CREATIONS.")];
+      case "amongus": return [p("Among Us is rebuilt for the browser and uses the art, maps and sounds from your own game file: build it on a Windows PC from your Steam copy (tools\\amongus\\build.ps1 in MC-Web), then load it once on the game page. Play The Skeld with 4 to 15 friends: one hosts and the others join with the invite code. Only the free hats, visors and skins are there."),
+        dis("NOT AN OFFICIAL AMONG US PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH INNERSLOTH.")];
+      case "stardew": return [p("Stardew Valley runs from your own game file: build it on a Windows PC from your Steam copy (tools\\stardew\\build.ps1 in MC-Web), then load it once on the game page. Farms are saved in this browser, separately for each account, and you can bring farms over from the PC game. Co-op works with friends on the site: build cabins, and they join with your farm code. There's no music in this version (sound effects and ambience stay)."),
+        dis("NOT AN OFFICIAL STARDEW VALLEY PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH CONCERNEDAPE.")];
+      case "brotato": return [p("Brotato runs from your own game file: build it on a Windows PC from your Epic Games or Steam copy (tools\brotato\build.ps1 in MC-Web), then load it once on the game page. It is the game's own code on the Godot web engine. Runs and unlocks are saved in this browser, separately for each account. Single player; no store achievements."),
+        dis("NOT AN OFFICIAL BROTATO PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH BLOBFISH.")];
+      case "escapists2": return [p("The Escapists 2 runs from your own game file: build it on a Windows PC from your Steam copy (tools\escapists2\build.ps1 in MC-Web), then load it once on the game page. It is the game's own code, rebuilt for the browser. Your prisons are saved in this browser, separately for each account. Single player, with no sound; paid DLC prisons are only there if you own them."),
+        dis("NOT AN OFFICIAL THE ESCAPISTS 2 PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH TEAM17 OR MOULDY TOOTHBRUSH GAMES.")];
+      case "fnaf1": case "fnaf2": case "fnaf3": case "fnaf4": case "fnaf4he": case "fnafworld": case "fnafsl": case "fnafucn":
+        return [p(`${game.name} is part of the FNAF Collection. It runs from its own game file, made on a Windows PC from your own copy (tools\\fnaf\\build.ps1 in MC-Web makes one for each FNAF game you have). Load it once on the game page. It is the game's own Clickteam code, translated to C++ and compiled for the browser, with its own pictures and sounds. Your progress is saved in this browser, separately for each account.`),
+          dis("NOT AN OFFICIAL FIVE NIGHTS AT FREDDY'S PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH SCOTT CAWTHON.")];
+      case "horizon": return [p("Minecraft: Horizon runs from your own game file, made from your own Minecraft 26.3 install. It is Minecraft rewritten in Rust, running in the browser. Play single player, or on the Horizon Server, where you join under your MC-Web name."),
+        dis("NOT AN OFFICIAL MINECRAFT PRODUCT OR SERVICE. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.")];
+      default: return [];
+    }
+  }
+
+  // Achievements on a game's page: progress, the latest unlocks, the next few to get.
+  function achievementsCard(game, ach, err) {
+    const card = h("div.lx-card.lx-ach-card");
+    // ("View all" is there from the start, so the head doesn't change when the badges come)
+    card.append(h("div.lx-card-head", null, h("h3", null, S.icon("trophy", 18), "Achievements"), h("span.ls-grow"),
+      h("a.ls-btn.small.grey", { href: `#/library/${game.id}/achievements` }, "View all")));
+    const body = filled("achcard:" + game.id, !ach && !err, h("div.lx-rows"));
+    card.append(body);
+    // The placeholder has the same parts as the card most games show: the count, the bar and two rows of badges.
+    const sect = (text) => h("div.ls-sect", { text });
+    if (!ach && err) { body.append(errorState("Couldn't load the achievements", err, retryLoad("game:" + game.id))); return card; }
+    if (!ach) {
+      body.append(h("div.lx-ach-progress", { "aria-hidden": "true" }, h("div.lx-ach-count", null, skel(".lx-skel-text.lx-ach-skel")), skel(".lx-skel-bar")),
+        ...[0, 1].flatMap(() => [skel(".lx-skel-sect"), h("div.lx-ach-row", null, ...Array.from({ length: 10 }, () => skel(".lx-skel-ic")))]));
+      return card;
+    }
+    const got = ach.filter((a) => a.at).sort((a, b) => b.at - a.at);
+    const pct = Math.round((got.length / ach.length) * 100);
+    body.append(h("div.lx-ach-progress", null, h("div.lx-ach-count", null, h("b", { text: got.length.toLocaleString() }), h("span", { text: ` of ${ach.length.toLocaleString()} unlocked` }), h("span.ls-grow"), h("span.lx-ach-pct", { text: `${pct}%` })),
+      h("div.lx-bar.big", null, h("span", { style: { width: `${(got.length / ach.length) * 100}%` } }))));
+    const tip = (a, locked) => (locked && a.hidden ? "Hidden achievement" : `${a.name}: ${a.descr}`) + ` · ${S.ach.pctText(a.pct)} of players`;
+    if (got.length) {
+      body.append(sect("Latest"), h("div.lx-ach-row", null, ...got.slice(0, 10).map((a) => h("span.lx-ach-cell", { title: tip(a) }, S.ach.icon(a, 46)))));
+    }
+    const next = ach.filter((a) => !a.at).sort((a, b) => b.pct - a.pct).slice(0, 10);
+    if (next.length) body.append(sect("Locked · most players have these"), h("div.lx-ach-row", null, ...next.map((a) => h("span.lx-ach-cell", { title: tip(a, true) }, S.ach.icon(a, 46, true)))));
+    return card;
+  }
+
+  // Every achievement of a game, Steam-style: unlocked first, then by rarity.
+  let achFilter = "all";
+  let achQuery = "";
+  function achievementsView(game) {
+    const main = h("section.lx-lib-main");
+    const gs = gameStats(game.id);
+    main.append(h("div.lx-hero.lx-hero-slim", null, artFor(game, "banner")));
+    const pane = h("div.lx-ach-page");
+    main.append(pane);
+    pane.append(h("a.lx-back", { href: `#/library/${game.id}` }, S.icon("chevronLeft", 16), game.name));
+    // A failed load: the error card with Try again (the cache tries again on its own as well).
+    const err = !gs && loadError("game:" + game.id);
+    if (err) { pane.append(errorState("Couldn't load the achievements", err, retryLoad("game:" + game.id))); return main; }
+    // Loading: the summary card, the filter row and the list's cards, in their final shapes.
+    if (!gs) {
+      pane.append(h("div.lx-ach-hero.lx-ach-hero-skel", { "aria-busy": "true", "aria-label": "Loading achievements" }, skel(".lx-skel-ring"),
+        h("div.ls-grow", null, skel(".lx-skel-l1"), skel(".lx-skel-l2"), skel(".lx-skel-l2")), h("div.lx-ach-tiers", null, ...[0, 1, 2, 3].map(() => skel(".lx-skel-tier")))),
+        h("div.lx-ach-tools", { "aria-hidden": "true" }, skel(".lx-skel-seg"), h("span.ls-grow"), skel(".lx-skel-search")),
+        h("div.lx-ach-list", { "aria-hidden": "true" }, ...Array.from({ length: 6 }, () => skel(".lx-skel-ach"))));
+      return main;
+    }
+    const ach = gs.achievements;
+    const got = ach.filter((a) => a.at);
+    // The summary: a ring with how much is done, the latest unlock, and the unlocks by rarity.
+    const pct = ach.length ? (got.length / ach.length) * 100 : 0;
+    const latest = got.reduce((x, a) => (!x || a.at > x.at ? a : x), null);
+    const byTier = { ultra: 0, rare: 0, uncommon: 0, common: 0 };
+    for (const a of got) byTier[S.ach.tier(a.pct)]++;
+    const ring = h("div.lx-ring" + (ach.length && got.length === ach.length ? ".done" : ""), { style: `--p: ${pct.toFixed(2)}`, role: "img", "aria-label": `${Math.floor(pct)}% unlocked` },
+      h("i.lx-ring-track"), h("div.lx-ring-text", null, h("b", { text: `${Math.floor(pct)}%` }), h("span", { text: `${got.length} / ${ach.length}` })));
+    pane.append(h("div.lx-ach-hero", null, ring,
+      h("div.ls-grow.lx-ach-hero-id", null,
+        h("div.lx-ach-hero-game", null, artFor(game, "icon"), h("span", { text: game.name })),
+        h("h2", { text: "Achievements" }),
+        h("div.ls-sub", { text: `${got.length} of ${ach.length} unlocked · rarity is the share of the ${gs.players} player${gs.players === 1 ? "" : "s"} here who have each one` }),
+        latest ? h("div.lx-ach-latest", null, S.ach.icon(latest, 22), h("span.ls-ell", null, "Latest: ", h("b", { text: latest.name }), ` · ${core.ago(latest.at)}`)) : null),
+      h("div.lx-ach-tiers", null, ...["ultra", "rare", "uncommon", "common"].map((t) => h("div.lx-ach-tier.t-" + t + (byTier[t] ? "" : ".none"), null,
+        h("b", { text: String(byTier[t]) }), h("span", { text: S.ach.TIER_LABEL[t] }))))));
+    const counts = { all: ach.length, got: got.length, locked: ach.length - got.length };
+    const seg = h("div.ls-seg", null, ...[["all", "All"], ["got", "Unlocked"], ["locked", "Locked"]].map(([k, l]) =>
+      btn("ls-seg-btn" + (achFilter === k ? ".on" : ""), [l, h("span.lx-seg-n", { text: String(counts[k]) })], () => { achFilter = k; render(); })));
+    // Typing filters the list in place (a full repaint would take the focus away).
+    const search = h("input.ls-input.lx-ach-search", { type: "search", placeholder: "Search achievements", value: achQuery, oninput: (e) => { achQuery = e.target.value; paint(false); } });
+    pane.append(h("div.lx-ach-tools", null, seg, h("span.ls-grow"), search));
+    const list = h("div.lx-ach-list");
+    pane.append(list);
+    const item = (a, i, animate) => {
+      const hide = !a.at && a.hidden;
+      const t = S.ach.tier(a.pct);
+      const at = a.at ? new Date(a.at) : null;
+      const el = h("div.lx-ach-item.t-" + t + (a.at ? ".got" : ""), null, S.ach.icon(a, 56, !a.at),
+        h("div.ls-grow", null, h("div.lx-ach-name", { text: hide ? "Hidden achievement" : a.name }), h("div.ls-sub.lx-ach-descr", { text: hide ? "Keep playing to find out." : a.descr }),
+          at ? h("div.lx-ach-when", { title: at.toLocaleString() }, S.icon("check", 13), `Unlocked ${at.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })}`) : null),
+        h("div.lx-ach-rarity.t-" + t, null, h("div.lx-rarity.t-" + t, { text: `${S.ach.pctText(a.pct)}` }), h("div.lx-bar.thin", null, h("span", { style: { width: `${Math.max(2, a.pct)}%` } })),
+          h("div.lx-rarity-pill.t-" + t, { text: S.ach.TIER_LABEL[t] })));
+      return animate ? rise(el, Math.min(i, 12)) : el;
+    };
+    // Unlocked (newest first), then locked (the ones most players have first).
+    const paint = (animate) => {
+      const q = achQuery.trim().toLowerCase();
+      const match = (a) => !q || (!(a.hidden && !a.at) && `${a.name} ${a.descr || ""}`.toLowerCase().includes(q));
+      list.replaceChildren();
+      let i = 0;
+      const section = (title, items) => {
+        if (!items.length) return;
+        list.append(h("div.lx-ach-sect", null, h("span", { text: title }), h("span.lx-seg-n", { text: String(items.length) })));
+        for (const a of items) list.append(item(a, i++, animate));
+      };
+      if (achFilter !== "locked") section("Unlocked", got.filter(match).sort((a, b) => b.at - a.at));
+      if (achFilter !== "got") section("Locked", ach.filter((a) => !a.at && match(a)).sort((a, b) => b.pct - a.pct));
+      if (!list.children.length) list.append(q ? emptyState("search", `No achievements match "${achQuery.trim()}"`, "Try another word, or clear the search.")
+        : achFilter === "got" ? emptyState("lock", "None unlocked yet", `Play ${game.name} and they show up here as you get them.`)
+        : emptyState("trophy", "You've unlocked every one", "Nothing left to get. Well played!"));
+    };
+    paint(true);
+    return main;
+  }
+
+  // Friends who've launched this game before; the ones playing now first. The
+  // first few show (the column stays in view as the page scrolls); the rest open with Show all.
+  const FWP_SHOWN = 6;
+  const fwpAll = new Set();
+  function friendsWhoPlay(game, gs) {
+    const card = h("div.lx-card.lx-friend-activity", null, h("div.lx-card-head", null, h("h3", null, S.icon("users", 18), "Friends who play"), gs?.friends.length ? countPill(gs.friends.length) : null));
+    const err = !gs && loadError("game:" + game.id);
+    const body = filled("fwp:" + game.id, !gs && !err, h("div.lx-rows"));
+    card.append(body);
+    if (err) { body.append(errorState("Couldn't load your friends here", err, retryLoad("game:" + game.id))); return card; }
+    if (!gs) { body.append(...personSkel(4)); return card; }
+    const live = new Map((core.data?.friends || []).map((f) => [f.name, f]));
+    const rows = gs.friends.map((f) => ({ ...f, ...(live.get(f.name) || {}) }))
+      .sort((a, b) => ((b.game === game.id && b.status !== "offline") - (a.game === game.id && a.status !== "offline")) || b.played - a.played);
+    if (!rows.length) body.append(emptyState("users", "No friends here yet", `None of your friends have played ${game.name} yet.`));
+    const nowCount = rows.filter((f) => f.game === game.id && f.status !== "offline").length;
+    // (how many have played is the count by the title; how many are in it now goes here)
+    if (nowCount) body.append(h("div.lx-fwp-sum", null, h("span.lx-online-dot"), `${nowCount} playing now`));
+    const all = fwpAll.has(game.id) || rows.length <= FWP_SHOWN + 1;
+    for (const f of all ? rows : rows.slice(0, FWP_SHOWN)) {
+      const now = f.game === game.id && f.status !== "offline";
+      body.append(h("div.ls-friend-row.lx-fwp" + (now ? ".now" : ""), null, profileLink(f.name, avatar(f, 34, f.status)),
+        h("div.ls-grow.ls-ell", null, h("div", null, profileLink(f.name, h("b", { text: f.name })), ...S.nametags(f.name, { max: 6 })),
+          h("div.ls-sub.ls-ell", { text: now ? S.ui.helpers.statusText(f) : `Last played ${core.ago(f.played)}` })),
+        now && f.worldCode && game.path ? btn("ls-btn.small.green", "Join", () => S.ui.joinWorld(f.name, f.worldCode, game.id))
+          : f.ms > 0 ? h("div.lx-fwp-hrs", null, h("b", { text: hours(f.ms) }), h("span.ls-sub", { text: "on record" })) : null));
+    }
+    if (!all) card.append(btn("ls-btn.grey.lx-show-more", `Show all ${rows.length.toLocaleString()}`, () => { fwpAll.add(game.id); render(); }));
+    return card;
+  }
+
+  // ---- profiles: Steam-style, for anyone you share a server with (everyone's in the General Server) ----
+  const dayText = (ms) => new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+  // "118 hrs" as a big number with a small unit after it (anything else as it is).
+  const unitNum = (text) => {
+    if (text === "under a minute") return ["<1", h("small", { text: " min" })];
+    const m = /^([\d.,]+) (hrs|min)$/.exec(text);
+    return m ? [m[1], h("small", { text: " " + m[2] })] : text;
+  };
+  // "Achievements" then the bar then the count, so the bars line up from game to game.
+  const achProgress = (got, total) => h("div.lx-pgame-ach", null, h("span.ls-sub", { text: "Achievements" }),
+    h("div.lx-bar", null, h("span", { style: { width: `${(got / total) * 100}%` } })), h("span.lx-pgame-n", { text: `${got}/${total}` }));
+  function profileView(rest) {
+    const name = decodeURIComponent(rest[0] || core.boot.me.name);
+    const isMe = name.toLowerCase() === core.boot.me.name.toLowerCase();
+    const p = profileData(name);
+    const page = h("div.lx-profile-page");
+    // No such person (or not one you can see): say so. A load that failed gets the error card with Try again.
+    if (p?.error) {
+      const gone = p.status === 404 || p.status === 403;
+      page.append(h("div.lx-profile-wrap.lx-profile-missing", null, gone
+        ? h("div.lx-card", null, emptyState("user", name, p.error), h("a.ls-btn.grey.small", { href: "#/library" }, "Back to the library"))
+        : errorState("Couldn't load this profile", p.error, retryLoad("profile:" + name.toLowerCase()))));
+      return page;
+    }
+    const friend = (core.data?.friends || []).find((f) => f.name.toLowerCase() === name.toLowerCase());
+    const who = isMe ? { ...(core.data?.me || core.boot.me), status: core.shownStatus() } : { ...(p || { name }), ...(friend || {}) };
+    const top = p?.games?.find((g) => gameById(g.game)) || null;
+    const topGame = top && gameById(top.game);
+    const banner = h("div.lx-profile-banner", null, topGame ? artFor(topGame, "banner") : h("div.lx-profile-banner-plain", { style: { background: `linear-gradient(135deg, hsl(${[...name].reduce((x, c) => (x * 31 + c.charCodeAt(0)) % 360, 7)} 40% 26%), var(--ls-bg))` } }));
+    page.append(banner);
+    const wrap = h("div.lx-profile-wrap");
+    page.append(wrap);
+    const actions = h("div.lx-profile-actions");
+    if (!isMe && p) {
+      actions.append(btn("ls-btn", [S.icon("chat", 16), "Message"], () => { go(`#/social/dm/${encodeURIComponent(name)}`); }));
+      if (who.worldCode && who.playingWith !== core.boot.me.name) actions.append(btn("ls-btn.green", "Join game", () => S.ui.joinWorld(name, who.worldCode, who.game || "minecraft")));
+      if (!friend && !core.data?.outgoing?.some((r) => r.name === name)) actions.append(btn("ls-btn.grey", [S.icon("userPlus", 16), "Add friend"], () => core.run("request", { name }).then(() => toast(`Friend request sent to ${name}.`)).catch((e) => toast(e.message, true))));
+    } else if (isMe) actions.append(h("a.ls-btn.grey", { href: "#/settings/account" }, S.icon("edit", 16), "Edit profile"));
+    const playingGame = who.game && who.status !== "offline" ? gameById(who.game) : null;
+    // The ring round the picture and the status pill take the status colour (green while they play).
+    const tone = playingGame ? "playing" : who.status || "offline";
+    const total = p ? p.games.reduce((n, g) => n + g.ms, 0) : 0;
+    // The four numbers run along the bottom of the header (the same cells as placeholders while it loads).
+    const stat = (n, label, cls = "") => h("div.lx-pstat" + cls, null, h("div.lx-pstat-n", null, unitNum(n)), h("div.lx-pstat-l", { text: label }));
+    const rare = p?.rarest[0] ? S.ach.tier(p.rarest[0].pct) : null;
+    const stats = p ? [stat(String(p.games.length), p.games.length === 1 ? "Game played" : "Games played"), stat(total > 0 ? hours(total) : "—", "Played here"),
+      stat(p.achCount.toLocaleString(), p.achCount === 1 ? "Achievement" : "Achievements"),
+      stat(rare ? S.ach.pctText(p.rarest[0].pct) : "—", rare ? `Rarest · ${S.ach.TIER_LABEL[rare]}` : "Rarest unlock", rare ? ".t-" + rare : "")]
+      : [0, 1, 2, 3].map(() => h("div.lx-pstat", null, skel(".lx-skel-pstat"), skel(".lx-skel-pstat-l")));
+    const meta = p ? [["clock", `Member since ${dayText(p.joined)}`], p.since ? ["users", `Friends since ${dayText(p.since)}`] : null].filter(Boolean) : null;
+    wrap.append(rise(h("div.lx-profile-head", null,
+      h("div.lx-profile-top", null,
+        h("div.lx-profile-av.s-" + tone, null, avatar(who, 128, who.status)),
+        h("div.ls-grow.lx-profile-id", null,
+          // (the admin-made name tags sit in the name line, like the Sequel tags: core.js S.nametags)
+          h("h1", null, who.name || name, SQ?.tags(p?.sequel), S.nametags(who.name || name, { max: 12 }).map((el) => { el.classList.add("ls-ntag-big"); return el; })),
+          who.status ? h("div.lx-profile-status.s-" + tone, null, playingGame ? artFor(playingGame, "icon") : h("i.lx-profile-dot"), h("span.ls-ell", { text: S.ui.helpers.statusText(who) }))
+            : p ? null : skel(".lx-skel-pill"),
+          // Their custom status (left out across a block, server/social.js), as a bubble under the status.
+          core.noteOf(who) ? h("div.lx-profile-note", null, S.icon("smile", 15), h("span", { text: core.noteOf(who) })) : null,
+          meta ? h("div.lx-profile-meta", null, ...meta.map(([icon, text]) => h("span", null, S.icon(icon, 14), text))) : skel(".lx-skel-text")),
+        actions),
+      h("div.lx-pstats", p ? null : { "aria-busy": "true", "aria-label": "Loading profile" }, ...stats))));
+    // Loading: the page's own outline (the showcase and activity cards; the side cards).
+    if (!p) {
+      wrap.append(h("div.lx-profile-cols", { "aria-hidden": "true" },
+        h("div.lx-profile-main", null, skel(".lx-skel-card.tall"), skel(".lx-skel-card")),
+        h("div.lx-profile-side", null, skel(".lx-skel-card.tall"), skel(".lx-skel-card"))));
+      return page;
+    }
+    const left = h("div.lx-profile-main");
+    const right = h("div.lx-profile-side");
+    wrap.append(h("div.lx-profile-cols", null, left, right));
+    // Their most played game, big, at the top of the side column.
+    const fav = p.games.filter((g) => gameById(g.game) && g.ms > 0).sort((a, b) => b.ms - a.ms)[0];
+    if (fav) {
+      const fg = gameById(fav.game);
+      right.append(rise(h("a.lx-card.lx-fav", { href: `#/library/${fg.id}` }, h("h3", null, S.icon("gamepad", 18), "Most played"),
+        h("div.lx-fav-art", null, artFor(fg, "banner"), gameLogo(fg)),
+        h("div.lx-fav-line", null, h("b", { text: fg.name }), h("span.ls-sub", { text: hours(fav.ms) })),
+        fav.achTotal ? achProgress(fav.ach, fav.achTotal) : null), 1));
+    }
+    if (p.rarest.length) {
+      left.append(rise(h("div.lx-card.lx-showcase", null, h("h3", null, S.icon("trophy", 18), "Rarest achievements"),
+        // The name gets two lines; the rarity and the game each get their own. Each badge sits on a glow in its rarity's colour.
+        h("div.lx-showcase-row", null, ...p.rarest.map((a) => {
+          const t = S.ach.tier(a.pct);
+          return h("div.lx-showcase-item.t-" + t, { title: `${a.name}: ${a.descr}` }, h("div.lx-showcase-ic", null, S.ach.icon(a, 64)),
+            h("div.lx-showcase-name", { text: a.name }), h("div.lx-rarity-pill.t-" + t, { text: S.ach.pctText(a.pct), title: `${S.ach.TIER_LABEL[t]}: ${S.ach.pctText(a.pct)} of players have it` }),
+            h("div.ls-sub.ls-ell.lx-showcase-game", { text: core.gameName(a.game) }));
+        }))), 1));
+    }
+    const games = h("div.lx-card", null, h("h3", null, S.icon("gamepad", 18), "Recent activity"));
+    if (!p.games.length) games.append(emptyState("gamepad", "No games played yet", isMe ? "Play a game and it shows up here." : `${name} hasn't played anything here yet.`));
+    for (const g of p.games) {
+      const game = gameById(g.game);
+      if (!game) continue;
+      // The hours on record stand on the right (on a phone they join the line under the name).
+      games.append(h("a.lx-pgame", { href: `#/library/${game.id}` }, h("div.lx-pgame-art", null, artFor(game, "banner"), gameLogo(game)),
+        h("div.ls-grow.lx-pgame-body", null, h("div.lx-pgame-name", { text: game.name }),
+          h("div.ls-sub", null, g.ms > 0 ? h("span.lx-pgame-hrs-m", { text: `${hours(g.ms)} · ` }) : null, `Last played ${core.ago(g.last)}`),
+          g.achTotal ? achProgress(g.ach, g.achTotal) : null),
+        g.ms > 0 ? h("div.lx-pgame-hrs", null, h("b", null, unitNum(hours(g.ms))), h("span", { text: "on record" })) : null));
+    }
+    left.append(rise(games, 2));
+    // Their latest unlocks, compact in the side column (the description is in the tooltip).
+    if (p.recentAch.length) {
+      const recent = h("div.lx-card.lx-recent-ach", null, h("h3", null, S.icon("clock", 18), "Recent achievements"));
+      for (const a of p.recentAch) {
+        const t = S.ach.tier(a.pct);
+        recent.append(h("div.lx-ach-item.got.small", { title: `${a.name}: ${a.descr}` }, S.ach.icon(a, 40), h("div.ls-grow", null, h("div.lx-ach-name.ls-ell", { text: a.name }), h("div.ls-sub.ls-ell", { text: `${core.gameName(a.game)} · ${core.ago(a.at)}` })),
+          h("div.lx-rarity-pill.t-" + t, { text: S.ach.pctText(a.pct) })));
+      }
+      right.append(rise(recent, 2));
+    }
+    if (!isMe && p.together?.length) {
+      const t = h("div.lx-card", null, h("h3", null, S.icon("globe", 18), "Played together"));
+      for (const w of p.together.slice(0, 6)) t.append(h("div.lx-side-line", null, h("b", { text: w.world || core.gameName(w.game) }), h("div.ls-sub", { text: `${core.gameName(w.game)} · ${w.host === core.boot.me.name ? "your world" : `${w.host}'s world`} · ${core.ago(w.last)}` })));
+      right.append(rise(t, 2));
+    }
+    const people = isMe ? (core.data?.friends || []).map((f) => f.name) : p.mutual;
+    const pc = h("div.lx-card", null, h("h3", null, S.icon("users", 18), isMe ? "Friends" : "Mutual friends", people.length ? countPill(people.length) : null));
+    if (!people.length) pc.append(emptyState("userPlus", isMe ? "No friends yet" : "No mutual friends", isMe ? "Add friends from the Social tab." : null));
+    const faces = h("div.lx-face-grid");
+    for (const n of people.slice(0, 24)) {
+      const f = (core.data?.friends || []).find((x) => x.name === n) || { name: n };
+      faces.append(profileLink(n, h("div.lx-face", null, avatar(f, 40, f.status), h("span.ls-ell", { text: n }))));
+    }
+    pc.append(faces);
+    right.append(rise(pc, 3));
+    if (!isMe && p.mutualServers?.length) right.append(rise(h("div.lx-card", null, h("h3", null, S.icon("chat", 18), "Servers in common"), ...p.mutualServers.map((s) => h("div.lx-side-line", { text: s }))), 4));
+    return page;
+  }
+
+  // ---- patch notes: one entry per game build, newest first; admins write them here ----
+  // The library re-renders on every presence change, so notes are cached for
+  // a few minutes and which entries are open survives a re-render.
+  const NOTES_TTL_MS = 5 * 60_000;
+  const notesCache = new Map(); // game id -> { notes, canEdit, at }
+  const notesOpen = new Set();
+  const notesShowAll = new Set();
+  const isoDate = (ms) => {
+    const d = new Date(ms);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  function patchNotes(game) {
+    // One card: the head, then a row per build (the newest open).
+    const box = h("div.lx-card.lx-notes");
+    const paint = (data) => {
+      box.replaceChildren(h("div.lx-card-head.lx-notes-head", null, h("h3", null, S.icon("file", 18), "Patch notes"), data?.notes.length ? h("span.lx-count", { text: String(data.notes.length) }) : null, h("span.ls-grow"),
+        data?.canEdit ? btn("ls-btn.small", [S.icon("plus", 16), "Add"], () => editNote(game, null, data, paint)) : null));
+      if (!data) return void box.append(loadingRows(3, ".lx-skel-note"));
+      if (!data.notes.length) return void box.append(emptyState("file", "No patch notes yet", "What changes in each build of the game shows up here."));
+      if (!data.notes.some((n) => notesOpen.has(n.id))) notesOpen.add(data.notes[0].id);
+      const shown = notesShowAll.has(game.id) ? data.notes : data.notes.slice(0, 5);
+      for (const n of shown) box.append(noteRow(game, n, data, paint));
+      if (data.notes.length > shown.length) {
+        box.append(btn("ls-btn.small.grey.lx-notes-more", `Show all ${data.notes.length}`, () => { notesShowAll.add(game.id); paint(data); }));
+      }
+    };
+    const cached = notesCache.get(game.id);
+    paint(cached || null);
+    if (!cached || Date.now() - cached.at > NOTES_TTL_MS) {
+      core.api("patch_notes", { game: game.id }).then((data) => {
+        notesCache.set(game.id, { ...data, at: Date.now() });
+        paint(notesCache.get(game.id));
+      }, (e) => { box.querySelector(".lx-loading-rows")?.remove(); box.append(h("div.ls-form-err", { text: e.message })); });
+    }
+    return box;
+  }
+  function noteRow(game, n, data, paint) {
+    const body = h("div.lx-note-body");
+    let bullets = null;
+    for (const raw of n.body.split("\n")) {
+      const line = raw.trim();
+      if (!line) { bullets = null; continue; }
+      if (/^[-*•]\s+/.test(line)) {
+        if (!bullets) body.append(bullets = h("ul"));
+        bullets.append(h("li", { text: line.replace(/^[-*•]\s+/, "") }));
+      } else {
+        bullets = null;
+        body.append(h("p", { text: line }));
+      }
+    }
+    if (data.canEdit) body.append(h("div.lx-note-actions", null, btn("ls-btn.small.grey", "Edit", () => editNote(game, n, data, paint))));
+    const when = new Date(n.released).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+    return h("details.lx-note", { open: notesOpen.has(n.id), ontoggle: (e) => { if (e.target.open) notesOpen.add(n.id); else notesOpen.delete(n.id); } },
+      h("summary", null, h("span.lx-note-build", { text: `Build ${n.build}` }), h("span.ls-grow.ls-ell.lx-note-title", { text: n.title }),
+        // The tag and date go together (on a phone they drop under the title, so it isn't cut short).
+        h("span.lx-note-meta", null, n.reinstall === 3 ? h("span.lx-note-tag.opt", { text: "Recommended update", title: "A new game file worth loading for this build; the old one keeps working" })
+          : n.reinstall === 2 ? h("span.lx-note-tag.opt", { text: "Optional update", title: "A new game file you can load if you want this build; the old one keeps working" })
+          : n.reinstall ? h("span.lx-note-tag", { text: "New game file", title: "Players load a new game file for this build" }) : null, h("span.ls-sub.lx-note-date", { text: when }))),
+      body);
+  }
+  function editNote(game, n, data, paint) {
+    const build = h("input.ls-input", { type: "number", min: 1, value: n ? n.build : (data.notes[0]?.build || 0) + 1 });
+    const title = h("input.ls-input", { value: n?.title || "", maxLength: 80, placeholder: "What's new" });
+    const released = h("input.ls-input", { type: "date", value: isoDate(n?.released || Date.now()) });
+    const body = h("textarea.ls-input.lx-note-edit", { value: n?.body || "", maxLength: 4000, rows: 10, placeholder: "- One change per line" });
+    // patch_notes.reinstall: 0 none, 1 required (Update Needed), 2 optional (Update available), 3 optional and recommended.
+    const reinstall = h("select.ls-input", null, ...[[0, "No new game file"], [1, "New game file, required: older ones see Update Needed"], [2, "New game file, optional: older ones see Update available"], [3, "New game file, optional but recommended: older ones see Recommended update"]]
+      .map(([v, l]) => h("option", { value: String(v), text: l, selected: (n?.reinstall || 0) === v })));
+    const err = h("div.ls-form-err");
+    // Re-render rather than repaint: the box this opened from may have been
+    // replaced by a presence re-render since.
+    const done = (out, close) => {
+      notesCache.set(game.id, { ...out, at: Date.now() });
+      close();
+      if (route().page === "library") render();
+      else paint(notesCache.get(game.id));
+    };
+    S.manage.modal(n ? `${game.name}: build ${n.build}` : `${game.name}: new patch notes`, h("div.ls-form", null,
+      field("Build", build, "The game's build number. One entry per build."), field("Title", title), field("Released", released),
+      field("What changed", body, "Plain text. Start a line with - to make it a bullet."),
+      field("Game file", reinstall), err), {
+      actions: (close) => [
+        n ? btn("ls-btn.red", "Delete", async () => {
+          if (await S.manage.confirm("Delete patch notes", `Delete the patch notes for build ${n.build}?`, { ok: "Delete", danger: true })) attempt(err, async () => done(await core.api("patch_note_delete", { id: n.id }), close));
+        }) : null,
+        btn("ls-btn.grey", "Cancel", close),
+        btn("ls-btn", "Save", () => attempt(err, async () => done(await core.api("patch_note_save", {
+          game: game.id, id: n?.id || 0, build: Number(build.value), title: title.value, body: body.value, reinstall: Number(reinstall.value),
+          released: released.value ? new Date(`${released.value}T12:00:00`).getTime() : Date.now(),
+        }), close))),
+      ].filter(Boolean),
+    });
+  }
+
+  // ---- tutorial: how a game gets onto this site (one guide for every game) ----
+  // Players kept double-clicking their game files. Nothing on a computer opens
+  // them: each one is picked with LOAD GAME FILE on its game page. The
+  // screenshots are of this site's own pages (web/launcher/tutorial/, published
+  // by tools/stage-site.mjs); [width, height] keeps the page from jumping as they load.
+  // They're cached for a day, so SHOTS_V changes whenever the pictures are retaken.
+  const SHOTS = { downloads: [1000, 58], library: [1000, 487], load: [892, 215], loading: [892, 268], play: [892, 211], update: [1000, 487] };
+  const SHOTS_V = "2026-10-31";
+  const TUT_SECTIONS = [["start", "Before you start"], ["steps", "Step by step"], ["update", "Updating a game"], ["know", "Good to know"], ["help", "Troubleshooting"]];
+  function tutorialView() {
+    const key = (label) => h("span.lx-tut-key" + (label.startsWith("PLAY") ? ".go" : label.startsWith("UPDATE") ? ".up" : label === "INSTALL" ? ".in" : ""), { text: label });
+    const shot = (name, alt, caption) => {
+      if (!SHOTS[name]) return null;
+      const [width, height] = SHOTS[name];
+      return h("figure.lx-tut-shot", null, h("img", { src: `/launcher/tutorial/${name}.webp?v=${SHOTS_V}`, alt, width, height, loading: "lazy", decoding: "async", draggable: false }),
+        caption ? h("figcaption", { text: caption }) : null);
+    };
+    const tip = (...text) => h("p.lx-tut-tip", null, h("b", { text: "Tip" }), h("span", null, ...text));
+    const jump = (id) => document.getElementById("tut-" + id)?.scrollIntoView({ behavior: calm.matches ? "auto" : "smooth", block: "start" });
+    const section = (id, title, sub, ...kids) => h("section.lx-tut-sec", { id: "tut-" + id, "aria-labelledby": "tut-h-" + id },
+      h("h3.lx-tut-h", { id: "tut-h-" + id, text: title }), sub ? h("p.lx-tut-sub", { text: sub }) : null, ...kids);
+    const games = core.boot.games.filter((g) => GAME_FILE[g.id]);
+    const downloads = !!core.boot.site.downloads;
+
+    const quick = [
+      ["download", "Get the file", "Download your game's file and leave it in Downloads. Don't open it."],
+      ["folder", "Load it once", ["Pick it with ", key("LOAD GAME FILE"), " on the game's page."]],
+      ["play", "Play", ["Press ", key("PLAY"), ". From then on, that's all it takes."]],
+    ];
+    const hero = h("header.lx-tut-hero", null,
+      h("div.lx-tut-eyebrow", null, S.icon("library", 15), "Guide"),
+      h("h2.lx-tut-title", { text: "How to load and play a game" }),
+      h("p.lx-tut-lead", { text: "Every game here runs right in your browser from a game file. You load that file on this site once on each device, and after that it's one click to play." }),
+      h("ol.lx-tut-quick", null, ...quick.map(([icon, title, text], i) => h("li.lx-tut-quick-card", null,
+        h("span.lx-tut-quick-ic" + (i === quick.length - 1 ? ".go" : ""), null, S.icon(icon, 20)),
+        h("div", null, h("div.lx-tut-quick-title", null, h("span.lx-tut-quick-n", { text: `${i + 1}` }), title), h("p", null, text))))));
+
+    const warn = h("div.lx-tut-warn", { role: "note" }, h("span.lx-tut-warn-ic", null, S.icon("ban", 24)), h("div", null,
+      h("div.lx-tut-warn-title", { text: "Don't open the game file on your computer" }),
+      h("p", { text: "Double-clicking it won't start the game, and a Chromebook can't open it at all. That goes for an .exe too: don't run it. The file only works when you load it on this site." })));
+    const files = games.length ? h("div.lx-tut-files-wrap", null,
+      h("div.lx-tut-label", { text: "What game files look like" }),
+      h("div.lx-tut-files", null, ...tutFiles(games).map(([g, name]) => h("div.lx-tut-file", null, artFor(g, "icon"),
+        h("div.lx-tut-file-text", null, h("div.lx-tut-file-ext", { text: GAME_FILE[g.id] }), h("div.ls-sub.ls-ell", { text: name })))))) : null;
+
+    const steps = [
+      ["Get the game file", downloads
+        ? [h("p", null, "Click ", key("DOWNLOADS"), " at the top of the launcher. The download page opens in a new tab: download the file for your game and leave it in your ", h("b", { text: "Downloads" }), " folder."),
+          tip("If the download page warns that the file is too big to scan for viruses, choose ", h("b", { text: "Download anyway" }), ". Don't unzip, rename or open the file.")]
+        : [h("p", null, "The game's page says where to get its file. Leave it in your ", h("b", { text: "Downloads" }), " folder."),
+          tip("Don't unzip, rename or open the file.")],
+        downloads ? shot("downloads", "DOWNLOADS at the top of the launcher", "DOWNLOADS is always at the top of the launcher.") : null],
+      ["Open the game in your library",
+        [h("p", null, "Go to ", key("LIBRARY"), ", pick the game in the list on the left, then click the blue ", key("INSTALL"), " button. That opens the game's own page.")],
+        shot("library", "A game in the library with its INSTALL button", "A game that isn't loaded on this device yet shows INSTALL.")],
+      ["Load the file",
+        [h("p", null, "On the game's page, click ", key("LOAD GAME FILE"), ". A window opens to pick the file: go to ", h("b", { text: "Downloads" }), ", click your game file, then click ", h("b", { text: "Open" }), "."),
+          tip("On a Chromebook this window is the Files app, with Downloads in the list on the left. It only shows that game's kind of file, so if yours is missing, check you're on the right game's page.")],
+        shot("load", "The LOAD GAME FILE button on a game's page", "LOAD GAME FILE is right under “Get the game”.")],
+      ["Wait for it to finish",
+        [h("p", null, "The bar fills while the game is unpacked into this browser. Big games can take a few minutes. Keep the tab open until it's done.")],
+        shot("loading", "The game loading, with its progress bar", "The bar shows how far along it is.")],
+      ["Play",
+        [h("p", null, "When it's ready, the big green ", key("PLAY"), " button lights up. Click it to start. Next time, open the game from your library and press ", key("PLAY"), ": no file needed.")],
+        shot("play", "The PLAY button once the game is loaded", "Loaded and ready: just press PLAY.")],
+    ];
+    const stepList = h("ol.lx-tut-steps", null, ...steps.map(([title, body, fig], i) => h("li.lx-tut-step", null,
+      h("span.lx-tut-n" + (i === steps.length - 1 ? ".go" : ""), { text: String(i + 1), "aria-hidden": "true" }),
+      h("div.lx-tut-step-card", null, h("h4", null, h("span.lx-sr", { text: `Step ${i + 1}: ` }), title), ...body, fig))));
+
+    const update = h("div.lx-tut-card", null,
+      h("p", null, "When a game gets a new version that needs a new game file, its button in the library turns into a yellow ", key("UPDATE"), ". A blue UPDATE tag is an optional update: you can keep playing and update when you like."),
+      h("ol.lx-tut-mini", null,
+        h("li", null, "Get the new file with ", key("UPDATE NOW"), " beside it, or from ", key("DOWNLOADS"), "."),
+        h("li", null, "Click ", key("UPDATE"), ". The game's page opens."),
+        h("li", null, "Click ", key("LOAD GAME FILE"), " and pick the new file, just like the first time.")),
+      h("p.lx-tut-ok", null, S.icon("check", 16), "Your saves stay when you update."),
+      shot("update", "A game in the library that needs an update", "A game that needs a new file shows UPDATE in your library."));
+
+    const know = [
+      ["monitor", "Once on each device", "Loading is saved in this browser. On another computer, or in another browser, load the file there too."],
+      ["shield", "Your saves", "Saves stay in this browser, under your account. Someone else signing in here gets their own."],
+      ["globe", "Chrome or Edge", "Use Chrome or Edge; any Chromebook works. Private (incognito) windows forget the game when they close."],
+      ["folder", "Room for the game", "A game takes about as much space as its file. Make sure the device has room before you load it."],
+      ["trash", "The file afterwards", "Once a game has loaded, you can delete the downloaded file. Keep it if you'll load it on another device."],
+      ["lock", "Keep it private", "Your game file is yours: don't share it or upload it anywhere."],
+    ];
+    const knowGrid = h("div.lx-tut-know", null, ...know.map(([icon, title, text]) => h("div.lx-tut-know-card", null,
+      h("span.lx-tut-know-ic", null, S.icon(icon, 18)), h("div", null, h("div.lx-tut-know-title", { text: title }), h("p", { text: text })))));
+
+    const faq = [
+      ["I double-clicked the file and nothing happened", [h("p", null, "That's expected: computers can't open game files, and a Chromebook says it can't open it. Load it on the site with ", key("LOAD GAME FILE"), " instead (step 3).")]],
+      ["My file isn't in the file window", [h("p", { text: "Make sure the download finished: a file that's still downloading ends in .crdownload. Check you're on the right game's page, since the window only shows that game's kind of file. Look in Downloads, or wherever your browser saves files." })]],
+      ["Loading stopped or showed an error", [h("p", null, "Make sure the device has free space and the tab stayed open. Reload the game's page and click ", key("LOAD GAME FILE"), " again. If it keeps failing, download the file again: it may not have downloaded fully.")]],
+      ["The library says UPDATE", [h("p", null, "The game has a newer version that needs a new file. ", h("button.lx-tut-inline", { type: "button", onclick: () => jump("update") }, "See Updating a game"), ".")]],
+      ["A game I loaded is gone", [h("p", { text: "Clearing this site's data (cookies and site data), or playing in a private window, removes games you've loaded, and saves kept in this browser. Load the file again to get the game back." })]],
+      ["None of this fixed it", [h("p", null, "Send a support request from the ", h("a.lx-tut-link", { href: "#/feedback", text: "Feedback" }), " tab. Say which game, what device you're on, and what you see (an error message helps most). An admin replies there, and you get a notification.")]],
+    ];
+    const faqList = h("div.lx-tut-faq", null, ...faq.map(([q, a]) => h("details.lx-tut-q", null,
+      h("summary", null, h("span.ls-grow", { text: q }), h("span.lx-tut-q-chev", null, S.icon("chevronDown", 18))), h("div.lx-tut-a", null, ...a))));
+
+    const cta = h("div.lx-tut-cta", null,
+      h("div.ls-grow", null, h("div.lx-tut-cta-title", { text: "Ready to play?" }), h("p.ls-sub", { text: "Pick a game in your library to get started. Stuck? Send a support request from the Feedback tab and an admin will reply there." })),
+      h("div.lx-tut-cta-btns", null, h("a.ls-btn.grey", { href: "#/feedback" }, S.icon("hand", 16), "Ask for help"), h("a.ls-btn", { href: "#/library" }, S.icon("library", 16), "Open your library")));
+
+    const content = h("div.lx-tut-main", null,
+      hero,
+      section("start", "Before you start", null, warn, files),
+      section("steps", "Step by step", "The first time you play a game on a device, it takes these five steps.", stepList),
+      section("update", "Updating a game", null, update),
+      section("know", "Good to know", null, knowGrid),
+      section("help", "Troubleshooting", null, faqList),
+      cta);
+
+    const tocLinks = TUT_SECTIONS.map(([id, label]) => h("button.lx-tut-toc-link", { type: "button", "data-sec": id, onclick: () => jump(id) }, label));
+    tocLinks[0].classList.add("on");
+    const toc = h("nav.lx-tut-toc", { "aria-label": "On this page" }, h("div.lx-tut-label", { text: "On this page" }), ...tocLinks);
+    return h("div.lx-tut-page", null, h("div.lx-tut", null, toc, content));
+  }
+  // The side list follows the reader: the last section whose title has passed
+  // the top bar is marked (the last one once the page is scrolled to the end).
+  let tutFrame = 0;
+  addEventListener("scroll", () => {
+    if (tutFrame || !document.querySelector(".lx-tut-toc")) return;
+    tutFrame = requestAnimationFrame(() => {
+      tutFrame = 0;
+      const secs = [...document.querySelectorAll(".lx-tut-sec")];
+      if (!secs.length) return;
+      const end = innerHeight + scrollY >= document.documentElement.scrollHeight - 4;
+      const on = end ? secs[secs.length - 1] : secs.filter((s) => s.getBoundingClientRect().top <= 140).pop() || secs[0];
+      for (const a of document.querySelectorAll(".lx-tut-toc-link")) a.classList.toggle("on", a.dataset.sec === on.id.slice(4));
+    });
+  }, { passive: true });
+
+  // ---- social ----
+  function socialView(rest) {
+    if (!socialMounted) {
+      S.ui.mount(socialEl, { mode: "page" });
+      socialMounted = true;
+      // A toast's Open (or anything else that opens a chat) from another page comes here.
+      S.ui.goPage = () => { if (!location.hash.startsWith("#/social")) go("#/social"); };
+    }
+    // Coming back from another page (not a repaint of this one): load what arrived meanwhile.
+    const returning = !socialEl.isConnected;
+    if (rest[0] === "dm" && rest[1]) S.ui.openDm(decodeURIComponent(rest[1]));
+    setTimeout(() => { S.ui.render(); if (returning) S.ui.refresh?.(); }, 0);
+    return socialEl;
+  }
+
+  // ---- settings ----
+  // ---- feedback: support requests, suggestions and bug reports ----
+  // Players send them here and see their own (#/feedback, #/feedback/mine,
+  // #/feedback/<id>); admins with the feedback permission answer them in
+  // Admin > Feedback. Each one is a short thread both sides add to (server/feedback.js).
+  const FB_KINDS = [
+    ["support", "Get help", "hand", "Something isn't working for you, or you're stuck.", "Which game, what device (Chromebook, Windows…), and what happened. Any error message helps."],
+    ["game", "Suggest a game", "gamepad", "A game you'd like to see in the library.", "Which game, and where it's from (Steam, Epic, a website…)."],
+    ["feature", "Suggest a feature", "plus", "An idea for the site or a game.", "What you'd like, and what it would help with."],
+    ["bug", "Report a bug", "alert", "Something is broken or looks wrong.", "What you did, what happened, and what you expected. Which game and device."],
+    ["other", "Something else", "chat", "Anything that doesn't fit the rest.", "Tell us what's on your mind."],
+  ];
+  const FB_KIND = Object.fromEntries(FB_KINDS.map(([id, label, icon]) => [id, { label, icon }]));
+  const FB_STATUS = { open: "Open", progress: "In progress", done: "Done", declined: "Declined" };
+  const fbWhen = (t) => (Date.now() - t < 86_400_000 ? new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : shortDate(t));
+  const fbStatus = (s) => h("span.lx-fb-status", { "data-s": s, text: FB_STATUS[s] || s });
+  const fbKind = (k) => h("span.lx-fb-kind-chip", null, S.icon(FB_KIND[k]?.icon || "chat", 13), FB_KIND[k]?.label || k);
+  /** A submission's row in a list: what it is, its title, who (for admins), its status. */
+  function fbRow(f, href, staff) {
+    const unread = staff ? f.adminUnread : f.unread;
+    return h("a.lx-trow.ls-click.lx-fb-row" + (unread ? ".unread" : ""), { href },
+      h("span.lx-trow-ic.lx-fb-ic", { "data-k": f.kind }, S.icon(FB_KIND[f.kind]?.icon || "chat", 16)),
+      h("div.ls-grow", null, h("span.lx-trow-name", { text: f.title }),
+        h("div.ls-sub.ls-ell", { text: `${staff && f.by ? `${f.by.name} · ` : ""}${FB_KIND[f.kind]?.label || f.kind} · ${fbWhen(f.updated)}${f.msgs ? ` · ${f.msgs} repl${f.msgs === 1 ? "y" : "ies"}` : ""}` })),
+      h("div.lx-trow-flags", null, unread ? h("span.lx-fb-dot", { title: staff ? "New" : "New reply", "aria-label": staff ? "New" : "New reply" }) : null, fbStatus(f.status)));
+  }
+  /** One submission and its replies, with a box to add to it. */
+  function fbThread(pane, id, staff, back) {
+    const box = h("div.lx-fb-thread", null, h("div.lx-skel.lx-skel-card"));
+    pane.append(box);
+    const msg = (who, staffMsg, at, body, av) => h("div.lx-fb-msg" + (staffMsg ? ".staff" : ""), null,
+      avatar({ name: who, avatar: av }, 30),
+      h("div.ls-grow", null, h("div.lx-fb-msg-head", null, h("b", { text: who }), staffMsg ? h("span.lx-tag", { text: "Admin" }) : null,
+        h("span.ls-sub", { text: new Date(at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) })),
+        h("div.lx-fb-body", { text: body })));
+    let draft = "";
+    const load = async () => {
+      let out;
+      try { out = await core.api("feedback_thread", { id }); } catch (e) {
+        box.replaceChildren(h("a.lx-fb-back", { href: back }, S.icon("chevronLeft", 15), staff ? "All feedback" : "My feedback"),
+          errorState("Couldn't load this", e.message, () => { box.replaceChildren(h("div.lx-skel.lx-skel-card")); load(); }));
+        return;
+      }
+      if (!staff && out.item.unread) { core.boot.feedbackUnread = Math.max(0, (core.boot.feedbackUnread || 0) - 1); updateBadges(); }
+      paint(out.item, out.msgs);
+    };
+    const paint = (f, msgs) => {
+      const err = h("div.ls-form-err");
+      const reply = h("textarea.ls-input.lx-fb-reply", { rows: 3, maxLength: 4000, value: draft, oninput: () => { draft = reply.value; },
+        placeholder: staff ? `Reply to ${f.by?.name || "the player"}` : "Add more details, or answer an admin", "aria-label": "Reply" });
+      const send = btn("ls-btn", [S.icon("send", 15), "Send"], () => busy(send, () => attempt(err, async () => {
+        if (!reply.value.trim()) throw new Error("Write a message first.");
+        await core.api("feedback_reply", { id, body: reply.value });
+        draft = "";
+        await load();
+      })));
+      reply.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send.click(); });
+      const tools = [];
+      if (staff) {
+        const status = h("select.ls-input.lx-inline-select", { "aria-label": "Status", onchange: () => attempt(err, async () => {
+          await core.api("admin_feedback_status", { id, status: status.value });
+          toast(`Marked ${FB_STATUS[status.value].toLowerCase()}. ${f.by?.name || "The player"} was told.`);
+          f.status = status.value;
+          paint(f, msgs);
+        }) }, ...Object.entries(FB_STATUS).map(([v, l]) => h("option", { value: v, text: l, selected: f.status === v })));
+        tools.push(h("div.lx-fb-tools-row", null, h("label.lx-fb-statuspick", null, h("span.ls-sub", { text: "Status" }), status),
+          btn("ls-btn.small.grey", [S.icon("trash", 14), "Delete"], async () => {
+            if (await S.manage.confirm("Delete feedback", `Delete "${f.title}" and its replies? This can't be undone.`, { ok: "Delete", danger: true })) attempt(err, async () => { await core.api("admin_feedback_delete", { id }); toast("Deleted"); location.hash = back; });
+          })));
+      }
+      const closed = f.status === "done" || f.status === "declined";
+      const answered = msgs.some((m) => m.staff);
+      const first = !!box.querySelector(":scope > .lx-skel");
+      // (replaceChildren would show a null as the word "null", so the parts go in through h())
+      box.replaceChildren(...h("div", null,
+        h("a.lx-fb-back", { href: back }, S.icon("chevronLeft", 15), staff ? "All feedback" : "My feedback"),
+        h("div.lx-fb-head", null, h("div.ls-grow", null, h("h2", { text: f.title }), h("div.lx-fb-meta", null, fbKind(f.kind), fbStatus(f.status),
+          h("span.ls-sub", { text: `Sent ${shortDate(f.created)}` }))), ...tools),
+        h("div.lx-fb-msgs", null, msg(f.by?.name || core.boot.me.name, false, f.created, f.body, f.by?.avatar ?? null),
+          ...msgs.map((m) => msg(m.name, m.staff, m.at, m.body, m.avatar))),
+        !staff && !answered && !closed ? h("p.ls-sub.lx-fb-wait", { text: "An admin will read this and reply here. You'll get a notification when they do." }) : null,
+        h("div.lx-fb-compose", null, reply, h("div.lx-fb-compose-row", null, err, h("span.ls-grow"),
+          !staff && closed ? h("span.ls-sub", { text: "Writing again opens it again." }) : null, send))).childNodes);
+      if (first) arrive(box, 1);
+    };
+    // (a reply or status change pushed while this is open shows at once)
+    const off = core.on("ev:" + (staff ? "feedback_new" : "feedback"), (ev) => {
+      if (!box.isConnected) { off?.(); return; }
+      if (ev.id === id) load();
+    });
+    load();
+  }
+  function feedbackView(rest) {
+    const sec = rest[0] === "mine" ? "mine" : /^\d+$/.test(rest[0] || "") ? "thread" : "new";
+    const unread = core.boot.feedbackUnread || 0;
+    const nav = h("nav.lx-sub-nav", { "aria-label": "Feedback" }, h("div.ls-sect", { text: "Feedback" }),
+      subRow("#/feedback", "Send feedback", "send", sec === "new"),
+      h("a.ls-side-row" + (sec !== "new" ? ".on" : ""), { href: "#/feedback/mine", "aria-current": sec !== "new" ? "page" : null },
+        h("span.ls-side-icon", null, S.icon("inbox", 18)), h("span.ls-grow.ls-ell", { text: "My feedback" }), unread ? h("span.ls-pill.inline", { text: String(unread) }) : null));
+    const pane = h("section.lx-pane");
+    if (sec === "thread") fbThread(pane, Number(rest[0]), false, "#/feedback/mine");
+    else if (sec === "mine") feedbackMine(pane);
+    else feedbackNew(pane);
+    showTab(nav);
+    return h("div.lx-split", null, nav, pane);
+  }
+  // (what's being written survives a repaint of the page)
+  const fbDraft = { kind: "support", title: "", body: "" };
+  function feedbackNew(pane) {
+    const err = h("div.ls-form-err");
+    const title = h("input.ls-input", { maxLength: 100, placeholder: "A few words about it", value: fbDraft.title, oninput: () => { fbDraft.title = title.value; } });
+    const body = h("textarea.ls-input.lx-fb-body-input", { rows: 7, maxLength: 4000, value: fbDraft.body, oninput: () => { fbDraft.body = body.value; } });
+    const hint = h("p.ls-sub.lx-fb-hint");
+    const kinds = h("div.lx-fb-kinds", { role: "radiogroup", "aria-label": "What is it?" });
+    const pick = (id) => {
+      fbDraft.kind = id;
+      for (const el of kinds.children) { const on = el.dataset.k === id; el.classList.toggle("on", on); el.setAttribute("aria-checked", String(on)); el.tabIndex = on ? 0 : -1; }
+      body.placeholder = FB_KINDS.find(([v]) => v === id)[4];
+      hint.textContent = id === "support" ? "An admin replies right here, and you get a notification. For a quick question you can also ask a friend in Social." : "";
+      hint.hidden = !hint.textContent;
+    };
+    for (const [id, label, icon, sub] of FB_KINDS) {
+      kinds.append(h("button.lx-fb-kind", { type: "button", role: "radio", "data-k": id, onclick: () => pick(id),
+        onkeydown: (e) => {
+          const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+          if (!step) return;
+          e.preventDefault();
+          const i = FB_KINDS.findIndex(([v]) => v === id);
+          const next = FB_KINDS[(i + step + FB_KINDS.length) % FB_KINDS.length][0];
+          pick(next);
+          kinds.querySelector(`[data-k="${next}"]`).focus();
+        } },
+        h("span.lx-fb-kind-ic", { "data-k": id }, S.icon(icon, 18)), h("div.ls-grow", null, h("b", { text: label }), h("div.ls-sub", { text: sub }))));
+    }
+    pick(fbDraft.kind);
+    const send = btn("ls-btn", [S.icon("send", 16), "Send"], () => busy(send, () => attempt(err, async () => {
+      const out = await core.api("feedback_submit", { kind: fbDraft.kind, title: title.value, body: body.value });
+      fbDraft.title = fbDraft.body = "";
+      toast("Sent. Thanks! Replies show up under My feedback.");
+      location.hash = `#/feedback/${out.id}`;
+    })));
+    pane.append(paneHead("Send feedback", "Ask for help, suggest a game or a feature, or report a bug. The site's admins read every one."),
+      h("div.ls-form.lx-fb-form", null, h("div.ls-field", null, h("span.ls-field-label", { text: "What is it?" }), kinds),
+        field("Title", title), field("Details", body), hint, err, h("div.lx-form-actions", null, send)));
+  }
+  async function feedbackMine(pane) {
+    pane.append(paneHead("My feedback", "Everything you've sent, and the admins' replies."));
+    const list = h("div.lx-table.lx-fb-list", null, skelRows(4));
+    pane.append(list);
+    try {
+      const out = await core.api("feedback_mine");
+      list.replaceChildren(...(out.items.length ? out.items.map((f) => fbRow(f, `#/feedback/${f.id}`, false))
+        : [emptyState("inbox", "Nothing sent yet", "What you send from Send feedback shows up here, with the admins' replies.")]));
+      arrive(list);
+      const n = out.items.filter((f) => f.unread).length;
+      if (n !== (core.boot.feedbackUnread || 0)) { core.boot.feedbackUnread = n; updateBadges(); }
+    } catch (e) {
+      list.replaceChildren(errorState("Couldn't load your feedback", e.message, () => { pane.replaceChildren(); feedbackMine(pane); }));
+    }
+  }
+  // Admin > Feedback: everyone's, newest activity first, by status and kind.
+  const fbFilter = { status: "open", kind: "" };
+  function adminFeedback(pane, rest) {
+    if (/^\d+$/.test(rest[0] || "")) { fbThread(pane, Number(rest[0]), true, "#/admin/feedback"); return; }
+    pane.append(paneHead("Feedback", "Players' support requests, suggestions and bug reports. Reply to answer the player; they get a notification."));
+    const tabs = h("div.lx-fb-filters", { role: "group", "aria-label": "Status" });
+    const kind = h("select.ls-input.lx-inline-select", { "aria-label": "Kind", onchange: () => { fbFilter.kind = kind.value; reload(); } },
+      h("option", { value: "", text: "Every kind" }), ...FB_KINDS.map(([v, l]) => h("option", { value: v, text: l, selected: fbFilter.kind === v })));
+    const list = h("div.lx-table.lx-fb-list", null, skelRows(6));
+    const more = btn("ls-btn.small.grey.lx-load-more", "Load older", () => busy(more, () => load(true)));
+    more.hidden = true;
+    pane.append(h("div.lx-fb-tools", null, tabs, h("span.ls-grow"), kind), list, more);
+    let before = 0;
+    let gen = 0;
+    const paintTabs = (counts) => {
+      tabs.replaceChildren(...[["", "All"], ...Object.entries(FB_STATUS)].map(([v, l]) => {
+        const n = v ? counts[v]?.n || 0 : Object.values(counts).reduce((sum, x) => sum + x.n, 0);
+        const fresh = v ? counts[v]?.unread || 0 : Object.values(counts).reduce((sum, x) => sum + x.unread, 0);
+        return h("button.lx-fb-filter" + (fbFilter.status === v ? ".on" : ""), { type: "button", "aria-pressed": String(fbFilter.status === v), onclick: (e) => {
+          // (the pressed one lights at once, not when the list's answer comes)
+          for (const b of tabs.children) { b.classList.toggle("on", b === e.currentTarget); b.setAttribute("aria-pressed", String(b === e.currentTarget)); }
+          fbFilter.status = v; reload();
+        } },
+          l, h("span.lx-fb-count" + (fresh ? ".new" : ""), { text: String(n), title: fresh ? `${fresh} new` : null }));
+      }));
+    };
+    const reload = () => { before = 0; list.replaceChildren(skelRows(6)); more.hidden = true; load(false); };
+    const load = async (older) => {
+      const mine = ++gen;
+      try {
+        const out = await core.api("admin_feedback", { status: fbFilter.status, kind: fbFilter.kind, before });
+        if (mine !== gen) return;
+        list.querySelector(".lx-loading-rows")?.remove();
+        paintTabs(out.counts);
+        const from = list.children.length;
+        for (const f of out.items) { list.append(fbRow(f, `#/admin/feedback/${f.id}`, true)); before = f.updated; }
+        arrive(list, from);
+        more.hidden = out.items.length < 50;
+        if (!list.querySelector(".lx-trow")) list.append(emptyState("inbox", fbFilter.status === "open" ? "Nothing open" : "Nothing here", "New feedback from players shows up here."));
+      } catch (e) {
+        if (mine !== gen) return;
+        list.querySelector(".lx-loading-rows")?.remove();
+        if (!older) list.replaceChildren(errorState("Couldn't load feedback", e.message, reload));
+        else toast(e.message, true);
+      }
+    };
+    // (new feedback while this is open: the list catches up)
+    const off = core.on("ev:feedback_new", () => { if (!list.isConnected) { off?.(); return; } reload(); });
+    load(false);
+  }
+
+  const SETTINGS = [["account", "My Account", "user"], ["devices", "Devices", "monitor"], ["appearance", "Appearance", "image"], ["notifications", "Notifications", "bell"], ["voice", "Voice", "mic"], ["games", "In-game", "gamepad"], ["privacy", "Privacy", "shield"]];
+  // A row of the settings and admin side menus, with its icon.
+  const subRow = (href, label, icon, on) => h("a.ls-side-row" + (on ? ".on" : ""), { href, "aria-current": on ? "page" : null },
+    h("span.ls-side-icon", null, S.icon(icon, 18)), h("span.ls-grow.ls-ell", { text: label }));
+  function settingsView(rest) {
+    const sec = SETTINGS.some(([id]) => id === rest[0]) ? rest[0] : "account";
+    const nav = h("nav.lx-sub-nav", { "aria-label": "Settings" }, h("div.ls-sect", { text: "User settings" }),
+      ...SETTINGS.map(([id, label, icon]) => subRow(`#/settings/${id}`, label, icon, sec === id)),
+      h("div.lx-hr"), h("button.ls-side-row.danger", { type: "button", onclick: () => core.logout() }, h("span.ls-side-icon", null, S.icon("logout", 18)), h("span.ls-grow", { text: "Sign out" })));
+    const pane = h("section.lx-pane");
+    ({ account: accountSettings, devices: deviceSettings, appearance: appearanceSettings, notifications: notifySettings, voice: voiceSettings, games: gameSettings, privacy: privacySettings })[sec](pane);
+    showTab(nav);
+    return h("div.lx-split", null, nav, pane);
+  }
+  // A switch row; `after` runs once the choice is made (the page shows more or less with it).
+  const toggle = (key, label, hint, onBefore, after) => h("label.ls-perm", null, h("div.ls-grow", null, h("div.lx-row-label", { text: label }), hint ? h("div.ls-sub", { text: hint }) : null),
+    h("input.ls-switch", { type: "checkbox", role: "switch", checked: !!core.pref(key), onchange: async (e) => {
+      const want = e.target.checked;
+      if (onBefore && !(await onBefore(want))) { e.target.checked = !want; return; }
+      core.setPrefs({ [key]: want }).catch((x) => toast(x.message, true));
+      after?.();
+    } }));
+  // A label on the left, a control on the right (the same row a switch has).
+  const setRow = (label, hint, control) => h("div.ls-perm.lx-set-row", null, h("div.ls-grow", null, h("div.lx-row-label", { text: label }), hint ? h("div.ls-sub", { text: hint }) : null), control);
+  // A key binding button: the key as a keycap, or "Press a key…" while it listens.
+  const keyButton = (pref) => btn("ls-btn.grey.small.lx-keybtn", S.binding === pref ? "Press a key… (Esc cancels)" : [h("kbd.lx-kbd", { text: core.keyLabel(core.pref(pref)) }), "Change"], () => S.manage.bindKey(pref, render),
+    null, { "data-focus": pref });
+  // Picking from a few choices saves at once (the theme and the setting apply right away).
+  const choose = (patch) => { const saved = core.setPrefs(patch); render(); saved.catch((x) => toast(x.message, true)); };
+
+  function accountSettings(pane) {
+    const me = core.data?.me || core.boot.me;
+    const err = h("div.ls-form-err");
+    pane.append(paneHead("My Account", "Your name, picture and password."),
+      h("div.lx-account-card", null, avatar(me, 88, core.shownStatus()), h("div.ls-grow", null,
+        h("div.lx-account-name", null, me.name, ...S.nametags(me.name, { max: 6 })), h("div.ls-sub", { text: `Member since ${shortDate(me.created)} · usernames can't be changed` }),
+        h("div.ls-row-gap.lx-account-btns", null,
+          btn("ls-btn.small", "Change picture", () => S.ui.pickFile("image/*", async (file) => {
+            try {
+              const bmp = await createImageBitmap(file);
+              const side = Math.min(bmp.width, bmp.height);
+              const canvas = h("canvas", { width: 256, height: 256 });
+              canvas.getContext("2d").drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, 256, 256);
+              let url = canvas.toDataURL("image/webp", 0.85);
+              if (!url.startsWith("data:image/webp")) url = canvas.toDataURL("image/jpeg", 0.85);
+              await core.run("avatar", { avatar: url });
+              await core.reboot();
+              render();
+            } catch (e) { toast(e.message || "That picture couldn't be read.", true); }
+          })),
+          me.avatar ? btn("ls-btn.small.grey", "Remove picture", async () => { await core.run("avatar", { avatar: null }); await core.reboot(); render(); }) : null)),
+        h("a.ls-btn.small.grey.lx-account-view", { href: `#/profile/${encodeURIComponent(me.name)}` }, S.icon("user", 15), "View profile")));
+    const old = h("input.ls-input", { type: "password", autocomplete: "current-password" });
+    const pw = h("input.ls-input", { type: "password", autocomplete: "new-password" });
+    const pw2 = h("input.ls-input", { type: "password", autocomplete: "new-password" });
+    const save = btn("ls-btn", "Change password", () => attempt(err, async () => {
+      if (pw.value !== pw2.value) throw new Error("The new passwords don't match.");
+      await busy(save, () => core.api("password", { old: old.value, password: pw.value }));
+      old.value = pw.value = pw2.value = "";
+      toast("Password changed. Your other devices were signed out.");
+    }));
+    pane.append(group("Change password", "Changing it signs out every other device.",
+      h("div.lx-narrow.ls-form.lx-flush", null, pwField("Current password", old), pwField("New password", pw), pwField("New password again", pw2), err, h("div.lx-form-actions", null, save))));
+  }
+  async function deviceSettings(pane) {
+    pane.append(paneHead("Devices", "Browsers signed in to your account. Sign out any you don't recognise, then change your password."));
+    const list = h("div", null, skelRows(3, ".lx-skel-sq"));
+    const box = group("Signed-in devices", null, list);
+    // Signing out everywhere else sits apart, in its own red-edged card under the list.
+    const danger = h("div");
+    pane.append(box, danger);
+    const paint = (out) => {
+      danger.replaceChildren(...(out.sessions.length > 1 ? [dangerZone("Sign out every other device", "Everywhere but this browser. Do it if you see a device you don't recognise, then change your password.",
+        btn("ls-btn.red.small", "Sign out all other devices", async () => { if (await S.manage.confirm("Sign out every other device", "Every browser but this one is signed out of your account.", { ok: "Sign out", danger: true })) paint(await core.api("session_revoke", { all: true })); }))] : []));
+      box.querySelector(".lx-group-head h3").replaceChildren("Signed-in devices", countPill(out.sessions.length));
+      clearFor(list);
+      for (const s of out.sessions) {
+        list.append(h("div.ls-friend-row.lx-device" + (s.current ? ".cur" : ""), null, h("div.lx-device-ic", null, S.icon(/Android|iOS/.test(s.agent) ? "phoneDevice" : "monitor", 20)),
+          h("div.ls-grow", null, h("b", { text: s.agent }), s.current ? h("span.lx-tag", { text: "This device" }) : null,
+            h("div.ls-sub", { text: `Signed in ${shortDate(s.created)} · last active ${core.ago(s.lastUsed)}` })),
+          s.current ? null : btn("ls-btn.small.grey", "Sign out", async () => paint(await core.api("session_revoke", { id: s.id })))));
+      }
+    };
+    const fill = async () => { try { paint(await core.api("sessions")); } catch (e) { list.replaceChildren(errorState("Couldn't load your devices", e.message, () => { list.replaceChildren(skelRows(3, ".lx-skel-sq")); fill(); })); } };
+    fill();
+  }
+  function appearanceSettings(pane) {
+    // Each theme as a small picture of the launcher in it.
+    const now = core.pref("theme");
+    pane.append(paneHead("Appearance", "How the launcher looks on this account, on every device."),
+      group("Theme", null, h("div.lx-themes", { role: "radiogroup", "aria-label": "Theme" }, ...[["dark", "Dark"], ["light", "Light"], ["system", "Match device"]].map(([k, l]) =>
+        h("button.lx-theme-opt" + (now === k ? ".on" : ""), { type: "button", role: "radio", "aria-checked": String(now === k), onclick: () => { if (core.pref("theme") !== k) choose({ theme: k }); } },
+          h("span.lx-theme-prev.t-" + k, { "aria-hidden": "true" }, h("i.bar"), h("i.side"), h("i.card"), h("i.card")),
+          h("span.lx-theme-name", null, h("span.lx-theme-tick", null, S.icon("check", 12)), l))))));
+  }
+  function notifySettings(pane) {
+    const desktopOk = async (want) => {
+      if (!want) return true;
+      if (!("Notification" in globalThis)) { toast("This browser can't show desktop notifications.", true); return false; }
+      if (Notification.permission === "granted") return true;
+      const p = await Notification.requestPermission();
+      if (p !== "granted") toast("Notifications are blocked for this site in the browser.", true);
+      return p === "granted";
+    };
+    pane.append(paneHead("Notifications", "What makes a sound or pops up."),
+      group("Messages", "Do Not Disturb (from your status) hides all pop-ups.",
+        toggle("sounds", "Sounds", "Short sounds for messages, mentions and voice."),
+        toggle("dmToasts", "Pop-ups for direct and group messages"),
+        toggle("mentionsOnly", "Only pop up for @mentions")),
+      group("Desktop", null, toggle("desktop", "Desktop notifications", "When this tab is in the background.", desktopOk)));
+  }
+  function voiceSettings(pane) {
+    pane.append(paneHead("Voice", "Voice chat connects you straight to the other people in the call (peer-to-peer). Nothing is recorded or stored. Some networks block this, and then calls can't connect."),
+      group("Talking", null, toggle("ptt", "Push to talk", "Only send your voice while you hold a key.", null, render),
+        core.pref("ptt") ? setRow("Talk key", "Hold it to talk.", keyButton("pttKey")) : null));
+    const meter = h("div.lx-meter", null, h("span"));
+    let stream = null;
+    let timer = null;
+    const test = btn("ls-btn.grey", "Test microphone", async () => {
+      if (stream) { stop(); return; }
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+        const ctx = new AudioContext();
+        const a = ctx.createAnalyser();
+        ctx.createMediaStreamSource(stream).connect(a);
+        const buf = new Uint8Array(512);
+        test.textContent = "Stop test";
+        timer = setInterval(() => {
+          if (!meter.isConnected) { stop(); return; }
+          a.getByteTimeDomainData(buf);
+          let sum = 0;
+          for (const b of buf) sum += ((b - 128) / 128) ** 2;
+          meter.firstChild.style.width = Math.min(100, Math.sqrt(sum / buf.length) * 400) + "%";
+        }, 80);
+      } catch { toast("Couldn't open the microphone. Check the browser's site settings.", true); }
+    });
+    const stop = () => { clearInterval(timer); for (const t of stream?.getTracks() || []) t.stop(); stream = null; test.textContent = "Test microphone"; meter.firstChild.style.width = "0"; };
+    pane.append(group("Microphone", "Talk and the bar moves if the browser hears you.", h("div.lx-mic", null, test, meter)));
+  }
+  function gameSettings(pane) {
+    pane.append(paneHead("In-game", "Chat, friends and voice on top of your games."),
+      group("Social hotkey", null, setRow("Open social in a game", "Opens chat, friends and voice on top of the game.", keyButton("hotkey"))),
+      group("Auto-away", "After this long without touching anything, you show as Away. Friends can still join your game.",
+        h("div.ls-seg", { role: "radiogroup", "aria-label": "Auto-away" }, ...[5, 10, 15, 30, 0].map((m) => btn("ls-seg-btn" + (core.pref("afk") === m ? ".on" : ""), m ? `${m} min` : "Off",
+          () => { if (core.pref("afk") !== m) choose({ afk: m }); }, null, { role: "radio", "aria-checked": String(core.pref("afk") === m) })))));
+  }
+  function privacySettings(pane) {
+    const d = core.data;
+    const blocked = d?.blocked || [];
+    pane.append(paneHead("Privacy", "Blocked people can't find you, send you requests or message you, and their messages in servers are hidden for you."),
+      group(["Blocked", countPill(blocked.length)], null, ...(blocked.length ? blocked.map((n) => h("div.ls-friend-row", null, avatar({ name: n }, 32), h("b.ls-grow", { text: n }),
+        btn("ls-btn.small.grey", "Unblock", async () => { await core.run("unblock", { name: n }); render(); }))) : [emptyState("shield", "You haven't blocked anyone", "People you block show up here.")])),
+      group("Direct messages", null, h("p.lx-group-text", { text: "Friends and people who share a server with you can message you." })));
+  }
+
+  // ---- admin ----
+  const ADMIN = [["overview", "Overview", "home"], ["usage", "Usage", "activity"], ["accounts", "Accounts", "users"], ["games", "Game library", "library"], ["servers", "Servers", "chat"], ["site", "Site", "globe"], ["feedback", "Feedback", "inbox"], ["horizon", "Horizon", "gamepad"], ["tags", "Name tags", "crown"], ["admins", "Admins", "shield"], ["audit", "Audit log", "file"]];
+  // What each admin page is for, on the Overview's tiles.
+  const ADMIN_HINT = { usage: "Plan allowances left, and who uses the most", accounts: "Find anyone; suspend, ban or recover", games: "Add, edit and schedule library games",
+    servers: "Every social server and its size", feedback: "Players' support requests and suggestions", horizon: "The Sequel: border tiers, tribute and rewards", tags: "Tags people wear by their name on the website", site: "Banner, sign-up phrase and links", admins: "Who has which admin permissions", audit: "Every admin action and sign-in event" };
+  let adminInfo = null;
+  function adminView(rest) {
+    const sec = ADMIN.some(([id]) => id === rest[0]) ? rest[0] : "overview";
+    const pane = h("section.lx-pane.lx-pane-wide");
+    // (the first time, the menu's rows are placeholders until the answer comes)
+    const nav = h("nav.lx-sub-nav", { "aria-label": "Admin" }, h("div.ls-sect", { text: "Admin" }),
+      ...ADMIN.slice(0, 5).map(() => h("div.lx-skel-side", { "aria-hidden": "true" }, h("i.lx-skel"), h("i.lx-skel"))));
+    // The menu paints from the last answer at once (no pop-in), then again with the new one.
+    let navKey = null;
+    const paintNav = () => {
+      const can = (p) => adminInfo?.head || adminInfo?.perms.includes(p);
+      const shown = { overview: true, usage: can("view_usage"), accounts: can("view_accounts"), games: can("game_registry"), servers: can("servers"), site: adminInfo?.head || can("site_settings") || can("banner"), feedback: can("feedback"), horizon: !!SQ && can("horizon"), tags: can("name_tags"), admins: adminInfo?.head, audit: can("view_audit") };
+      // (painted again only when the answer changes what it shows, so a focused row stays put)
+      const key = ADMIN.filter(([id]) => shown[id]).map(([id]) => id).join();
+      if (key === navKey) return;
+      navKey = key;
+      nav.replaceChildren(h("div.ls-sect", { text: core.boot.head ? "Admin · head admin" : "Admin" }));
+      for (const [id, label, icon] of ADMIN) if (shown[id]) nav.append(subRow(`#/admin/${id}`, label, icon, sec === id));
+      showTab(nav);
+    };
+    // Boot brings this account's admin permissions, so the menu and any page
+    // but Overview (which shows admin_overview's numbers) open at once, with
+    // admin_overview asked for beside them instead of before them.
+    adminInfo ||= { head: !!core.boot.head, perms: Array.isArray(core.boot.admin) ? core.boot.admin : [] };
+    paintNav();
+    const early = sec !== "overview";
+    const open = () => {
+      pane.replaceChildren();
+      ({ overview: adminOverview, usage: adminUsage, accounts: adminAccounts, games: adminGames, servers: adminServers, site: adminSite, feedback: adminFeedback, horizon: (el) => SQ.admin(el), tags: adminNametags, admins: adminAdmins, audit: adminAudit })[sec](pane, rest.slice(1));
+    };
+    const load = async () => {
+      if (early) open();
+      try {
+        adminInfo = await core.api("admin_overview");
+        paintNav();
+        if (!early) { open(); arrive(pane, 1); }
+      } catch (e) {
+        if (early) return; // (the page's own call shows what went wrong)
+        pane.replaceChildren(paneHead("Admin", null), errorState("Couldn't load the admin pages", e.message, () => { pane.replaceChildren(paneHead(label, null), skelRows(4)); load(); })); }
+    };
+    const label = ADMIN.find(([id]) => id === sec)[1];
+    // While it loads: the page's own shape (number cards and cards, or a list).
+    const head = paneHead(label, null);
+    head.firstChild.append(h("div.lx-skel.lx-skel-sub")); // (where the page's description goes, so nothing jumps)
+    pane.append(head, ...adminSkel(sec));
+    load();
+    return h("div.lx-split", null, nav, pane);
+  }
+  const can = (p) => adminInfo?.head || adminInfo?.perms.includes(p);
+  // The admin pages (other than Overview) this admin can open.
+  const adminShown = () => ({ usage: can("view_usage"), accounts: can("view_accounts"), games: can("game_registry"), servers: can("servers"), site: !!(adminInfo?.head || can("site_settings") || can("banner")), feedback: can("feedback"), horizon: !!SQ && can("horizon"), tags: can("name_tags"), admins: !!adminInfo?.head, audit: can("view_audit") });
+  const skelStats = (n, cls = "") => h("div.lx-stats" + cls, { "aria-busy": "true", "aria-label": "Loading" }, ...Array.from({ length: n }, () => h("div.lx-skel.lx-skel-stat")));
+  const adminSkel = (sec) => sec === "overview" ? [skelStats(4), h("div.lx-jumps", { "aria-hidden": "true" }, ...Array.from({ length: adminInfo ? Object.values(adminShown()).filter(Boolean).length : 7 }, () => h("div.lx-skel.lx-skel-jump"))), h("div.lx-skel.lx-skel-card")]
+    : sec === "usage" ? [skelStats(3, ".lx-usage-stats"), h("div.lx-skel.lx-skel-card"), h("div.lx-skel.lx-skel-card")]
+      : sec === "site" || sec === "horizon" ? [h("div.lx-skel.lx-skel-card"), h("div.lx-skel.lx-skel-card")]
+        : [h("div.lx-table", null, skelRows(5))];
+  function adminOverview(pane) {
+    const c = adminInfo.counts;
+    // (online now carries a meter: the share of all accounts that are on right now)
+    const onlinePct = c.users ? Math.min(100, (c.online / c.users) * 100) : 0;
+    const stat = (n, label, icon, extra) => h("div.lx-stat", null, h("span.lx-stat-ic", null, S.icon(icon, 16)), h("div.lx-stat-n", { text: Number(n).toLocaleString() }), h("div.ls-sub", { text: label }), extra);
+    // Where to go from here: one tile per admin page this admin can open.
+    const shown = adminShown();
+    const tiles = ADMIN.filter(([id]) => shown[id]).map(([id, label, icon]) => h("a.lx-jump", { href: `#/admin/${id}` }, h("span.lx-jump-ic", null, S.icon(icon, 18)),
+      h("div.ls-grow", null, h("b", { text: label }), h("div.ls-sub", { text: ADMIN_HINT[id] })), h("span.lx-jump-go", null, S.icon("chevronRight", 16))));
+    pane.append(paneHead("Overview", "Admins never see anyone's messages."),
+      h("div.lx-stats", null, stat(c.users, "accounts", "users"),
+        stat(c.online, `online now · ${onlinePct >= 10 || !onlinePct ? Math.round(onlinePct) : onlinePct.toFixed(1)}% of accounts`, "activity", h("div.lx-bar.lx-stat-bar", null, h("span", { style: { width: `${Math.max(onlinePct, c.online ? 1 : 0)}%` } }))),
+        stat(c.servers, "servers", "chat"), stat(c.sessions, "signed-in devices", "monitor")),
+      ...(tiles.length ? [h("div.lx-jumps", null, ...tiles)] : []),
+      group(adminInfo.head ? "You are the head admin" : "Your admin permissions",
+        adminInfo.head ? "You have every permission, and only you can manage admins, the banner and the sign-up phrase. Nobody can act on your account from here." : null,
+        h("ul.lx-perm-list", null, ...adminInfo.perms.map((p) => h("li", null, h("span.lx-perm-tick", null, S.icon("check", 14)), h("span", { text: adminInfo.permInfo[p] || p }))))));
+  }
+  // Usage: what's left of the Workers Paid plan's monthly allowances this billing
+  // cycle (server/usage.js), with what going over would cost
+  async function adminUsage(pane) {
+    const fmt = (n, unit) => {
+      if (unit === "bytes") return n >= 1e9 ? `${(n / 1e9).toFixed(n >= 1e11 ? 0 : 2)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.round(n / 1e3)} KB`;
+      const s = n >= 1e9 ? `${+(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `${+(n / 1e6).toFixed(2)}M` : n >= 1e4 ? `${+(n / 1e3).toFixed(1)}K` : String(Math.round(n));
+      return unit && unit !== "rows" ? `${s} ${unit}` : s;
+    };
+    const day = (t) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+    const skel = () => adminSkel("usage");
+    const body = h("div.lx-usage", null, ...skel()), err = h("div.ls-form-err.lx-usage-msg");
+    // Players using the most (server/usage.js playerUsage): counted by the site
+    // itself, since Cloudflare's numbers are for the whole account.
+    let span = "week", everyone = false;
+    const SPANS = [["today", "Today"], ["week", "Last 7 days"], ["cycle", "This cycle"]];
+    const playersCard = (p) => {
+      const list = h("div.lx-players");
+      const card = group("Players using the most", "Each player's requests to the site, database rows read and written, and messages on the live connection. The share weighs each one by how much of the plan's allowance it uses.", list);
+      const draw = () => {
+        const rows = p.players.filter((x) => x[span].requests || x[span].live).sort((a, b) => b[span].share - a[span].share);
+        const since = p.since ? Date.parse(p.since) : Date.now();
+        const days = (Date.now() - Math.max(p.starts[span], since)) / 86_400_000;
+        const seg = h("div.ls-seg.lx-players-seg", { role: "radiogroup", "aria-label": "Period" }, ...SPANS.map(([k, label]) =>
+          btn("ls-seg-btn" + (span === k ? ".on" : ""), label, () => { span = k; everyone = false; draw(); }, null, { role: "radio", "aria-checked": String(span === k) })));
+        const row = (x, i) => {
+          const n = x[span], pct = n.share * 100;
+          const name = can("view_accounts") && !x.gone ? h("a.lx-player-name", { href: `#/admin/accounts/${x.id}`, text: x.name }) : h("b.lx-player-name", { text: x.name });
+          const rate = span !== "today" && days >= 1.5 ? ` (about ${fmt(n.requests / days)} a day)` : "";
+          // Each count as a bold number with its label, so a row reads at a glance.
+          const metric = (v, label) => h("span.lx-metric", null, h("b", { text: fmt(v) }), " " + label);
+          return h("div.lx-player" + (i < 3 ? ".top" : ""), null,
+            h("span.lx-player-rank", { text: String(i + 1) }), avatar(x, 32),
+            h("div.ls-grow", null,
+              h("div.lx-usage-top", null, name, h("b.lx-player-share", { text: pct >= 10 || pct === 0 ? `${Math.round(pct)}%` : `${pct.toFixed(1)}%` })),
+              h("div.lx-bar", null, h("span", { style: { width: `${Math.max(pct, 0.5)}%` } })),
+              h("div.ls-sub.lx-metrics", null, metric(n.requests, "requests" + rate), metric(n.read, "rows read"), metric(n.written, "written"), metric(n.live, "live messages"))));
+        };
+        const shown = everyone ? rows : rows.slice(0, 10);
+        // (replaceChildren would write a missing part out as "null")
+        list.replaceChildren(...[seg,
+          rows.length ? h("div.lx-players-rows", null, ...shown.map(row))
+            : emptyState("users", span === "today" ? "Nobody has used the site yet today" : "Nobody has used the site in this period",
+              p.since ? `The site has counted each player's usage since ${day(Date.parse(p.since))}.` : "The site counts each player's usage from now on. It shows up here once players use the site."),
+          rows.length > shown.length ? h("div.lx-group-foot", null, btn("ls-btn.grey.small", `Show all ${rows.length}`, () => { everyone = true; draw(); })) : null,
+          h("p.ls-sub.lx-players-note", { text: [
+            p.since ? `Counted by the site since ${day(Date.parse(p.since))}.` : null,
+            "CPU time can't be split by player, and a few seconds can go uncounted when the server restarts, so these are close estimates.",
+            p.liveCounted ? null : "Live messages couldn't be read from the hub just now.",
+          ].filter(Boolean).join(" ") })].filter(Boolean));
+      };
+      draw();
+      return card;
+    };
+    // Most hours (server/usage.js playerHours): play time from the game tabs'
+    // heartbeats, per UTC day (today, 7 and 30 days) and all time.
+    let hSpan = "week", hEveryone = false, hGame = ""; // ("" = every game together)
+    const HSPANS = [["today", "Today"], ["week", "Last 7 days"], ["month", "Last 30 days"], ["all", "All time"]];
+    const hoursCard = (p) => {
+      const list = h("div.lx-players");
+      const card = group("Most hours", "Time each player spent with a game open and playing. Pick a game to rank players by that game alone.", list);
+      const games = p.games || [];
+      if (hGame && !games.some((g) => g.id === hGame)) hGame = "";
+      const msOf = (x) => (hGame ? x[hSpan].by?.[hGame] || 0 : x[hSpan].ms);
+      const draw = () => {
+        const rows = p.players.filter((x) => msOf(x) >= 60_000).sort((a, b) => msOf(b) - msOf(a));
+        const most = rows[0] ? msOf(rows[0]) : 1;
+        const seg = h("div.ls-seg.lx-players-seg", { role: "radiogroup", "aria-label": "Period" }, ...HSPANS.map(([k, label]) =>
+          btn("ls-seg-btn" + (hSpan === k ? ".on" : ""), label, () => { hSpan = k; hEveryone = false; draw(); }, null, { role: "radio", "aria-checked": String(hSpan === k) })));
+        const pick = h("select.ls-input.lx-inline-select", { "aria-label": "Game" }, h("option", { value: "", text: "All games", selected: !hGame }),
+          ...games.map((g) => h("option", { value: g.id, text: g.name, selected: hGame === g.id })));
+        pick.addEventListener("change", () => { hGame = pick.value; hEveryone = false; draw(); });
+        const filters = h("div.lx-hours-filters", null, seg, games.length > 1 ? pick : null);
+        const row = (x, i) => {
+          const n = x[hSpan], ms = msOf(x);
+          const name = can("view_accounts") && !x.gone ? h("a.lx-player-name", { href: `#/admin/accounts/${x.id}`, text: x.name }) : h("b.lx-player-name", { text: x.name });
+          const others = n.games > 1 ? ` and ${n.games - 1} other game${n.games > 2 ? "s" : ""}` : "";
+          return h("div.lx-player" + (i < 3 ? ".top" : ""), null,
+            h("span.lx-player-rank", { text: String(i + 1) }), avatar(x, 32),
+            h("div.ls-grow", null,
+              h("div.lx-usage-top", null, name, h("b.lx-player-share", { text: hours(ms) })),
+              h("div.lx-bar", null, h("span", { style: { width: `${Math.max((ms / most) * 100, 0.5)}%` } })),
+              h("div.ls-sub.lx-metrics", null, hGame
+                ? (n.ms > ms ? h("span.lx-metric", null, h("b", { text: `${Math.round((ms / n.ms) * 100)}%` }), " of their play time") : h("span.lx-metric", { text: "All of their play time" }))
+                : n.top ? h("span.lx-metric", null, "Mostly ", h("b", { text: n.top }), others) : null)));
+        };
+        const shown = hEveryone ? rows : rows.slice(0, 10);
+        const since = p.since ? day(Date.parse(p.since)) : null;
+        const gameName = hGame ? games.find((g) => g.id === hGame)?.name : null;
+        list.replaceChildren(...[filters,
+          rows.length ? h("div.lx-players-rows", null, ...shown.map(row))
+            : emptyState("clock", gameName ? `Nobody played ${gameName} in this period` : hSpan === "today" ? "Nobody has played yet today" : "Nobody played in this period",
+              hSpan === "all" ? "Play time shows up here once players play a game." : since ? `Play time per day has been counted since ${since}.` : "Play time per day is counted from now on."),
+          rows.length > shown.length ? h("div.lx-group-foot", null, btn("ls-btn.grey.small", `Show all ${rows.length}`, () => { hEveryone = true; draw(); })) : null,
+          h("p.ls-sub.lx-players-note", { text: hSpan === "all" ? "All time counts every game session since play time was first counted."
+            : `Days are UTC.${since ? ` Daily play time has been counted since ${since}, so earlier days aren't in these totals.` : ""}` })].filter(Boolean));
+      };
+      draw();
+      return card;
+    };
+    const paint = (u) => {
+      body.replaceChildren();
+      if (u.cfError) {
+        body.append(h("div.lx-usage-err", { role: "status" }, h("span.lx-usage-err-ic", null, S.icon("wifiOff", 18)), h("div", null,
+          h("b", { text: "Cloudflare's numbers can't be shown right now" }), h("div.lx-usage-err-why", { text: u.cfError }),
+          h("div.ls-sub", { text: "The players below are counted by the site itself, so they still show. Try Refresh in a few minutes." }))));
+        if (u.players) body.append(playersCard(u.players));
+        if (u.hours) body.append(hoursCard(u.hours));
+        return;
+      }
+      const left = Math.max(0, Math.ceil((u.end - Date.now()) / 86_400_000));
+      const stat = (n, label, icon, cls = "", extra = null) => h("div.lx-stat" + cls, null, h("span.lx-stat-ic", null, S.icon(icon, 16)), h("div.lx-stat-n", { text: n }), h("div.ls-sub", { text: label }), extra);
+      // The cycle's own meter (how far through it we are), and how many allowances need watching.
+      const through = Math.min(100, Math.max(0, ((Date.now() - u.start) / (u.end - u.start)) * 100));
+      const over = u.rows.filter((r) => !r.error && r.used > r.included).length;
+      const watch = u.rows.filter((r) => !r.error && r.used <= r.included && ((r.projected != null && r.projected > r.included) || r.used / r.included >= 0.8)).length;
+      body.append(h("div.lx-stats.lx-usage-stats", null,
+        stat(`$${(u.base + u.extra).toFixed(2)}`, u.extra > 0 ? `this cycle so far: $${u.base} plan + $${u.extra.toFixed(2)} over` : `this cycle so far: the $${u.base} plan, nothing over`, "activity", u.extra > 0 ? ".over" : ""),
+        stat(day(u.end), `renews in ${left} day${left === 1 ? "" : "s"} (cycle began ${day(u.start)})`, "clock", "", h("div.lx-bar.lx-stat-bar", { title: `${Math.round(through)}% through this cycle` }, h("span", { style: { width: `${through}%` } }))),
+        stat(over ? `${over} over` : watch ? `${watch} to watch` : "All clear", over ? `allowance${over === 1 ? "" : "s"} past the limit${watch ? `, ${watch} more to watch` : ""}` : watch ? `allowance${watch === 1 ? "" : "s"} near the limit or on pace to pass it` : "every allowance is on pace to last the cycle",
+          over ? "alert" : watch ? "clock" : "check", over ? ".over" : watch ? ".warn" : ".ok")));
+      // One card per group of allowances.
+      let name = null, rows = null;
+      for (const r of u.rows) {
+        if (r.group !== name) { const card = group((name = r.group), null); body.append(card); rows = card.lastChild; }
+        if (r.error) {
+          rows.append(h("div.lx-usage-row.err", null, h("div.lx-usage-top", null, h("b", { text: r.label }), h("span.ls-sub", { text: `${fmt(r.included, r.unit)} included` })),
+            h("div.lx-bar.big"), h("div.lx-usage-row-err", null, S.icon("wifiOff", 14), h("span", { text: `Couldn't read this from Cloudflare: ${r.error}` }))));
+          continue;
+        }
+        const pct = Math.min(100, (r.used / r.included) * 100), late = r.projected != null && r.projected > r.included;
+        const line = r.used > r.included ? `Over by ${fmt(r.used - r.included, r.unit)}: about $${r.cost.toFixed(2)} extra`
+          : `${fmt(r.left, r.unit)} left (${(100 - pct).toFixed(pct > 99 ? 1 : 0)}%)${r.projected != null ? ` · on pace for ${fmt(r.projected, r.unit)} by renewal${late ? ", past the allowance" : ""}` : ""}`;
+        rows.append(h("div.lx-usage-row" + (r.used > r.included ? ".over" : late || pct >= 80 ? ".warn" : ""), null,
+          h("div.lx-usage-top", null, h("b", { text: r.label }), h("span.lx-usage-amt", null, h("b", { text: fmt(r.used, r.unit) }), ` of ${fmt(r.included, r.unit)}`)),
+          // (a tick on the bar marks where it's on pace to be at renewal)
+          h("div.lx-bar.big", null, h("span", { style: { width: `${Math.max(pct, r.used > 0 ? 0.5 : 0)}%` } }),
+            r.projected != null && r.used <= r.included && r.projected > r.used ? h("i.lx-bar-pace", { style: { left: `${Math.min(100, (r.projected / r.included) * 100)}%` }, title: `On pace for ${fmt(r.projected, r.unit)} by renewal` }) : null),
+          h("div.ls-sub", { text: r.note ? `${line}. ${r.note}` : line })));
+      }
+      body.append(h("p.ls-sub.lx-pane-note", { text: `Read from Cloudflare's analytics ${core.ago(u.at)}. They're sampled estimates a few minutes behind, so the bill can differ a little. Static pages and game files are free and not counted.` }));
+      if (u.players) body.append(playersCard(u.players));
+      if (u.hours) body.append(hoursCard(u.hours));
+      if (adminInfo.head) {
+        const pick = h("select.ls-input.lx-inline-select", { "aria-label": "Renewal day" }, ...Array.from({ length: 28 }, (_, i) => h("option", { value: String(i + 1), text: String(i + 1), selected: u.billingDay === i + 1 })));
+        body.append(group("Renewal day", "The allowances reset on the day of the month your Workers Paid plan renews. It's in Cloudflare's dashboard under Manage account > Billing.",
+          h("div.ls-row-gap", null, pick, btn("ls-btn", "Save", () => attempt(err, async () => { paint(await core.api("admin_usage", { billingDay: Number(pick.value) })); toast("Renewal day saved."); })))));
+      }
+    };
+    const refresh = btn("ls-btn.grey.small", [S.icon("refresh", 15), "Refresh"], () => attempt(err, () => busy(refresh, async () => paint(await core.api("admin_usage", { refresh: true })))));
+    pane.append(paneHead("Usage", "What the site has used of the Workers Paid plan this billing cycle, and what's left before Cloudflare charges extra.", refresh), err, body);
+    const first = async () => {
+      try { paint(await core.api("admin_usage")); } catch (e) { body.replaceChildren(errorState("Couldn't load the usage numbers", e.message, () => { body.replaceChildren(...skel()); first(); })); }
+    };
+    await first();
+  }
+  async function adminAccounts(pane, rest) {
+    const q = h("input.ls-input.lx-search", { type: "search", placeholder: "Search usernames", "aria-label": "Search usernames", spellcheck: false });
+    const list = h("div.lx-table", null, skelRows(8));
+    const detail = h("div.lx-detail");
+    // Quick filters over the accounts the search found (counted on each chip).
+    const FILTERS = [["all", "All", () => true], ["online", "Online", (u) => u.online], ["admins", "Admins", (u) => u.admin], ["held", "Held", (u) => u.banned || u.disabled || u.suspendedUntil]];
+    let view = "all", users = null;
+    const seg = h("div.ls-seg.lx-acct-seg", { role: "radiogroup", "aria-label": "Show" });
+    pane.append(paneHead("Accounts", "Pick an account to see its details and what you can do with it."),
+      h("div.lx-admin-cols", null, h("div.ls-grow", null, h("div.lx-acct-tools", null, h("div.lx-search-wrap", null, q), seg), list), detail));
+    let selected = Number(rest[0]) || null;
+    const paintSeg = () => seg.replaceChildren(...FILTERS.map(([k, label, test]) => btn("ls-seg-btn" + (view === k ? ".on" : ""), [label, h("span.lx-seg-n", { text: users ? users.filter(test).length.toLocaleString() : "–" })],
+      () => { if (view !== k) { view = k; draw(); } }, null, { role: "radio", "aria-checked": String(view === k) })));
+    paintSeg();
+    const fill = async () => {
+      try {
+        users = (await core.api("admin_users", { q: q.value.trim() })).users;
+        draw();
+      } catch (e) { users = null; paintSeg(); list.replaceChildren(errorState("Couldn't load the accounts", e.message, fill)); }
+    };
+    const draw = () => {
+      paintSeg();
+      const shownUsers = users.filter(FILTERS.find(([k]) => k === view)[2]);
+      clearFor(list);
+      for (const u of shownUsers) {
+        const flags = [u.admin === "head" ? "Head admin" : u.admin ? "Admin" : null, u.banned ? "Banned" : null, u.disabled ? "Disabled" : null, u.suspendedUntil ? "Suspended" : null].filter(Boolean);
+        const pick = () => {
+          selected = u.id;
+          history.replaceState(null, "", `#/admin/accounts/${u.id}`);
+          for (const r of list.children) { r.classList.toggle("on", r === row); if (r.getAttribute("role") === "button") r.setAttribute("aria-current", String(r === row)); }
+          showUser(u.id, true);
+        };
+        // A row works like a button: click it, or Enter / Space with the keyboard.
+        const row = h("div.lx-trow.lx-acct-row.ls-click" + (selected === u.id ? ".on" : ""), { role: "button", tabIndex: 0, "aria-current": String(selected === u.id), onclick: pick,
+          onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } } },
+          avatar(u, 32, u.online ? "online" : "offline"), h("div.ls-grow", null, h("b.lx-trow-name", { text: u.name }), h("div.ls-sub.ls-ell", { text: `#${u.id} · joined ${shortDate(u.created)}` })),
+          flags.length ? h("span.lx-trow-flags", null, ...flags.map((f) => h("span.lx-tag" + (/Ban|Disab|Susp/.test(f) ? ".bad" : ""), { text: f }))) : null,
+          // (when they were last here, in its own column on the right)
+          h("span.lx-trow-seen" + (u.online ? ".on" : ""), { text: u.online ? "Online" : core.ago(u.lastSeen) }));
+        list.append(row);
+      }
+      if (!shownUsers.length) list.append(users.length ? emptyState("users", "Nobody in this filter", "Pick All to see every account the search found.") : emptyState("search", "No accounts match", "Try part of the username."));
+    };
+    let t;
+    q.oninput = () => { clearTimeout(t); t = setTimeout(fill, 250); };
+    const detailSkel = () => [h("div.lx-detail-head", { "aria-busy": "true" }, h("div.lx-skel.lx-skel-av"), h("div.ls-grow", null, h("div.lx-skel.lx-skel-l1"), h("div.lx-skel.lx-skel-l2"))),
+      h("div.lx-skel-facts", null, ...Array.from({ length: 5 }, () => [h("i.lx-skel"), h("i.lx-skel")]))];
+    const showUser = async (id, reveal) => {
+      detail.replaceChildren(...detailSkel());
+      let out;
+      try { out = await core.api("admin_user", { id }); } catch (e) { detail.replaceChildren(errorState("Couldn't load this account", e.message, () => showUser(id))); return; }
+      const u = out.user;
+      const err = h("div.ls-form-err");
+      const act = (label, cls, fn) => btn("ls-btn.small" + cls, label, () => attempt(err, async () => { await fn(); await fill(); await showUser(id); }));
+      const protectedAcct = u.admin === "head" || u.id === core.boot.me.id || (u.admin && !adminInfo.head);
+      const sect = (...label) => h("div.ls-sect.lx-detail-sect", null, ...label);
+      let dangerBox = null;
+      detail.replaceChildren(h("div.lx-detail-head", null, avatar(u, 56, u.online ? "online" : "offline"), h("div.ls-grow", null, h("h3", { text: u.name }),
+        h("div.ls-sub", { text: `Account #${u.id} · joined ${new Date(u.created).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` }))));
+      // (the status reads green when the account is fine, red when it's held)
+      const facts = [
+        ["Status", u.banned ? `Banned${u.reason ? ` (${u.reason})` : ""}` : u.disabled ? "Disabled" : u.suspendedUntil ? `Suspended until ${new Date(u.suspendedUntil).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}${u.reason ? ` (${u.reason})` : ""}` : "Active",
+          u.banned || u.disabled || u.suspendedUntil ? ".bad" : ".ok"],
+        ["Last seen", u.online ? "Online now" : core.ago(u.lastSeen)],
+        ["Friends", String(out.friends)],
+        ["Servers", `owns ${out.servers.owned.map((s) => s.name).join(", ") || "none"} · in ${out.servers.joined}`],
+        ["Admin", u.admin === "head" ? "Head admin" : out.grants.length ? out.grants.join(", ") : "No"],
+      ];
+      detail.append(h("dl.lx-facts", null, ...facts.flatMap(([k, v, cls]) => [h("dt", { text: k }), h("dd" + (cls ? ".lx-fact-state" + cls : ""), { text: v })])));
+      detail.append(sect("Signed-in devices", countPill(out.sessions.length)));
+      if (out.sessions.length) detail.append(h("div.lx-detail-devices", null, ...out.sessions.map((s) => h("div.lx-detail-device", null,
+        h("span.lx-detail-device-ic", null, S.icon(/Android|iOS/.test(s.agent) ? "phoneDevice" : "monitor", 15)), h("span.ls-grow.ls-ell", { text: s.agent }), h("span.ls-sub", { text: core.ago(s.lastUsed) })))));
+      else detail.append(h("p.ls-sub.lx-detail-none", { text: "Not signed in anywhere." }));
+      if (protectedAcct) {
+        detail.append(h("div.lx-detail-note", null, S.icon("lock", 15), h("span", { text: u.admin === "head" ? "Nobody can change the head admin's account here." : u.id === core.boot.me.id ? "This is you. Use your own settings." : "Only the head admin can act on another admin." })));
+      } else {
+        const tools = h("div.lx-tools");
+        // Ban and Disable go in a red-edged box of their own at the bottom of the card.
+        const harsh = h("div.lx-tools");
+        if (can("suspend")) {
+          if (u.suspendedUntil) tools.append(act("Lift suspension", ".grey", () => core.api("admin_suspend", { id, lift: true })));
+          else tools.append(btn("ls-btn.small.grey", "Suspend…", () => {
+            const days = h("input.ls-input", { type: "number", min: 1, max: 365, value: 1 });
+            const reason = h("input.ls-input", { placeholder: "Optional" });
+            const e2 = h("div.ls-form-err");
+            S.manage.modal(`Suspend ${u.name}`, h("div.ls-form.lx-modal-form", null, field("Days (1-365)", days), field("Reason", reason, "Optional. Shown to them."), e2), {
+              actions: (close) => [btn("ls-btn.grey", "Cancel", close), btn("ls-btn", "Suspend", () => attempt(e2, async () => {
+                await core.api("admin_suspend", { id, days: Number(days.value), reason: reason.value });
+                close();
+                await fill(); await showUser(id);
+              }))],
+            });
+          }));
+        }
+        if (can("ban")) {
+          (u.banned ? tools : harsh).append(u.banned ? act("Unban", ".grey", () => core.api("admin_ban", { id, ban: false }))
+            : btn("ls-btn.small.red", "Ban…", async () => {
+              const reason = await S.manage.ask(`Ban ${u.name}`, "They're signed out everywhere and kept out. Reason (optional, shown to them):", { ok: "Ban", danger: true, placeholder: "Optional", label: "Reason" });
+              if (reason === null) return;
+              attempt(err, async () => { await core.api("admin_ban", { id, reason }); await fill(); await showUser(id); });
+            }));
+        }
+        if (can("revoke_sessions") && out.sessions.length) tools.append(act("Sign out everywhere", ".grey", () => core.api("admin_revoke", { id })));
+        if (can("recovery")) {
+          tools.append(btn("ls-btn.small.grey", "Make recovery code", () => attempt(err, async () => {
+            if (!(await S.manage.confirm("Make a recovery code", `Make a password recovery code for ${u.name}? Give it to them privately; it works once for 30 minutes.`, { ok: "Make code" }))) return;
+            const r = await core.api("admin_recovery", { id });
+            S.manage.modal("Recovery code", h("div.ls-form", null,
+              h("p", { text: `Give this code to ${u.name} privately. They enter it at "Forgot your password?" on the sign-in page with a new password.` }),
+              h("div.lx-code", { text: r.code }),
+              h("p.ls-sub", { text: `Works once. Expires at ${new Date(r.expires).toLocaleTimeString()}. It won't be shown again.` })));
+          })));
+        }
+        if (can("rename")) {
+          tools.append(btn("ls-btn.small.grey", "Rename…", async () => {
+            const name = await S.manage.ask(`Rename ${u.name}`, "Their worlds saved in a browser stay under the old name until they import them.", { value: u.name, ok: "Rename", maxLength: 1_000_000, label: "New username" });
+            if (!name || name === u.name) return;
+            attempt(err, async () => { await core.api("admin_rename", { id, name }); await fill(); await showUser(id); });
+          }));
+        }
+        if (can("disable")) {
+          (u.disabled ? tools : harsh).append(u.disabled ? act("Restore account", ".grey", () => core.api("admin_disable", { id, disabled: false }))
+            : btn("ls-btn.small.red", "Disable", async () => { if (await S.manage.confirm(`Disable ${u.name}`, "They can't sign in until restored. Nothing is deleted.", { ok: "Disable", danger: true })) attempt(err, async () => { await core.api("admin_disable", { id }); await fill(); await showUser(id); }); }));
+        }
+        if (tools.children.length) detail.append(sect("Actions"), tools);
+        if (harsh.children.length) dangerBox = h("div.lx-detail-danger", null, h("div.lx-detail-danger-head", null, S.icon("alert", 14), "Danger zone"),
+          h("p.ls-sub", { text: "Ban signs them out everywhere and keeps them out. Disable stops sign-in until restored; nothing is deleted." }), harsh);
+      }
+      if (can("game_access") && u.admin !== "head") {
+        const access = h("div.lx-access");
+        detail.append(sect("Game access"), access);
+        for (const g of core.boot.games) {
+          const state = out.access[g.id];
+          const sel = h("select.ls-input.lx-inline-select", { onchange: () => attempt(err, async () => {
+            await core.api("admin_game_access", { id, game: g.id, allowed: sel.value === "default" ? null : sel.value === "yes" });
+            toast("Game access saved.");
+          }) }, h("option", { value: "default", text: "Default", selected: state === undefined }), h("option", { value: "yes", text: "Allowed", selected: state === true }), h("option", { value: "no", text: "Blocked", selected: state === false }));
+          access.append(h("label.lx-access-row", null, artFor(g, "icon"), h("span.ls-grow.ls-ell", { text: g.name }), sel));
+        }
+      }
+      if (dangerBox) detail.append(dangerBox);
+      detail.append(err);
+      arrive(detail, 1); // (the head stood in its placeholder's place; what's under it fades up)
+      if (reveal && matchMedia("(max-width: 900px)").matches) detail.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+    // (the side card is in its final shape while the list loads)
+    detail.append(...(rest[0] ? detailSkel() : [emptyState("user", "No account picked", "Pick one from the list to see its details.")]));
+    await fill();
+    if (rest[0]) showUser(Number(rest[0]));
+  }
+  const STATE_CHIP = { live: ["Live", ".live"], soon: ["Coming soon", ".soon"], hidden: ["Hidden", ".off"] };
+  async function adminGames(pane) {
+    let current = [];
+    const add = btn("ls-btn.small", [S.icon("plus", 16), "Add a game"], () => editGame({ id: "", name: "", tagline: "", path: "", state: "soon", open_to_all: 1, sort: current.length }, true));
+    pane.append(paneHead("Game library", "Games appear in everyone's library. 'Coming soon' shows a card without a Play button (with an unlock time, a countdown, and it goes live by itself then); 'Hidden' takes it out of libraries. A launch path must be a page on this site under /games/.", add));
+    const list = h("div.lx-table", null, skelRows(6, ".lx-skel-sq"));
+    pane.append(list);
+    const paint = (games) => {
+      current = games;
+      clearFor(list);
+      if (!games.length) list.append(emptyState("library", "No games yet", "Add one and it shows up in everyone's library."));
+      for (const g of games) {
+        const [chip, cls] = STATE_CHIP[g.state] || [g.state, ""];
+        list.append(h("div.lx-trow", null, artFor({ ...g, art: g.art }, "icon"), h("div.ls-grow", null, h("b", null, g.name, g.tag ? h("span.lx-tag", { text: g.tag }) : null, g.rebuild ? rebuildTag("lx-tag") : null), h("div.ls-sub", { text: `${g.id}${g.state === "soon" && g.unlocks ? ` · unlocks ${new Date(g.unlocks).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : ""}${g.path ? " · " + g.path : ""} · ${g.open_to_all ? "everyone" : "only allowed accounts"}` })),
+          h("span.lx-trow-acts", null, h("span.lx-chip" + cls, { text: chip }),
+            btn("ls-btn.small.grey", "Edit", () => editGame(g, false), `Edit ${g.name}`))));
+      }
+    };
+    const editGame = (g, isNew) => {
+      const id = h("input.ls-input", { value: g.id, disabled: !isNew, maxLength: 32, placeholder: "my-game" });
+      const name = h("input.ls-input", { value: g.name, maxLength: 40 });
+      const tagline = h("input.ls-input", { value: g.tagline || "", maxLength: 120 });
+      const path = h("input.ls-input", { value: g.path || "", maxLength: 60, placeholder: "/games/my-game/" });
+      const state = h("select.ls-input", null, ...[["live", "Live"], ["soon", "Coming soon"], ["hidden", "Hidden"]].map(([v, l]) => h("option", { value: v, text: l, selected: g.state === v })));
+      const open = h("input", { type: "checkbox", checked: !!g.open_to_all });
+      const art = h("input.ls-input", { value: g.art || "", maxLength: 20, placeholder: "#3366aa (or minecraft)" });
+      const sort = h("input.ls-input", { type: "number", value: g.sort || 0 });
+      // A few common tags to pick from; any short text works.
+      const tag = h("input.ls-input", { value: g.tag || "", maxLength: 20, placeholder: "No tag", list: "lx-tag-ideas" });
+      const ideas = h("datalist", { id: "lx-tag-ideas" }, ...["Testing", "New", "Beta", "Updated", "Broken"].map((t) => h("option", { value: t })));
+      const tagRow = h("div.ls-row-gap", null, h("div.ls-grow", null, tag), btn("ls-btn.small.grey", "Remove tag", () => { tag.value = ""; tag.focus(); }));
+      const rebuild = h("input", { type: "checkbox", checked: !!g.rebuild });
+      // In this browser's time zone; empty = an admin sets it live by hand.
+      const local = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
+      const unlocks = h("input.ls-input", { type: "datetime-local", value: g.unlocks ? local(g.unlocks) : "" });
+      const unlockRow = h("div.ls-row-gap", null, h("div.ls-grow", null, unlocks), btn("ls-btn.small.grey", "Clear", () => { unlocks.value = ""; }));
+      const e2 = h("div.ls-form-err");
+      S.manage.modal(isNew ? "Add a game" : `Edit ${g.name}`, h("div.ls-form.lx-modal-form", null, field("Id", id, "Lowercase letters, numbers and dashes. Can't change later."), field("Name", name), field("Tagline", tagline),
+        field("Tag", tagRow, "Shown beside the game's name in everyone's library, like TESTING. Leave it empty for no tag."), ideas,
+        h("label.ls-check", null, rebuild, h("span", { text: "Rebuild: the game's code was written again from scratch (shows a REBUILD tag and a short note on its page)" })),
+        field("State", state), field("Unlocks at", unlockRow, "Coming soon only: the library counts down to this time, then the game goes live by itself. Needs a launch path."), field("Launch path", path), h("label.ls-check", null, open, h("span", { text: "Everyone can play (otherwise only accounts allowed under Accounts)" })),
+        h("div.lx-form-pair", null, field("Art colour", art), field("Order", sort)), e2), {
+        actions: (close) => [
+          isNew ? null : btn("ls-btn.red", "Delete", async () => { if (await S.manage.confirm(`Remove ${g.name}`, `Remove ${g.name} from the library?`, { ok: "Remove", danger: true })) attempt(e2, async () => { paint((await core.api("admin_game_delete", { id: g.id })).games); close(); core.reboot(); }); }),
+          btn("ls-btn.grey", "Cancel", close),
+          btn("ls-btn", "Save", () => attempt(e2, async () => {
+            const out = await core.api("admin_game_save", { id: id.value.trim(), name: name.value, tagline: tagline.value, path: path.value.trim() || null, state: state.value, openToAll: open.checked, art: art.value.trim() || null, sort: Number(sort.value) || 0, tag: tag.value.trim() || null, rebuild: rebuild.checked, unlocks: unlocks.value ? new Date(unlocks.value).getTime() : null });
+            paint(out.games);
+            close();
+            core.reboot();
+          })),
+        ].filter(Boolean),
+      });
+    };
+    const fill = async () => { try { paint((await core.api("admin_games")).games); } catch (e) { list.replaceChildren(errorState("Couldn't load the games", e.message, () => { list.replaceChildren(skelRows(6, ".lx-skel-sq")); fill(); })); } };
+    fill();
+  }
+  async function adminServers(pane) {
+    pane.append(paneHead("Servers", "Admins see server names and member counts only, never messages."));
+    const list = h("div.lx-table", null, skelRows(2, ".lx-skel-sq"));
+    pane.append(list);
+    const paint = (servers) => {
+      clearFor(list);
+      if (!servers.length) list.append(emptyState("chat", "No servers yet", "Servers people make in Social show up here."));
+      for (const s of servers) {
+        list.append(h("div.lx-trow", null, h("span.lx-trow-ic", { text: (s.name || "?")[0].toUpperCase() }), h("div.ls-grow", null, h("b.lx-trow-name", { text: s.name }), h("div.ls-sub", { text: `Owner ${s.owner || "?"} · ${s.members} member${s.members === 1 ? "" : "s"} · made ${shortDate(s.created)}` })),
+          btn("ls-btn.small.red", "Delete", async () => {
+            if ((await S.manage.ask(`Delete ${s.name}`, `This deletes ${s.name} for everyone. Type DELETE to confirm.`, { ok: "Delete", danger: true, placeholder: "DELETE", label: "Type DELETE" })) !== "DELETE") return;
+            try { await core.api("admin_server_delete", { id: s.id }); paint((await core.api("admin_servers")).servers); } catch (e) { toast(e.message, true); }
+          })));
+      }
+    };
+    const fill = async () => { try { paint((await core.api("admin_servers")).servers); } catch (e) { list.replaceChildren(errorState("Couldn't load the servers", e.message, () => { list.replaceChildren(skelRows(2, ".lx-skel-sq")); fill(); })); } };
+    fill();
+  }
+  async function adminSite(pane) {
+    // (while it loads: the head and the two cards' placeholders, so the pane isn't blank)
+    const skels = adminSkel("site");
+    pane.append(paneHead("Site", "What everyone sees across the launcher, and who can sign up."), ...skels);
+    let s;
+    try { s = await core.api("admin_settings"); } catch (e) {
+      skels.forEach((el) => el.remove());
+      pane.append(errorState("Couldn't load the site settings", e.message, () => { pane.replaceChildren(); adminSite(pane); }));
+      return;
+    }
+    skels.forEach((el) => el.remove());
+    const err = h("div.ls-form-err");
+    let closeZone = null;
+    if (can("banner")) {
+      const previewText = h("span.lx-banner-text");
+      const preview = h("div.lx-banner.lx-banner-preview", { role: "status" }, h("span.lx-banner-ic", null, S.icon("megaphone", 16)), previewText);
+      const paintPreview = () => { previewText.textContent = banner.value.trim() || "No banner is showing."; preview.classList.toggle("off", !banner.value.trim()); };
+      const banner = h("textarea.ls-input", { value: s.banner, maxLength: 300, rows: 2, placeholder: "e.g. New update: voice channels are here!", "aria-label": "Banner text", oninput: () => paintPreview() });
+      paintPreview();
+      pane.append(group("Announcement banner", "Shown across the top of the launcher and game pages for everyone signed in (not on the sign-in page). Nobody can close it. Leave it empty to hide it.",
+        h("div.ls-sect.lx-flush-sect", { text: "Preview" }), preview, banner, h("div.lx-form-actions", null, btn("ls-btn", "Save banner", () => attempt(err, async () => { await core.api("admin_settings_save", { banner: banner.value }); toast("Banner saved."); core.reboot(); })),
+          btn("ls-btn.grey", "Clear", () => attempt(err, async () => { banner.value = ""; await core.api("admin_settings_save", { banner: "" }); toast("Banner removed."); paintPreview(); core.reboot(); })))));
+      // Each game's own banner takes the main one's place on that game's page.
+      const rows = (core.boot?.games || []).filter((g) => g.path).map((g) => {
+        const input = h("input.ls-input", { value: s.gameBanners?.[g.id] || "", maxLength: 300, placeholder: "Shows the announcement banner", "aria-label": `${g.name} banner text` });
+        const save = btn("ls-btn", "Save", () => attempt(err, async () => {
+          const text = input.value.trim();
+          await core.api("admin_settings_save", { gameBanner: { game: g.id, text } });
+          toast(text ? `${g.name} banner saved.` : `${g.name} shows the announcement banner again.`);
+          core.reboot();
+        }));
+        return h("div.lx-game-banner", null, h("div.lx-game-banner-name", null, artFor(g, "icon"), h("b", { text: g.name })), h("div.lx-inline-form", null, input, save));
+      });
+      if (rows.length) pane.append(group("Game page banners", "A game's own banner shows on that game's page in place of the announcement banner, for news about just that game. Leave one empty (and save) to show the announcement banner there.", ...rows));
+    }
+    if (adminInfo.head) {
+      const phrase = h("input.ls-input", { type: "password", maxLength: 100, autocomplete: "off", "aria-label": "Sign-up phrase", placeholder: s.phraseSet ? "A phrase is set (hidden). Type a new one to replace it." : "No phrase: sign-up is closed" });
+      pane.append(group("Sign-up secret phrase", `${s.phraseSet ? "Sign-up is open to anyone who knows the phrase." : "Sign-up is closed."} The phrase is stored hashed, so it can't be shown again; letters' case doesn't matter. New accounts never get admin rights.`,
+        h("div.lx-state-line" + (s.phraseSet ? ".ok" : ""), null, h("span.lx-state-dot"), s.phraseSet ? "Sign-up is open" : "Sign-up is closed"),
+        phrase, h("div.lx-form-actions", null, btn("ls-btn", "Set phrase", () => attempt(err, async () => {
+          if (phrase.value.trim().length < 6) throw new Error("Use at least 6 characters.");
+          await core.api("admin_settings_save", { phrase: phrase.value }); phrase.value = ""; toast("Sign-up phrase set."); pane.replaceChildren(); adminSite(pane);
+        })))));
+      // Closing sign-up sits apart at the bottom, like every other destructive action.
+      if (s.phraseSet) closeZone = dangerZone("Close sign-up", "Clears the phrase, so nobody new can make an account until you set one again. Existing accounts aren't affected.",
+        btn("ls-btn.red.small", "Close sign-up", () => attempt(err, async () => { await core.api("admin_settings_save", { phrase: "" }); toast("Sign-up closed."); pane.replaceChildren(); adminSite(pane); })));
+    }
+    if (can("site_settings")) {
+      // A link and its Save button on one line (wrapping on narrow screens).
+      const linkRow = (input, save) => h("div.lx-inline-form", null, input, save);
+      const dl = h("input.ls-input", { type: "url", value: s.downloads, maxLength: 500, placeholder: "https://drive.google.com/...", "aria-label": "Downloads link" });
+      pane.append(group("Downloads link", "Shows a DOWNLOADS link in the top bar. It must be a Google Drive address. Leave it empty to hide the link.",
+        linkRow(dl, btn("ls-btn", "Save link", () => attempt(err, async () => { await core.api("admin_settings_save", { downloads: dl.value.trim() }); toast("Downloads link saved."); core.reboot(); })))));
+      const up = h("input.ls-input", { type: "url", value: s.update, maxLength: 500, placeholder: "https://drive.google.com/...", "aria-label": "Update link" });
+      pane.append(group("Update link", "Where UPDATE NOW takes players (in the library and in each game page's Update needed box) when a new build needs a new game file. UPDATE itself opens the game page. It must be a Google Drive address. Leave it empty to use the Downloads link.",
+        linkRow(up, btn("ls-btn", "Save link", () => attempt(err, async () => { await core.api("admin_settings_save", { update: up.value.trim() }); toast("Update link saved."); core.reboot(); })))));
+      // The chat's GIF picker shows a tab for each provider with a key.
+      const gifKey = (name, label, where) => {
+        const input = h("input.ls-input", { type: "text", value: s.gifKeys?.[name] || "", maxLength: 200, placeholder: `${label} API key`, spellcheck: false, autocomplete: "off", "aria-label": `${label} API key` });
+        pane.append(group(`${label} GIFs`, `The ${label} key for the chat's GIF picker. Get one at ${where}. New keys are test keys, limited to 100 searches an hour for the whole site: ask ${label} for production access to lift that. Leave it empty to hide the ${label} tab.`,
+          linkRow(input, btn("ls-btn", "Save key", () => attempt(err, async () => { await core.api("admin_settings_save", { gifKeys: { [name]: input.value.trim() } }); toast(`${label} key saved.`); })))));
+      };
+      gifKey("klipy", "KLIPY", "partner.klipy.com (API Keys)");
+      gifKey("giphy", "GIPHY", "developers.giphy.com (Create an API Key)");
+    }
+    if (closeZone) pane.append(closeZone);
+    pane.append(err);
+  }
+  // ---- Admin > Name tags (server/nametags.js): make tags and give them to people ----
+  // Each tag: text, an emoji or a small picture, its colours and style, hover text,
+  // and who wears it. The order strip at the top is the order tags show in on a name
+  // (left first). Everything is saved at once; leaving with unsaved changes asks first.
+  async function adminNametags(pane) {
+    pane.append(paneHead("Name tags", "Make tags and give them to people. They show to the right of their name everywhere on the website: chat, lists, friends and profiles."));
+    const body = h("div.lx-nt-list", null, skelRows(3));
+    const err = h("div.ls-form-err");
+    pane.append(body, err);
+    let tags, people;
+    try { ({ tags, people = [] } = await core.api("admin_nametags")); } catch (e) {
+      body.replaceChildren(errorState("Couldn't load the name tags", e.message, () => { pane.replaceChildren(); adminNametags(pane); }));
+      return;
+    }
+    const known = new Map(people.map((n) => [n.toLowerCase(), n]));
+    const listId = "lx-nt-people";
+    const peopleList = h("datalist", { id: listId }, ...people.map((n) => h("option", { value: n })));
+    let saved = JSON.stringify(tags);
+    const dirty = () => JSON.stringify(tags) !== saved;
+    const open = new Set();
+    leaveGuard = () => !dirty() || confirm("You have unsaved name tag changes. Leave without saving?");
+    const saveBtn = btn("ls-btn", "Save changes", () => attempt(err, async () => {
+      const unknown = [...new Set(tags.flatMap((t) => t.members).filter((n) => !known.has(n.toLowerCase())))];
+      if (unknown.length) throw new Error(`No account is called ${unknown.slice(0, 5).join(", ")}${unknown.length > 5 ? ` (and ${unknown.length - 5} more)` : ""}.`);
+      // (names saved the way the account spells them)
+      for (const t of tags) t.members = t.members.map((n) => known.get(n.toLowerCase()) || n);
+      await core.api("admin_nametags_save", { tags });
+      saved = JSON.stringify(tags);
+      paintBar();
+      toast("Name tags saved. Everyone sees them after their next reload.");
+      core.reboot();
+    }));
+    const undoBtn = btn("ls-btn.grey", "Discard changes", () => { tags = JSON.parse(saved); paint(); });
+    const barText = h("span.ls-sub.ls-grow");
+    const bar = h("div.lx-nt-bar", null, barText, undoBtn, saveBtn);
+    const paintBar = () => {
+      const d = dirty();
+      bar.classList.toggle("on", d);
+      saveBtn.disabled = undoBtn.disabled = !d;
+      barText.textContent = d ? "You have unsaved changes." : `${tags.length} tag${tags.length === 1 ? "" : "s"} · all saved`;
+    };
+    const changed = () => paintBar();
+    const newId = () => Math.random().toString(36).slice(2, 10);
+    // A picture -> at most 64 px, as a WebP data: URL (GIFs stay as they are, to keep moving).
+    const shrink = (file) => new Promise((ok, bad) => {
+      const read = new FileReader();
+      read.onerror = () => bad(new Error("Couldn't read that file."));
+      read.onload = () => {
+        if (file.type === "image/gif") return read.result.length <= 24000 ? ok(read.result) : bad(new Error("That GIF is too big. Use one under about 16 KB."));
+        const im = new Image();
+        im.onerror = () => bad(new Error("That isn't a picture."));
+        im.onload = () => {
+          const k = Math.min(1, 64 / Math.max(im.width, im.height));
+          const cv = document.createElement("canvas");
+          cv.width = Math.max(1, Math.round(im.width * k)); cv.height = Math.max(1, Math.round(im.height * k));
+          cv.getContext("2d").drawImage(im, 0, 0, cv.width, cv.height);
+          let url = cv.toDataURL("image/webp", 0.9);
+          if (!url.startsWith("data:image/webp")) url = cv.toDataURL("image/png");
+          return url.length <= 24000 ? ok(url) : bad(new Error("That picture is still too big after shrinking."));
+        };
+        im.src = read.result;
+      };
+      read.readAsDataURL(file);
+    });
+    const field = (label, input) => h("label.lx-nt-field", null, h("span.ls-sub", { text: label }), input);
+
+    // The order strip: every tag as it looks, dragged (or moved with the arrow keys) into order.
+    let dragFrom = -1;
+    const move = (from, to) => {
+      if (to < 0 || to >= tags.length || from === to) return;
+      const [t] = tags.splice(from, 1);
+      tags.splice(to, 0, t);
+      paint();
+    };
+    function orderStrip() {
+      const strip = h("div.lx-nt-order-strip", { role: "list", "aria-label": "Tag order" });
+      tags.forEach((t, i) => {
+        const chip = h("div.lx-nt-order-chip", { role: "listitem", draggable: "true", tabIndex: 0, title: "Drag to reorder (or focus it and use the arrow keys)",
+          ondragstart: (e) => { dragFrom = i; e.dataTransfer.effectAllowed = "move"; chip.classList.add("drag"); },
+          ondragend: () => { dragFrom = -1; chip.classList.remove("drag"); },
+          ondragover: (e) => { if (dragFrom >= 0) { e.preventDefault(); chip.classList.add("over"); } },
+          ondragleave: () => chip.classList.remove("over"),
+          ondrop: (e) => { e.preventDefault(); chip.classList.remove("over"); move(dragFrom, i); },
+          onkeydown: (e) => {
+            const d = e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : 0;
+            if (!d) return;
+            e.preventDefault(); move(i, i + d);
+            body.querySelectorAll(".lx-nt-order-chip")[i + d]?.focus();
+          } },
+          h("span.lx-nt-grip", { "aria-hidden": "true", text: "⋮⋮" }), h("span.lx-nt-num", { text: String(i + 1) }), S.nametag(t));
+        strip.append(chip);
+      });
+      return h("section.lx-group", null,
+        h("div.lx-group-head", null, h("h3", { text: "Order" }), h("p.ls-sub", { text: "Tags show on a name in this order, left first. Drag them (or use the arrow keys) to change it. When a name doesn't have room for all of its tags, the ones at the end are left off, never cut in half." })),
+        h("div.lx-group-body", null, strip));
+    }
+
+    function card(t, i) {
+      const isOpen = open.has(t.id);
+      const head = h("button.lx-nt-head", { type: "button", "aria-expanded": String(isOpen), onclick: () => { isOpen ? open.delete(t.id) : open.add(t.id); paint(); } },
+        h("span.lx-nt-num", { text: String(i + 1) }), S.nametag(t),
+        h("span.ls-sub.ls-grow", { text: `${t.members.length} ${t.members.length === 1 ? "person" : "people"}${t.desc ? ` · ${t.desc}` : ""}` }),
+        S.icon(isOpen ? "chevronUp" : "chevronDown", 18));
+      if (!isOpen) return h("section.lx-group.lx-nt-card", null, head);
+      // How it looks: in chat, in a list and on a profile.
+      const previews = h("div.lx-nt-previews");
+      const paintPreview = () => {
+        const me = core.boot.me.name;
+        const big = S.nametag(t); big.classList.add("ls-ntag-big");
+        previews.replaceChildren(
+          h("div.lx-nt-pv", null, h("span.ls-sub", { text: "Chat" }), h("div.lx-nt-pv-chat", null, h("b", { text: me }), S.nametag(t), h("span.ls-sub", { text: "Today at 4:20 PM" }))),
+          h("div.lx-nt-pv", null, h("span.ls-sub", { text: "Lists" }), h("div.lx-nt-pv-list", null, avatar(core.boot.me, 28, "online"), h("div", null, h("span", { text: me }), S.nametag(t)))),
+          h("div.lx-nt-pv", null, h("span.ls-sub", { text: "Profile" }), h("div.lx-nt-pv-profile", null, h("span", { text: me }), big)));
+        head.replaceChild(S.nametag(t), head.children[1]);
+      };
+      const set = (k) => (e) => { t[k] = e.target.type === "checkbox" ? e.target.checked : e.target.value; paintPreview(); changed(); };
+      const style = h("select.ls-input", { onchange: set("style"), "aria-label": "Style" },
+        ...[["filled", "Filled"], ["soft", "Soft (see-through)"], ["outline", "Outline"], ["plain", "Just text"]].map(([v, l]) => h("option", { value: v, text: l, selected: (t.style || "filled") === v })));
+      const file = h("input", { type: "file", accept: "image/png,image/webp,image/gif,image/jpeg", hidden: true, onchange: async (e) => {
+        const f = e.target.files?.[0];
+        e.target.value = "";
+        if (!f) return;
+        try { t.img = await shrink(f); paintPreview(); paintPic(); changed(); } catch (x) { toast(x.message, true); }
+      } });
+      const pic = h("div.lx-nt-pic");
+      const paintPic = () => pic.replaceChildren(...[
+        btn("ls-btn.small.grey", t.img ? "Change picture" : "Upload picture", () => file.click()),
+        t.img ? btn("ls-btn.small.grey", "Remove picture", () => { t.img = ""; paintPreview(); paintPic(); changed(); }) : null, file].filter(Boolean));
+      paintPic();
+      // Who wears it: chips (a name that isn't an account shows red), and a box with suggestions.
+      const chips = h("div.lx-nt-chips");
+      const count = h("div.ls-sect");
+      const paintChips = () => {
+        count.textContent = `Who has it · ${t.members.length}`;
+        chips.replaceChildren(...(t.members.length ? t.members.map((n) => h("span.lx-nt-chip" + (known.has(n.toLowerCase()) ? "" : ".bad"), { title: known.has(n.toLowerCase()) ? n : `No account is called ${n}` }, n,
+          h("button.lx-nt-x", { type: "button", title: `Take it off ${n}`, "aria-label": `Take it off ${n}`, onclick: () => { t.members = t.members.filter((x) => x !== n); paintChips(); paintHeadCount(); changed(); } }, "×")))
+          : [h("span.ls-sub", { text: "Nobody has this tag yet." })]));
+      };
+      const paintHeadCount = () => { head.querySelector(".ls-grow").textContent = `${t.members.length} ${t.members.length === 1 ? "person" : "people"}${t.desc ? ` · ${t.desc}` : ""}`; };
+      paintChips();
+      const add = h("input.ls-input", { placeholder: "Type a username (or several, separated by commas)", list: listId, spellcheck: false, autocapitalize: "off", autocomplete: "off", "aria-label": "Add people",
+        onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); addNames(); } } });
+      const addNames = () => {
+        const have = new Set(t.members.map((n) => n.toLowerCase()));
+        for (const raw of add.value.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean)) {
+          const n = known.get(raw.toLowerCase()) || raw;
+          if (!have.has(n.toLowerCase())) { t.members.push(n); have.add(n.toLowerCase()); }
+        }
+        add.value = ""; paintChips(); paintHeadCount(); changed();
+      };
+      const c = h("section.lx-group.lx-nt-card.open", null, head,
+        h("div.lx-nt-inner", null,
+          previews,
+          h("div.lx-nt-grid", null,
+            field("Text", h("input.ls-input", { value: t.text || "", maxLength: 32, placeholder: "e.g. VIP", oninput: set("text") })),
+            field("Emoji or symbol", h("input.ls-input", { value: t.icon || "", maxLength: 16, placeholder: "e.g. ⭐ (or leave empty)", oninput: set("icon") })),
+            field("Text colour", h("input.lx-nt-color", { type: "color", value: t.color || "#ffffff", oninput: set("color") })),
+            field("Tag colour", h("input.lx-nt-color", { type: "color", value: t.bg || "#5865f2", oninput: set("bg") })),
+            field("Style", style),
+            field("Hover text", h("input.ls-input", { value: t.desc || "", maxLength: 140, placeholder: "Shown when someone points at it", oninput: (e) => { set("desc")(e); paintHeadCount(); } }))),
+          h("div.lx-nt-opts", null,
+            h("label.ls-check", null, h("input", { type: "checkbox", checked: !!t.bold, onchange: set("bold") }), h("span", { text: "Bold capitals" })),
+            h("label.ls-check", null, h("input", { type: "checkbox", checked: !!t.glow, onchange: set("glow") }), h("span", { text: "Glow" })),
+            h("span.ls-sub", { text: "Picture (shown instead of the emoji):" }), pic),
+          count, chips,
+          h("div.lx-nt-add", null, add, btn("ls-btn.small", "Add", addNames)),
+          h("div.lx-nt-foot", null,
+            btn("ls-btn.small.grey", "Duplicate", () => { const copy = { ...JSON.parse(JSON.stringify(t)), id: newId(), text: t.text ? `${t.text} copy` : t.text, members: [] }; tags.splice(i + 1, 0, copy); open.add(copy.id); paint(); }),
+            btn("ls-btn.small.red", "Delete tag", async () => {
+              if (!(await S.manage.confirm("Delete tag", `Delete "${t.text || t.icon || "this tag"}"? It comes off everyone when you save.`, { ok: "Delete", danger: true }))) return;
+              tags.splice(i, 1); paint();
+            }))));
+      paintPreview();
+      return c;
+    }
+    function paint() {
+      const first = !!body.querySelector(":scope > .lx-loading-rows");
+      body.replaceChildren(peopleList,
+        ...(tags.length > 1 ? [orderStrip()] : []),
+        ...(tags.length ? tags.map(card) : [emptyState("crown", "No name tags yet", "Make one, give it to people and save.")]),
+        h("div.lx-form-actions", null, btn("ls-btn.grey", [S.icon("plus", 15), "New tag"], () => {
+          const t = { id: newId(), text: "New tag", icon: "", img: "", color: "#ffffff", bg: "#5865f2", style: "filled", desc: "", bold: false, glow: false, members: [] };
+          tags.push(t); open.add(t.id); paint();
+          body.querySelector(".lx-nt-card.open:last-of-type input")?.focus();
+        })),
+        bar);
+      if (first) arrive(body);
+      paintBar();
+    }
+    paint();
+  }
+  async function adminAdmins(pane) {
+    pane.append(paneHead("Admins", "Give people exactly the admin permissions they need. Only you (the head admin) can change this. Admins can't act on each other."));
+    const list = h("div.lx-table", null, skelRows(1));
+    const err = h("div.ls-form-err");
+    const name = h("input.ls-input", { placeholder: "Username to make an admin", maxLength: 16, spellcheck: false, autocapitalize: "off", "aria-label": "Username to make an admin" });
+    const choose = btn("ls-btn", "Choose permissions", async () => {
+      err.textContent = "";
+      try {
+        const users = (await core.api("admin_users", { q: name.value.trim() })).users;
+        const u = users.find((x) => x.name.toLowerCase() === name.value.trim().toLowerCase());
+        if (!u) throw new Error("No account has that username.");
+        if (u.admin === "head") throw new Error("That's the head admin.");
+        editGrants(u, []);
+      } catch (e) { err.textContent = e.message; }
+    });
+    name.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); choose.click(); } });
+    pane.append(list, group("Add an admin", "Pick their permissions next.", h("div.lx-inline-form", null, name, choose), err));
+    let info;
+    const editGrants = (u, perms) => {
+      const picked = new Set(perms);
+      const boxes = Object.entries(info.permInfo).map(([p, label]) => h("label.ls-check", null, h("input", { type: "checkbox", checked: picked.has(p), onchange: (e) => (e.target.checked ? picked.add(p) : picked.delete(p)) }), h("span", { text: label })));
+      const e2 = h("div.ls-form-err");
+      S.manage.modal(`Admin permissions: ${u.name}`, h("div.ls-form", null, h("div.ls-check-list", null, ...boxes), h("p.ls-sub", { text: "Untick everything to remove them as an admin." }), e2), {
+        actions: (close) => [btn("ls-btn.grey", "Cancel", close), btn("ls-btn", "Save", () => attempt(e2, async () => { info = await core.api("admin_grants", { id: u.id, perms: [...picked] }); paint(); close(); }))],
+      });
+    };
+    const paint = () => {
+      clearFor(list);
+      if (!info.admins.length) list.append(emptyState("shield", "No other admins yet", "Add one below, with just the permissions they need."));
+      for (const a of info.admins) {
+        // (each permission as a small chip, so a long list reads at a glance)
+        list.append(h("div.lx-trow.lx-admin-row", null, avatar(a, 32), h("div.ls-grow", null, h("b.lx-trow-name", null, a.name, h("span.lx-admin-n", { text: `${a.perms.length} permission${a.perms.length === 1 ? "" : "s"}` })),
+          h("div.lx-perm-chips", null, ...a.perms.map((p) => h("span.lx-perm-chip", { text: info.permInfo[p] || p })))),
+          h("span.lx-trow-acts", null, btn("ls-btn.small.grey", "Edit", () => editGrants(a, a.perms), `Edit ${a.name}'s permissions`),
+            btn("ls-btn.small.red", "Remove", async () => { if (await S.manage.confirm(`Remove ${a.name}`, `Remove all of ${a.name}'s admin permissions?`, { ok: "Remove", danger: true })) attempt(err, async () => { info = await core.api("admin_grants", { id: a.id, perms: [] }); paint(); }); }))));
+      }
+    };
+    const fill = async () => { try { info = await core.api("admin_admins"); paint(); } catch (e) { list.replaceChildren(errorState("Couldn't load the admins", e.message, () => { list.replaceChildren(skelRows(1)); fill(); })); } };
+    fill();
+  }
+  async function adminAudit(pane) {
+    // Filtering is over the entries loaded so far (Load older brings more in, and they're filtered too).
+    const q = h("input.ls-input.lx-search.lx-audit-search", { type: "search", placeholder: "Filter by name, action or detail", "aria-label": "Filter the audit log", spellcheck: false });
+    pane.append(paneHead("Audit log", "Admin actions and account security events. Passwords, codes and messages are never logged."), h("div.lx-audit-tools", null, h("div.lx-search-wrap", null, q)));
+    const list = h("div.lx-table.lx-audit", null, skelRows(8, ".lx-skel-when"));
+    const none = h("div.lx-audit-none", { hidden: true }, emptyState("search", "No entries match", "Try another name or action, or Load older to search further back."));
+    const more = btn("ls-btn.small.grey.lx-load-more", "Load older", () => busy(more, load));
+    more.hidden = true;
+    pane.append(list, more);
+    const filter = () => {
+      const words = q.value.trim().toLowerCase();
+      let n = 0;
+      for (const r of list.querySelectorAll(".lx-trow")) { r.hidden = !!words && !r.dataset.text.includes(words); n += !r.hidden; }
+      none.hidden = !words || n > 0;
+    };
+    q.oninput = filter;
+    let before = 0;
+    const load = async () => {
+      try {
+        const out = await core.api("admin_audit", { before });
+        list.querySelector(".lx-loading-rows")?.remove();
+        const from = list.children.length;
+        for (const e of out.entries) {
+          const detail = e.detail ? Object.entries(e.detail).map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`).join(" · ") : "";
+          const at = new Date(e.at);
+          // (the action's chip is coloured by its kind: admin actions blue, account and sign-in events amber)
+          list.append(h("div.lx-trow", { "data-text": `${e.actor} ${e.action} ${e.target || ""} ${detail}`.toLowerCase() },
+            h("div.lx-audit-time", { title: at.toLocaleString() }, h("b", { text: at.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) }), h("span.ls-sub", { text: at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) })),
+            h("div.ls-grow.lx-audit-what", null, h("div.lx-audit-line", null, avatar({ name: e.actor }, 20), h("b", { text: e.actor }), h("code", { text: e.action, "data-kind": e.action.split(".")[0] }), e.target ? h("span.lx-audit-target", { text: "→ " + e.target }) : null),
+              detail ? h("div.ls-sub", { text: detail }) : null)));
+          before = e.id;
+        }
+        arrive(list, from);
+        more.hidden = out.entries.length < 100;
+        if (!list.querySelector(".lx-trow")) list.append(emptyState("file", "Nothing logged yet", "Admin actions and sign-in events show up here."));
+        else if (!none.isConnected) list.prepend(none);
+        filter();
+      } catch (e) {
+        list.querySelector(".lx-loading-rows")?.remove();
+        const fail = errorState("Couldn't load the audit log", e.message, () => { fail.remove(); list.append(skelRows(before ? 3 : 8, ".lx-skel-when")); load(); });
+        list.append(fail);
+      }
+    };
+    load();
+  }
+
+  // ---- The Sequel: the Horizon Server's world border (sequel.js draws it with these helpers) ----
+  // leaveGuard: a page with unsaved work (Admin > Horizon) sets it; it is asked
+  // before another page opens, and may say no.
+  let leaveGuard = null;
+  const SQ = globalThis.LauncherSequel?.({ S, core, h, btn, avatar, cached, loadError, retryLoad, dropCache, emptyState, errorState, skel, personSkel, paneHead, group, dangerZone, countPill, shortDate,
+    profileLink, rise, filled, artFor, field, attempt, busy, serverNow, toast, render: () => render(), quietRender: (changed) => quietRender(changed), setLeaveGuard: (fn) => { leaveGuard = fn; } }) || null;
+
+  // ---- render ----
+  let shownRoute = null;
+  function render() {
+    document.querySelector(".ls-pop")?.remove();
+    if (screen !== "app") {
+      app.replaceChildren(screen === "signup" ? signupView() : screen === "recover" ? recoverView() : screen === "suspended" ? suspendedView() : signinView());
+      return;
+    }
+    // "#/sequel" is the short address of The Sequel's page (the Horizon game page links it).
+    if (route().page === "sequel") history.replaceState(null, "", gameById("horizon") && SQ ? SQ.HREF : "#/library");
+    const r = route();
+    let content;
+    if (r.page === "social") content = socialView(r.rest);
+    else if (r.page === "settings") content = settingsView(r.rest);
+    else if (r.page === "admin") content = adminView(r.rest);
+    else if (r.page === "tutorial") content = tutorialView();
+    else if (r.page === "feedback") content = feedbackView(r.rest);
+    else if (r.page === "profile") content = profileView(r.rest);
+    else content = libraryView(r.rest);
+    const banner = core.boot.site.banner ? bannerEl(core.boot.site.banner) : null;
+    rememberBanner(core.boot.site.banner);
+    rememberGameBanners(core.boot.site.gameBanners);
+    // Cards rise in when a page opens, not on the repaints that follow (presence, loaded stats).
+    const where = location.hash;
+    const fresh = where !== shownRoute;
+    const old = app.firstElementChild?.matches(".lx-shell") ? app.firstElementChild : null;
+    const restore = fresh ? carrySides(old) : keepPlace();
+    const main = h("main.lx-content" + (fresh ? "" : ".lx-still"), { id: "lx-main" }, content);
+    const shell = h("div.lx-shell" + (r.page === "social" ? ".full" : "") + (fresh ? ".lx-fresh" : ""), null, topbar(), banner, main);
+    if (fresh) {
+      if (shownRoute != null) placeMemo.set(shownRoute, scrollY);
+      shownRoute = where;
+      unholdHeight();
+      livened = new Set();
+      const marks = markPlaces(old);
+      const way = goWay(marks, shell);
+      if (way) shell.classList.add(way);
+      app.replaceChildren(shell);
+      restore();
+      // Back and Forward return to where that page was; any other way in starts at the top.
+      const back = navKind === "traverse" ? placeMemo.get(where) || 0 : 0;
+      navKind = "";
+      pendingY = back ? { y: back, until: performance.now() + 4000 } : null;
+      scrollTo(0, back);
+      slideMarks(marks);
+    } else {
+      // A repaint changes only what changed: the rest (the game list, cards
+      // that look the same) stays the very same elements, so their scroll, a
+      // scroll still gliding, hover and loaded pictures carry on untouched.
+      if (r.page !== "social") holdHeight();
+      if (old) patchInto(old, shell); else app.replaceChildren(shell);
+      restore();
+      // (Back to a page whose parts were still loading: it gets there once they're in)
+      if (pendingY && performance.now() < pendingY.until && scrollY < pendingY.y) scrollTo(0, pendingY.y);
+    }
+    watchHead();
+    settleSoon();
+    liven();
+    driftArt();
+    paintedKey = presenceKey();
+    const game = r.page === "library" && r.rest[0] ? gameById(r.rest[0]) : null;
+    const title = game ? (r.rest[1] === "achievements" ? `Achievements · ${game.name}` : r.rest[1] === "sequel" && game.id === "horizon" ? (r.rest[2] === "chronicle" ? `Chronicle · The Sequel · ${game.name}` : `The Sequel · ${game.name}`) : game.name)
+      : r.page === "library" && GROUPS.some((x) => x.id === r.rest[0]) ? (pickedIn(GROUPS.find((x) => x.id === r.rest[0]))?.name || GROUPS.find((x) => x.id === r.rest[0]).title)
+      : { social: "Social", settings: "Settings", admin: "Admin", tutorial: "Tutorial", feedback: "Feedback", profile: decodeURIComponent(r.rest[0] || "Profile") }[r.page];
+    document.title = title ? `${title} · Launcher` : "Launcher";
+  }
+  // A repaint of the same page keeps its place: the scroll of the page and of
+  // its side lists, and the keyboard focus (found again by what it is, since
+  // every element is new). A mouse click's focus isn't kept: nobody sees it.
+  const FOCUSABLE = "a[href], button, summary, input, select, textarea, [tabindex]";
+  const focusKey = (el) => `${el.tagName}|${el.getAttribute("href") || ""}|${el.dataset.focus || el.getAttribute("aria-label") || el.textContent.trim().slice(0, 40)}`;
+  const keepScrolls = S.ui.helpers.keepScrolls;
+  function keepPlace() {
+    const scrolls = keepScrolls(app);
+    const y = scrollY;
+    const a = document.activeElement;
+    let focus = null;
+    if (a && a !== document.body && app.contains(a) && a.matches(":focus-visible")) {
+      const key = focusKey(a);
+      focus = [key, [...app.querySelectorAll(FOCUSABLE)].filter((el) => focusKey(el) === key).indexOf(a)];
+    }
+    return () => {
+      scrolls();
+      if (scrollY !== y) scrollTo(0, y);
+      if (focus) [...app.querySelectorAll(FOCUSABLE)].filter((el) => focusKey(el) === focus[0])[focus[1]]?.focus({ preventScroll: true });
+    };
+  }
+  // The side lists are the same lists on the next page (the game list on every
+  // library page, Settings' and Admin's section lists): they keep their place,
+  // and the open row is scrolled into view only when it's out of sight.
+  // The open tab's underline and the side lists' open-row marker slide from the
+  // old row to the new one when a page opens (FLIP on their ::after / ::before),
+  // and the page comes in from the side its tab is on (lx-go-next / -prev), or
+  // from above for a row higher up in Settings' and Admin's menus (lx-go-up).
+  const MARKS = [[".lx-top .lx-nav-item", "::after", "x", ".lx-top"], [".lx-lib-side .lx-lib-row", "::before", "y", ".lx-lib-side"], [".lx-sub-nav .ls-side-row", "::before", "y", ".lx-sub-nav"]];
+  function markPlaces(root) {
+    return MARKS.map(([sel, , , boxSel]) => {
+      const all = root ? [...root.querySelectorAll(sel)] : [];
+      const on = all.find((el) => el.classList.contains("on"));
+      return on ? { i: all.indexOf(on), href: on.getAttribute("href"), r: on.getBoundingClientRect(), box: on.closest(boxSel).getBoundingClientRect() } : null;
+    });
+  }
+  function goWay(was, shell) {
+    if (calm.matches) return "";
+    const index = (k) => { const all = [...shell.querySelectorAll(MARKS[k][0])]; return all.findIndex((el) => el.classList.contains("on")); };
+    const tab = index(0);
+    if (was[0] && tab >= 0 && tab !== was[0].i) return tab > was[0].i ? "lx-go-next" : "lx-go-prev";
+    const sub = index(2);
+    if (was[2] && sub >= 0 && sub < was[2].i) return "lx-go-up";
+    return "";
+  }
+  function slideMarks(was) {
+    if (calm.matches) return;
+    const now = markPlaces(app);
+    MARKS.forEach(([, pseudo, axis], k) => {
+      const a = was[k], b = now[k];
+      if (!a || !b) return;
+      const on = app.querySelectorAll(MARKS[k][0])[b.i];
+      // (the same row: the marker stays put rather than growing in again)
+      let from = "none";
+      if (a.href !== b.href) {
+        const d = axis === "x" ? (a.r.left + a.r.width / 2 - a.box.left) - (b.r.left + b.r.width / 2 - b.box.left) : (a.r.top + a.r.height / 2 - a.box.top) - (b.r.top + b.r.height / 2 - b.box.top);
+        const s = axis === "x" ? Math.max(0.2, (a.r.width - 24) / Math.max(1, b.r.width - 24)) : Math.max(0.2, a.r.height / Math.max(1, b.r.height));
+        if (Math.abs(d) > 900) return; // (too far to read as a slide: it grows in instead)
+        from = axis === "x" ? `translateX(${d}px) scaleX(${s})` : `translateY(${d}px) scaleY(${s})`;
+      }
+      try { on.animate([{ opacity: 1, transform: from }, { opacity: 1, transform: "none" }], { duration: 300, easing: SPRING, pseudoElement: pseudo }); } catch {}
+    });
+  }
+  const SIDE_LISTS = [".lx-lib-side", ".lx-lib-list", ".lx-sub-nav"];
+  function carrySides(old) {
+    const at = old ? SIDE_LISTS.map((sel) => { const el = old.querySelector(sel); return el ? [sel, el.scrollTop, el.scrollLeft] : null; }).filter(Boolean) : [];
+    return () => {
+      for (const [sel, top, left] of at) { const el = app.querySelector(sel); if (el) { el.scrollTop = top; el.scrollLeft = left; } }
+      for (const sel of SIDE_LISTS) {
+        const el = app.querySelector(sel);
+        const on = el?.querySelector(":scope > .on, :scope > * > .on");
+        if (!on) continue;
+        const box = el.getBoundingClientRect(), r = on.getBoundingClientRect();
+        if (el.scrollHeight > el.clientHeight + 1) { if (r.top < box.top) el.scrollTop -= box.top - r.top + 8; else if (r.bottom > box.bottom) el.scrollTop += r.bottom - box.bottom + 8; }
+        if (el.scrollWidth > el.clientWidth + 1) { if (r.left < box.left) el.scrollLeft -= box.left - r.left + 12; else if (r.right > box.right) el.scrollLeft += r.right - box.right + 36; }
+      }
+    };
+  }
+  // A repaint puts the new page into the old one: a part that looks exactly the
+  // same keeps its old element; the page's plain frames (no handlers of their
+  // own) are walked into; anything else that changed is swapped whole.
+  // (.lx-frame: a page's own plain frames opt in, e.g. The Sequel's columns in sequel.js)
+  const FRAMES = ".lx-shell, .lx-content, .lx-library, .lx-home, .lx-home-body, .lx-home-main, .lx-home-rail, .lx-frame";
+  // (each copy of the logo has its own gradient ids, so those don't count as a change)
+  const looksSame = (a, b) => a.isEqualNode(b) || (!!a.querySelector(".ls-logo-mark") && a.outerHTML.replace(/ls-logo-\d+/g, "") === b.outerHTML.replace(/ls-logo-\d+/g, ""));
+  function patchInto(a, b) {
+    if (looksSame(a, b)) return;
+    if (a.tagName === b.tagName && a.matches(FRAMES) && b.matches(FRAMES) && a.childNodes.length === b.childNodes.length && a.children.length === b.children.length) {
+      for (const n of b.getAttributeNames()) if (a.getAttribute(n) !== b.getAttribute(n)) a.setAttribute(n, b.getAttribute(n));
+      for (const n of a.getAttributeNames()) if (!b.hasAttribute(n)) a.removeAttribute(n);
+      const kids = [...b.children];
+      [...a.children].forEach((k, i) => patchInto(k, kids[i]));
+      return;
+    }
+    a.replaceWith(b);
+  }
+  // While a repaint's new parts load (pictures, a taller card), the page keeps
+  // its height for a moment, so the browser doesn't pull the scroll up.
+  let heightTimer = 0;
+  function holdHeight() {
+    clearTimeout(heightTimer);
+    app.style.minHeight = app.offsetHeight + "px";
+    heightTimer = setTimeout(unholdHeight, 1500);
+  }
+  function unholdHeight() { clearTimeout(heightTimer); app.style.minHeight = ""; }
+  // A card fades in from see-through (lx-rise, lx-fill). Some browsers left a
+  // fade stuck at its start, so whole cards stayed invisible: a moment after a
+  // page is drawn, any fade that should be over is jumped to its end. (finish(),
+  // not a class change: the cards stay the same elements for patchInto.)
+  const FADES = new Set(["lx-rise", "lx-fill", "lx-drop", "lx-in"]);
+  let settleTimer = 0;
+  function settleSoon() {
+    if (settleTimer) return;
+    settleTimer = setTimeout(() => {
+      settleTimer = 0;
+      const now = performance.now();
+      let later = false;
+      for (const el of app.querySelectorAll(".lx-rise, .lx-fill, .lx-pane, .lx-tut-main, .lx-profile-wrap, .lx-empty, .lx-fail")) {
+        for (const a of el.getAnimations?.() || []) {
+          if (!FADES.has(a.animationName) || a.playState === "finished") continue;
+          // (one that only just started is left to play; it's looked at again shortly)
+          if (a.startTime != null && !a.pending && now - a.startTime < 1000) { later = true; continue; }
+          try { a.finish(); } catch {}
+        }
+      }
+      if (later) settleSoon();
+    }, 1200);
+  }
+  // The side lists stick under the top bar and the site banner (--lx-head), and
+  // are as tall as the window below them, so their last row is always reachable.
+  const headWatch = typeof ResizeObserver === "function" ? new ResizeObserver(() => setHead()) : null;
+  let watchedBanner = null;
+  function setHead() {
+    const px = (app.querySelector(".lx-shell > .lx-top")?.offsetHeight || 58) + (app.querySelector(".lx-shell > .lx-banner")?.offsetHeight || 0);
+    if (document.documentElement.style.getPropertyValue("--lx-head") !== px + "px") document.documentElement.style.setProperty("--lx-head", px + "px");
+  }
+  function watchHead() {
+    const b = app.querySelector(".lx-shell > .lx-banner");
+    if (b !== watchedBanner) { if (watchedBanner) headWatch?.unobserve(watchedBanner); if (b) headWatch?.observe(b); watchedBanner = b; }
+    setHead();
+  }
+  // Where each page was scrolled to, for Back and Forward (the Navigation API says which way it went).
+  const placeMemo = new Map();
+  let navKind = "", pendingY = null;
+  globalThis.navigation?.addEventListener?.("navigate", (e) => { navKind = e.navigationType; });
+  // The player is scrolling (wheel, touch, a held scrollbar, keys): repaints wait till they stop.
+  let scrolledAt = 0, heldAt = 0;
+  const touchedScroll = () => { scrolledAt = performance.now(); pendingY = null; };
+  addEventListener("scroll", () => { scrolledAt = performance.now(); }, { capture: true, passive: true });
+  for (const type of ["wheel", "touchmove"]) addEventListener(type, touchedScroll, { capture: true, passive: true });
+  addEventListener("keydown", (e) => { if (/^(Page|Arrow(Up|Down)|Home|End| )/.test(e.key)) touchedScroll(); }, true);
+  addEventListener("pointerdown", () => { heldAt = performance.now(); pendingY = null; }, true);
+  for (const type of ["pointerup", "pointercancel", "blur"]) addEventListener(type, () => { heldAt = 0; }, true);
+  const scrollingNow = () => performance.now() - scrolledAt < 700 || (heldAt && performance.now() - heldAt < 15_000);
+  // Opening another page cross-fades to it (the top bar stays put), where the browser can.
+  const calm = matchMedia("(prefers-reduced-motion: reduce)");
+  function routeTo() {
+    if (!document.startViewTransition || calm.matches || document.hidden) return render();
+    // (a quick second navigation skips the first transition: its promises reject, which is fine)
+    let drawn = false;
+    const vt = document.startViewTransition(() => { drawn = true; render(); });
+    vt.ready.catch(() => {}); vt.finished.catch(() => {});
+    // (the transition waits for a painted frame before it draws the new page; a page that
+    // isn't painting just then, busy or in a background pane, would keep showing the old
+    // page, so past 400 ms the animation is dropped and the page drawn at once)
+    setTimeout(() => { if (!drawn) vt.skipTransition(); }, 400);
+  }
+
+  // A player who was signed in last time sees the launcher's outline while it
+  // loads (instead of a blank page with a logo), so nothing jumps when it fills in.
+  const SIGNED_KEY = "lx-signed-in";
+  const wasSignedIn = () => { try { return localStorage.getItem(SIGNED_KEY) === "1"; } catch { return false; } };
+  const rememberSignedIn = (yes) => { try { yes ? localStorage.setItem(SIGNED_KEY, "1") : localStorage.removeItem(SIGNED_KEY); } catch {} };
+  // The site banner from last time is in the outline too, so the page doesn't drop by its height when boot brings it.
+  const BANNER_KEY = "lx-banner";
+  let bannerSaved; // (read once, on the first render)
+  const savedBanner = () => { try { return localStorage.getItem(BANNER_KEY) || null; } catch { return null; } };
+  function rememberBanner(text) {
+    if (bannerSaved === undefined) bannerSaved = savedBanner();
+    if ((text || null) === bannerSaved) return;
+    bannerSaved = text || null;
+    try { text ? localStorage.setItem(BANNER_KEY, text) : localStorage.removeItem(BANNER_KEY); } catch {}
+  }
+  // Each game's own banner too, so a game page's first paint shows the right one (its head script reads this).
+  const GAME_BANNERS_KEY = "lx-game-banners";
+  let gameBannersSaved;
+  function rememberGameBanners(map) {
+    const value = map && Object.keys(map).length ? JSON.stringify(map) : null;
+    if (value === gameBannersSaved) return;
+    gameBannersSaved = value;
+    try { value ? localStorage.setItem(GAME_BANNERS_KEY, value) : localStorage.removeItem(GAME_BANNERS_KEY); } catch {}
+  }
+  function bootView() {
+    if (!wasSignedIn()) return h("div.lx-loading", null, h("span.lx-logo", null, S.logo(48)));
+    const tabs = h("nav.lx-nav", null, ...[0, 1, 2, 3].map(() => skel(".lx-boot-tab")));
+    // The same shapes as what comes: the account button, then the side list's search, Home and game rows.
+    const me = h("div.lx-boot-user", null, skel(".lx-boot-me"), h("div.lx-boot-lines", null, skel(".lx-skel-ln"), skel(".lx-skel-ln.short")));
+    const gameRow = () => h("div.lx-boot-row", null, skel(".lx-boot-ic"), skel(".lx-skel-ln"));
+    return h("div.lx-shell.lx-boot", { "aria-busy": "true", "aria-label": "Loading the launcher" },
+      h("header.lx-top", null, h("span.lx-brand", null, h("span.lx-logo", null, S.logo(26)), h("span", { text: "LAUNCHER" })), tabs, h("span.ls-grow"), me),
+      savedBanner() ? bannerEl(savedBanner()) : null,
+      h("main.lx-content", null, h("div.lx-library", null,
+        h("aside.lx-lib-side", null, skel(".lx-boot-search"), h("div.lx-boot-row.on", null, skel(".lx-boot-ic"), skel(".lx-skel-ln")), skel(".lx-boot-sect"), ...Array.from({ length: 8 }, gameRow)),
+        bootMain())));
+  }
+  // (opening on The Sequel's address: its own outline, so the page doesn't swap from the home's to its own)
+  const bootMain = () => {
+    const r = route();
+    return r.page === "library" && r.rest[0] === "horizon" && r.rest[1] === "sequel" && SQ ? (r.rest[2] === "chronicle" && SQ.chronicle ? SQ.chronicle({ id: "horizon", name: "", art: "horizon" }) : SQ.page({ id: "horizon", name: "", art: "horizon" })) : homeSkel();
+  };
+
+  // signedIn: someone was signed in here last time (or just signed in). Then
+  // the opening page's data goes out with boot (prefetch); otherwise it's
+  // most likely the sign-in page, whose site settings go out with boot.
+  async function start(signedIn = wasSignedIn()) {
+    forgetData();
+    startStage = "boot";
+    // Still on the loading outline after 10 s: say where it stopped, and once
+    // boot is in, draw the page anyway (what's still loading fills in as it comes).
+    const stuck = setTimeout(() => {
+      if (!app.querySelector(".lx-boot")) return;
+      reportProblem("stuck", startStage);
+      if (core.boot && screen !== "app") { screen = "app"; render(); }
+    }, 10_000);
+    const siteLoad = signedIn ? null : loadSite();
+    // (boot goes out first, then the page's own data: boot is what the page waits for)
+    const booting = core.start({ signedOut: !signedIn });
+    if (signedIn) prefetch();
+    const ok = await booting;
+    startStage = "booted";
+    rememberSignedIn(ok);
+    try { ok ? localStorage.setItem(ME_KEY, core.boot.me.name) : localStorage.removeItem(ME_KEY); } catch {}
+    if (!ok) await (siteLoad || loadSite());
+    if (ok) {
+      screen = "app";
+      const denied = location.hash.match(/^#denied=([a-z0-9-]+)/);
+      if (denied) {
+        const g = core.boot.games.find((x) => x.id === denied[1]);
+        history.replaceState(null, "", "#/library");
+        setTimeout(() => toast(g ? (g.state === "soon" ? `${g.name} isn't out yet.` : `You don't have access to ${g.name}.`) : "That game isn't available.", true), 0);
+      } else if (/^(#\/?|#\/library\/?)?$/.test(location.hash)) {
+        // Opening the launcher with no game loaded shows how to load one. (When
+        // this browser had a game loaded last time, the page doesn't wait for
+        // the check to paint: a slow Cache Storage held it up to 1.5 s.)
+        if (![...installed.values()].some((v) => v !== false)) await Promise.race([installsChecked, new Promise((r) => setTimeout(r, 1500))]);
+        if (noGamesLoaded()) history.replaceState(null, "", "#/tutorial");
+      }
+      // Achievements already in this browser's saves (Minecraft worlds, Terraria) are sent quietly.
+      setTimeout(() => S.ach?.syncDevice(), 4000);
+      // (a page whose parts are still loading placeholders 25 s on: which loads are out)
+      setTimeout(() => { if (screen === "app" && document.querySelector(".lx-content .lx-skel")) reportProblem("slow", "placeholders"); }, 25_000);
+    }
+    startStage = "render";
+    render();
+    startStage = "shown";
+    clearTimeout(stuck);
+    return ok;
+  }
+
+  window.addEventListener("hashchange", () => {
+    if (screen !== "app") return;
+    // (leaving a page with unsaved work: it may say no, and the address goes back)
+    if (leaveGuard && shownRoute && location.hash !== shownRoute) {
+      if (!leaveGuard()) { history.replaceState(null, "", shownRoute); return; }
+      leaveGuard = null;
+    }
+    routeTo();
+  });
+  // "/" searches the library, like Steam's and most launchers' search boxes.
+  addEventListener("keydown", (e) => {
+    if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || screen !== "app" || route().page !== "library") return;
+    if (e.target.closest?.("input, textarea, select, [contenteditable]") || document.querySelector(".ls-modal-back, .ls-pop")) return;
+    const search = document.querySelector(".lx-lib-side .lx-search");
+    if (!search?.offsetParent) return;
+    e.preventDefault();
+    search.focus();
+    search.select();
+  });
+  core.on("state", () => { if (screen === "app") updateBadges(); });
+  core.on("feedbackUnread", () => { if (screen === "app") updateBadges(); });
+  // Boot came again (a setting was saved, an admin changed a game or the banner).
+  // Settings, Admin, Feedback and the Tutorial load and repaint their own
+  // parts, so only the top bar and the banner are redrawn there: a rebuilt
+  // page would drop what's being typed in it (a banner, a link, a reply).
+  const OWN_PAGES = new Set(["settings", "admin", "feedback", "tutorial"]);
+  function repaintHead() {
+    const shell = app.firstElementChild;
+    const top = shell?.matches(".lx-shell") ? shell.querySelector(":scope > .lx-top") : null;
+    const main = shell?.querySelector(":scope > .lx-content");
+    if (!top || !main || location.hash !== shownRoute) return false;
+    const admin = core.boot.admin;
+    if (route().page === "admin" && !(admin === "all" || admin?.length)) return false;
+    const bar = topbar();
+    if (!looksSame(top, bar)) { document.querySelector(".ls-pop")?.remove(); top.replaceWith(bar); }
+    const was = shell.querySelector(":scope > .lx-banner");
+    const banner = core.boot.site.banner ? bannerEl(core.boot.site.banner) : null;
+    if (was && banner) { if (!was.isEqualNode(banner)) was.replaceWith(banner); } else if (was) was.remove(); else if (banner) main.before(banner);
+    rememberBanner(core.boot.site.banner);
+    rememberGameBanners(core.boot.site.gameBanners);
+    watchHead();
+    return true;
+  }
+  core.on("boot", () => { if (screen === "app" && !(OWN_PAGES.has(route().page) && repaintHead())) render(); });
+  core.on("suspended", (info) => { suspended = info; screen = "suspended"; render(); });
+  core.on("signedout", (reason) => {
+    rememberSignedIn(false);
+    forgetData();
+    leaveGuard = null;
+    try { localStorage.removeItem(ME_KEY); } catch {}
+    rememberBanner(null);
+    rememberGameBanners(null);
+    screen = "signin";
+    socialMounted = false;
+    loadSite().then(render);
+    if (reason) setTimeout(() => toast(reason, true), 0);
+  });
+  // The top bar keeps its unread count and your status in place (every page,
+  // the social page included), touching the page only when they changed.
+  function updateBadges() {
+    const n = core.unreadTotal();
+    const tab = document.querySelector('.lx-nav-item[href="#/social"]');
+    if (!tab) return;
+    const pill = tab.querySelector(".ls-pill");
+    if ((pill?.textContent || "") !== (n ? String(n) : "")) {
+      pill?.remove();
+      if (n) tab.append(h("span.ls-pill.inline.lx-pill-pop", { text: String(n) }));
+    }
+    const fbTab = document.querySelector('.lx-nav-item[href="#/feedback"]');
+    const fb = core.boot.feedbackUnread || 0;
+    // (and the Feedback page's own My feedback row)
+    const fbSide = document.querySelector('.ls-side-row[href="#/feedback/mine"] .ls-pill');
+    if (fbSide) { if (fb) fbSide.textContent = String(fb); else fbSide.remove(); }
+    if (fbTab && (fbTab.querySelector(".ls-pill")?.textContent || "") !== (fb ? String(fb) : "")) {
+      fbTab.querySelector(".ls-pill")?.remove();
+      if (fb) fbTab.append(h("span.ls-pill.inline.lx-pill-pop", { text: String(fb) }));
+    }
+    const user = document.querySelector(".lx-user");
+    const me = core.data?.me || core.boot.me;
+    if (user && user.dataset.k !== userKey(me)) {
+      user.querySelector(".ls-av")?.replaceWith(avatar(me, 32, core.shownStatus()));
+      const label = user.querySelector(".lx-user-text .ls-sub");
+      if (label) label.textContent = STATUS_LABEL[core.myStatus()] || "";
+      user.dataset.k = userKey(me);
+    }
+    // Friends playing and statuses on the library and profiles refresh with presence.
+    quietRender(false);
+  }
+  async function loadSite() {
+    try { site = await core.api("site", {}, { quiet: true }); } catch {}
+  }
+
+  (async () => {
+    core.applyTheme();
+    app.replaceChildren(bootView());
+    try {
+      await start();
+    } catch (e) {
+      reportProblem("error", "start", errorText(e));
+      app.replaceChildren(h("div.lx-auth", null, h("div.lx-auth-card", null, h("h1", { text: "Can't reach the launcher" }), h("p.ls-sub", { text: e.message }),
+        btn("ls-btn", "Try again", () => location.reload()))));
+    }
+  })();
+})();
