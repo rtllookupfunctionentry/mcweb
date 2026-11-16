@@ -946,7 +946,9 @@
       const recent = q ? [] : libEntries(playedOrder(stats).map((x) => x.g).filter((g) => g.path)).slice(0, 3);
       if (recent.length) list.append(h("div.ls-sect", { text: "Recent" }), ...recent.map((e) => { const r = row(e); r.classList.add("lx-lib-recent"); return r; }));
       const shown = byTitle(libEntries(games)).filter((e) => entryNames(e).some((n) => n.toLowerCase().includes(q)));
-      list.append(h("div.ls-sect", { text: `Games (${shown.length})` }), ...shown.map(row));
+      // (a countEach group, the FNAF Collection, counts as each of its games, like "Your games")
+      const count = shown.reduce((n, [, grp]) => n + (grp?.countEach ? groupGames(grp).length : 1), 0);
+      list.append(h("div.ls-sect", { text: `Games (${count})` }), ...shown.map(row));
       if (!shown.length) list.append(h("div.lx-lib-none", { role: "status" }, h("span.lx-lib-none-ic", null, S.icon("search", 18)),
         h("div.lx-lib-none-title", { text: "No games found" }), h("div.ls-sub.lx-lib-none-q", { text: `Nothing matches "${libQuery.trim()}".` }),
         btn("ls-link", "Clear search", () => { search.value = libQuery = ""; paintList(); search.focus(); })));
