@@ -1,0 +1,1293 @@
+{
+  "rev": 7,
+  "name": "The Sequel",
+  "lore": "What'll happen if we're all forced into closer proximity this time?",
+  "owner": "Fellahead",
+  "border": {
+    "start": 1200,
+    "nether": 1200,
+    "expandSeconds": 60,
+    "warning": 10
+  },
+  "altar": {
+    "range": 50
+  },
+  "cap": {
+    "floor": 0.2,
+    "factor": 1.2,
+    "activeDays": 3,
+    "minActive": 3
+  },
+  "quotaMultiplier": 1,
+  "blockEquivalents": {
+    "minecraft:iron_block": [
+      "minecraft:iron_ingot",
+      9
+    ],
+    "minecraft:gold_block": [
+      "minecraft:gold_ingot",
+      9
+    ],
+    "minecraft:coal_block": [
+      "minecraft:coal",
+      9
+    ],
+    "minecraft:diamond_block": [
+      "minecraft:diamond",
+      9
+    ],
+    "minecraft:redstone_block": [
+      "minecraft:redstone",
+      9
+    ],
+    "minecraft:lapis_block": [
+      "minecraft:lapis_lazuli",
+      9
+    ],
+    "minecraft:emerald_block": [
+      "minecraft:emerald",
+      9
+    ],
+    "minecraft:quartz_block": [
+      "minecraft:quartz",
+      4
+    ],
+    "minecraft:netherite_block": [
+      "minecraft:netherite_ingot",
+      9
+    ]
+  },
+  "locked": {
+    "groups": {
+      "diamond_armor": [
+        "minecraft:diamond_helmet",
+        "minecraft:diamond_chestplate",
+        "minecraft:diamond_leggings",
+        "minecraft:diamond_boots"
+      ],
+      "netherite": [
+        "minecraft:netherite_helmet",
+        "minecraft:netherite_chestplate",
+        "minecraft:netherite_leggings",
+        "minecraft:netherite_boots",
+        "minecraft:netherite_sword",
+        "minecraft:netherite_pickaxe",
+        "minecraft:netherite_axe",
+        "minecraft:netherite_shovel",
+        "minecraft:netherite_hoe"
+      ],
+      "enchanting": [
+        "minecraft:enchanting_table"
+      ]
+    },
+    "rewardOnly": [
+      "mending",
+      "fire_aspect",
+      "looting",
+      "minecraft:elytra",
+      "minecraft:totem_of_undying",
+      "minecraft:enchanted_golden_apple"
+    ],
+    "exclusiveLevels": {
+      "minecraft:sharpness": 3,
+      "minecraft:protection": 4,
+      "minecraft:unbreaking": 2,
+      "minecraft:efficiency": 5,
+      "minecraft:fortune": 3,
+      "minecraft:power": 5,
+      "minecraft:punch": 2,
+      "minecraft:feather_falling": 4,
+      "minecraft:fire_protection": 4,
+      "minecraft:blast_protection": 4,
+      "minecraft:projectile_protection": 4,
+      "minecraft:respiration": 3,
+      "minecraft:depth_strider": 3,
+      "minecraft:thorns": 3,
+      "minecraft:frost_walker": 2,
+      "minecraft:soul_speed": 3,
+      "minecraft:swift_sneak": 3,
+      "minecraft:knockback": 2,
+      "minecraft:smite": 5,
+      "minecraft:bane_of_arthropods": 5,
+      "minecraft:sweeping_edge": 3,
+      "minecraft:lure": 3,
+      "minecraft:luck_of_the_sea": 3,
+      "minecraft:piercing": 4,
+      "minecraft:quick_charge": 3,
+      "minecraft:loyalty": 3,
+      "minecraft:riptide": 3,
+      "minecraft:impaling": 5,
+      "minecraft:density": 5,
+      "minecraft:breach": 4,
+      "minecraft:wind_burst": 3
+    }
+  },
+  "rewardGear": {
+    "enabled": true,
+    "name": "{player}'s {item}",
+    "lockName": true,
+    "effects": {
+      "head": [
+        {
+          "effect": "minecraft:night_vision",
+          "level": 1
+        }
+      ],
+      "chest": [
+        {
+          "effect": "minecraft:water_breathing",
+          "level": 1
+        }
+      ],
+      "legs": [
+        {
+          "effect": "minecraft:speed",
+          "level": 1
+        }
+      ],
+      "feet": [
+        {
+          "effect": "minecraft:jump_boost",
+          "level": 1
+        }
+      ],
+      "elytra": [],
+      "sword": [
+        {
+          "effect": "minecraft:speed",
+          "level": 1
+        }
+      ],
+      "axe": [
+        {
+          "effect": "minecraft:haste",
+          "level": 1
+        }
+      ],
+      "pickaxe": [
+        {
+          "effect": "minecraft:haste",
+          "level": 1
+        }
+      ],
+      "shovel": [
+        {
+          "effect": "minecraft:haste",
+          "level": 1
+        }
+      ],
+      "hoe": [],
+      "bow": [
+        {
+          "effect": "minecraft:speed",
+          "level": 1
+        }
+      ],
+      "crossbow": [
+        {
+          "effect": "minecraft:speed",
+          "level": 1
+        }
+      ],
+      "trident": [
+        {
+          "effect": "minecraft:dolphins_grace",
+          "level": 1
+        }
+      ],
+      "mace": [
+        {
+          "effect": "minecraft:jump_boost",
+          "level": 2
+        }
+      ]
+    }
+  },
+  "buffs": {
+    "haste": {
+      "name": "Frontier Haste",
+      "minutes": 60
+    },
+    "keepinv": {
+      "name": "Keep Inventory Day",
+      "minutes": 1440
+    },
+    "sight": {
+      "name": "Explorer's Sight",
+      "minutes": 30
+    },
+    "wind": {
+      "name": "Second Wind",
+      "minutes": 0
+    },
+    "xp": {
+      "name": "Frontier Bonus XP",
+      "minutes": 0
+    },
+    "beacon": {
+      "name": "Beacon of the Frontier",
+      "minutes": 1440,
+      "radius": 250
+    },
+    "harvest": {
+      "name": "Bountiful Harvest",
+      "minutes": 60
+    },
+    "cache": {
+      "name": "Frontier Cache",
+      "minutes": 0
+    }
+  },
+  "tiers": [
+    {
+      "id": "iron",
+      "name": "The Iron Age",
+      "border": 1500,
+      "buff": "haste",
+      "quota": [
+        {
+          "item": "minecraft:iron_ingot",
+          "count": 384
+        },
+        {
+          "item": "minecraft:gold_ingot",
+          "count": 128
+        },
+        {
+          "item": "minecraft:coal",
+          "count": 256
+        },
+        {
+          "item": "minecraft:copper_ingot",
+          "count": 256
+        },
+        {
+          "item": "minecraft:bread",
+          "count": 96
+        }
+      ],
+      "rewards": [
+        {
+          "who": "any",
+          "items": [
+            {
+              "id": "minecraft:iron_pickaxe",
+              "enchants": {
+                "efficiency": 2,
+                "unbreaking": 1
+              }
+            },
+            {
+              "id": "minecraft:golden_apple",
+              "count": 2
+            },
+            {
+              "id": "minecraft:golden_carrot",
+              "count": 12
+            }
+          ]
+        },
+        {
+          "who": "share",
+          "min": 0.05,
+          "items": [
+            {
+              "id": "minecraft:iron_chestplate",
+              "enchants": {
+                "protection": 2
+              }
+            }
+          ]
+        },
+        {
+          "who": "share",
+          "min": 0.2,
+          "items": [
+            {
+              "id": "minecraft:iron_sword",
+              "enchants": {
+                "sharpness": 2,
+                "unbreaking": 1
+              }
+            },
+            {
+              "id": "minecraft:experience_bottle",
+              "count": 16
+            },
+            {
+              "id": "minecraft:enchanted_book",
+              "enchants": {
+                "looting": 1
+              }
+            }
+          ]
+        },
+        {
+          "who": "top",
+          "rank": 1,
+          "items": [
+            {
+              "id": "minecraft:diamond_pickaxe",
+              "enchants": {
+                "efficiency": 3,
+                "fortune": 2,
+                "unbreaking": 1
+              }
+            }
+          ]
+        },
+        {
+          "who": "top",
+          "rank": 2,
+          "items": [
+            {
+              "id": "minecraft:iron_leggings",
+              "enchants": {
+                "protection": 3,
+                "unbreaking": 2
+              }
+            }
+          ]
+        },
+        {
+          "who": "top",
+          "rank": 3,
+          "items": [
+            {
+              "id": "minecraft:bow",
+              "enchants": {
+                "power": 2,
+                "unbreaking": 1
+              }
+            },
+            {
+              "id": "minecraft:arrow",
+              "count": 48
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "diamond",
+      "name": "The Diamond Age",
+      "border": 1800,
+      "buff": "keepinv",
+      "unlockAll": [
+        "diamond_armor"
+      ],
+      "quota": [
+        {
+          "item": "minecraft:diamond",
+          "count": 96
+        },
+        {
+          "item": "minecraft:redstone",
+          "count": 512
+        },
+        {
+          "item": "minecraft:lapis_lazuli",
+          "count": 256
+        },
+        {
+          "item": "minecraft:emerald",
+          "count": 32
+        },
+        {
+          "item": "minecraft:book",
+          "count": 48
+        },
+        {
+          "item": "minecraft:amethyst_shard",
+          "count": 64
+        }
+      ],
+      "rewards": [
+        {
+          "who": "any",
+          "items": [
+            {
+              "id": "minecraft:diamond_pickaxe",
+              "enchants": {
+                "efficiency": 3,
+                "unbreaking": 1
+              }
+            },
+            {
+              "id": "minecraft:experience_bottle",
+              "count": 16
+            }
+          ]
+        },
+        {
+          "who": "share",
+          "min": 0.1,
+          "items": [
+            {
+              "id": "minecraft:diamond_helmet",
+              "enchants": {
+                "protection": 2
+              }
+            }
+          ]
+        },
+        {
+          "who": "share",
+          "min": 0.2,
+          "items": [
+            {
+              "id": "minecraft:diamond_sword",
+              "enchants": {
+                "sharpness": 2,
+                "unbreaking": 1
+              }
+            }
+          ]
+        },
+        {
+          "who": "top",
+          "rank": 1,
+          "items": [
+            {
+              "id": "minecraft:diamond_chestplate",
+              "enchants": {
+                "protection": 3,
+                "unbreaking": 2
+              }
+            },
+            {
+              "id": "minecraft:enchanted_book",
+              "enchants": {
+                "mending": 1
+              }
+            },
+            {
+              "id": "minecraft:enchanted_book",
+              "enchants": {
+                "fortune": 3
+              }
+            }
+          ]
+        },
+        {
+          "who": "top",
+          "rank": 2,
+          "items": [
+            {
+              "id": "minecraft:diamond_axe",
+              "enchants": {
+                "efficiency": 3,
+                "sharpness": 3,
+                "unbreaking": 2
+              }
+            }
+          ]
+        },
+        {
+          "who": "top",
+          "rank": 3,
+          "items": [
+            {
+              "id": "minecraft:diamond_boots",
+              "enchants": {
+                "protection": 2,
+                "feather_falling": 3
+              }
+            },
+            {
+              "id": "minecraft:diamond",
+              "count": 4
+            },
+            {
+              "id": "minecraft:enchanted_book",
+              "enchants": {
+                "looting": 2
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "nether",
+      "name": "Into the Nether",
+      "border": 2100,
+      "buff": "beacon",
+      "unlockAll": [
+        "enchanting"
+      ],
+      "quota": [
+        {
+          "item": "minecraft:blaze_rod",
+          "count": 96
+        },
+        {
+          "item": "minecraft:quartz",
+          "count": 192
+        },
+        {
+          "item": "minecraft:ghast_tear",
+          "count": 24
+        },
+        {
+          "item": "minecraft:nether_wart",
+          "count": 128
+        },
+        {
+          "item": "minecraft:glowstone_dust",
+          "count": 256
+        },
+        {
+          "item": "minecraft:magma_cream",
+          "count": 32
+        },
+        {
+          "item": "minecraft:soul_sand",
+          "count": 128
+        }
+      ],
+      "rewards": [
+        {
+          "who": "any",
+          "items": [
+            {
+              "id": "minecraft:potion",
+              "count": 2,
+              "potion": "minecraft:long_fire_resistance"
+            },
+            {
+              "id": "minecraft:potion",
+              "count": 2,
+              "potion": "minecraft:strength"
+            },
+            {
+              "id": "minecraft:potion",
+              "count": 2,
+              "potion": "minecraft:swiftness"
+            }
+          ]
+        },
+        {
+          "who": "share",
+          "min": 0.05,
+          "items": [
+            {
+              "id": "minecraft:diamond_leggings",
+              "enchants": {
+                "protection": 3,
+                "unbreaking": 2
+              }
+            }
+          ]
+        },
+        {
+          "who": "share",
+          "min": 0.2,
+          "items": [
+            {
+              "id": "minecraft:bow",
+              "enchants": {
+                "power": 3,
+                "flame": 1,
+                "unbreaking": 2
+              }
+            },
+            {
+              "id": "minecraft:enchanted_book",
+              "enchants": {
+                "looting": 1
+              }
+            }
+          ]
+        },
+        {
+          "who": "top",
+          "rank": 1,
+          "items": [
+            {
+              "id": "minecraft:diamond_helmet",
+              "enchants": {
+                "protection": 4,
+                "unbreaking": 2,
+                "respiration": 3
+              }
+            },
+            {
+              "id": "minecraft:enchanted_book",
+              "enchants": {
+                "mending": 1
+              }
+            },
+            {
+              "id": "minecraft:enchanted_book",
+              "enchants": {
+                "efficiency": 5
+              }
+            }
+          ]
+        },
+        {
+          "who": "top",
+          "rank": 2,
+          "items": [
+            {
+              "id": "minecraft:diamond_sword",
+              "enchants": {
+                "sharpness": 4,
+                "fire_aspect": 2,
+                "unbreaking": 2
+              }
+            },
+            {
+              "id": "minecraft:enchanted_book",
+              "enchants": {
+                "looting": 3
+              }
+            }
+          ]
+        },
+        {
+          "who": "top",
+          "rank": 3,
+          "items": [
+            {
+              "id": "minecraft:diamond_pickaxe",
+              "enchants": {
+                "efficiency": 4,
+                "fortune": 3,
+                "unbreaking": 2
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deep",
+      "name": "The Deep Nether",
+      "border": 2400,
+      "buff": "harvest",
+      "endReady": true,
+      "smiths": {
+        "count": 3,
+        "group": "netherite"
+      },
+      "quota": [
+        {
+          "item": "minecraft:netherite_scrap",
+          "count": 24
+        },
+        {
+          "item": "minecraft:gold_block",
+          "count": 32
+        },
+        {
+          "item": "minecraft:crying_obsidian",
+          "count": 12
+        },
+        {
+          "item": "minecraft:blackstone",
+          "count": 512
+        },
+        {
+          "item": "minecraft:nether_bricks",
+          "count": 192
+        },
+        {
+          "item": "minecraft:basalt",
+          "count": 256
+        }
+      ],
+      "rewards": [
+        {
+          "who": "any",
+          "items": [
+            {
+              "id": "minecraft:golden_apple",
+              "count": 4
+            },
+            {
+              "id": "minecraft:experience_bottle",
+              "count": 24
+            }
+          ]
+        },
+        {
+          "who": "share",
+          "min": 0.05,
+          "items": [
+            {
+              "id": "minecraft:diamond_sword",
+              "enchants": {
+                "sharpness": 4,
+                "unbreaking": 2
+              }
+            }
+          ]
+        },
+        {
+          "who": "share",
+          "min": 0.2,
+          "items": [
+            {
+              "id": "minecraft:diamond_boots",
+              "enchants": {
+                "protection": 3,
+                "feather_falling": 4,
+                "unbreaking": 2
+              }
+            }
+          ]
+        },
+        {
+          "who": "top",
+          "rank": 1,
+          "items": [
+            {
+              "id": "minecraft:diamond_sword",
+              "enchants": {
+                "sharpness": 5,
+                "unbreaking": 3,
+                "fire_aspect": 2,
+                "looting": 3
+              }
+            },
+            {
+              "id": "minecraft:enchanted_book",
+              "enchants": {
+                "mending": 1
+              }
+            }
+          ]
+        },
+        {
+          "who": "top",
+          "rank": 2,
+          "items": [
+            {
+              "id": "minecraft:diamond_chestplate",
+              "enchants": {
+                "protection": 4,
+                "unbreaking": 3
+              }
+            },
+            {
+              "id": "minecraft:enchanted_book",
+              "enchants": {
+                "efficiency": 5
+              }
+            }
+          ]
+        },
+        {
+          "who": "top",
+          "rank": 3,
+          "items": [
+            {
+              "id": "minecraft:bow",
+              "enchants": {
+                "power": 5,
+                "punch": 2,
+                "infinity": 1,
+                "unbreaking": 3
+              }
+            },
+            {
+              "id": "minecraft:enchanted_book",
+              "enchants": {
+                "feather_falling": 4
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "end",
+      "name": "The End Awaits",
+      "border": 2700,
+      "buff": "cache",
+      "smiths": {
+        "count": 2,
+        "group": "netherite"
+      },
+      "quota": [
+        {
+          "item": "minecraft:ender_pearl",
+          "count": 64
+        },
+        {
+          "item": "minecraft:shulker_shell",
+          "count": 16
+        },
+        {
+          "item": "minecraft:dragon_breath",
+          "count": 8
+        },
+        {
+          "item": "minecraft:obsidian",
+          "count": 256
+        },
+        {
+          "item": "minecraft:chorus_fruit",
+          "count": 64
+        },
+        {
+          "item": "minecraft:end_stone_bricks",
+          "count": 128
+        }
+      ],
+      "rewards": [
+        {
+          "who": "any",
+          "items": [
+            {
+              "id": "minecraft:shulker_box"
+            },
+            {
+              "id": "minecraft:ender_pearl",
+              "count": 16
+            }
+          ]
+        },
+        {
+          "who": "share",
+          "min": 0.05,
+          "items": [
+            {
+              "id": "minecraft:diamond_helmet",
+              "enchants": {
+                "protection": 4,
+                "unbreaking": 3
+              }
+            },
+            {
+              "id": "minecraft:elytra"
+            }
+          ]
+        },
+        {
+          "who": "top",
+          "rank": 1,
+          "items": [
+            {
+              "id": "minecraft:elytra",
+              "enchants": {
+                "unbreaking": 67
+              }
+            },
+            {
+              "id": "minecraft:enchanted_book",
+              "enchants": {
+                "mending": 1
+              }
+            }
+          ]
+        },
+        {
+          "who": "top",
+          "rank": 2,
+          "items": [
+            {
+              "id": "minecraft:elytra",
+              "enchants": {
+                "mending": 1,
+                "unbreaking": 3
+              }
+            },
+            {
+              "id": "minecraft:enchanted_book",
+              "enchants": {
+                "sharpness": 5
+              }
+            }
+          ]
+        },
+        {
+          "who": "top",
+          "rank": 3,
+          "items": [
+            {
+              "id": "minecraft:totem_of_undying",
+              "count": 2
+            },
+            {
+              "id": "minecraft:enchanted_book",
+              "enchants": {
+                "mending": 1
+              }
+            },
+            {
+              "id": "minecraft:enchanted_book",
+              "enchants": {
+                "protection": 4
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "crown",
+      "name": "The Final Frontier",
+      "border": 3000,
+      "buff": "xp",
+      "quota": [
+        {
+          "item": "minecraft:nether_star",
+          "count": 3
+        },
+        {
+          "item": "minecraft:dragon_egg",
+          "count": 1
+        },
+        {
+          "item": "minecraft:netherite_ingot",
+          "count": 16
+        },
+        {
+          "item": "minecraft:diamond_block",
+          "count": 8
+        },
+        {
+          "item": "minecraft:heart_of_the_sea",
+          "count": 3
+        },
+        {
+          "item": "minecraft:golden_apple",
+          "count": 24
+        },
+        {
+          "item": "minecraft:prismarine",
+          "count": 256
+        },
+        {
+          "item": "minecraft:emerald_block",
+          "count": 16
+        }
+      ],
+      "rewards": [
+        {
+          "who": "any",
+          "items": [
+            {
+              "id": "minecraft:enchanted_golden_apple"
+            }
+          ]
+        },
+        {
+          "who": "share",
+          "min": 0.05,
+          "items": [
+            {
+              "id": "minecraft:netherite_block"
+            },
+            {
+              "id": "minecraft:totem_of_undying"
+            }
+          ]
+        },
+        {
+          "who": "top",
+          "rank": 3,
+          "andAbove": true,
+          "items": [
+            {
+              "id": "minecraft:beacon"
+            },
+            {
+              "id": "minecraft:diamond_axe",
+              "enchants": {
+                "sharpness": 5,
+                "efficiency": 5,
+                "unbreaking": 3
+              }
+            }
+          ]
+        },
+        {
+          "who": "top",
+          "rank": 1,
+          "items": [
+            {
+              "id": "minecraft:diamond_helmet",
+              "enchants": {
+                "protection": 4,
+                "unbreaking": 3,
+                "mending": 1
+              }
+            },
+            {
+              "id": "minecraft:diamond_chestplate",
+              "enchants": {
+                "protection": 4,
+                "unbreaking": 3,
+                "mending": 1
+              }
+            },
+            {
+              "id": "minecraft:diamond_leggings",
+              "enchants": {
+                "protection": 4,
+                "unbreaking": 3,
+                "mending": 1
+              }
+            },
+            {
+              "id": "minecraft:diamond_boots",
+              "enchants": {
+                "protection": 4,
+                "unbreaking": 3,
+                "mending": 1
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "events": {
+    "enabled": true,
+    "minOnline": 2,
+    "types": {
+      "airdrop": {
+        "name": "Air Drop",
+        "everyHours": 14,
+        "minutes": 20,
+        "loot": [
+          {
+            "id": "minecraft:cooked_beef",
+            "count": 24
+          },
+          {
+            "id": "minecraft:golden_apple",
+            "count": 2
+          },
+          {
+            "id": "minecraft:iron_ingot",
+            "count": 24
+          },
+          {
+            "id": "minecraft:diamond",
+            "count": 3
+          },
+          {
+            "id": "minecraft:arrow",
+            "count": 32
+          },
+          {
+            "id": "minecraft:experience_bottle",
+            "count": 12
+          },
+          {
+            "id": "minecraft:potion",
+            "count": 2,
+            "potion": "minecraft:healing"
+          },
+          {
+            "id": "minecraft:enchanted_book",
+            "enchants": {
+              "efficiency": 3
+            }
+          },
+          {
+            "id": "minecraft:enchanted_book",
+            "enchants": {
+              "protection": 2
+            }
+          },
+          {
+            "id": "minecraft:enchanted_book",
+            "enchants": {
+              "unbreaking": 1
+            }
+          },
+          {
+            "id": "minecraft:enchanted_book",
+            "enchants": {
+              "looting": 1
+            }
+          }
+        ]
+      },
+      "meteor": {
+        "name": "Meteor",
+        "everyHours": 14,
+        "minutes": 30,
+        "loot": [
+          {
+            "id": "minecraft:raw_iron",
+            "count": 24
+          },
+          {
+            "id": "minecraft:raw_gold",
+            "count": 12
+          },
+          {
+            "id": "minecraft:coal",
+            "count": 24
+          },
+          {
+            "id": "minecraft:lapis_lazuli",
+            "count": 16
+          },
+          {
+            "id": "minecraft:redstone",
+            "count": 24
+          },
+          {
+            "id": "minecraft:diamond",
+            "count": 3
+          },
+          {
+            "id": "minecraft:obsidian",
+            "count": 4
+          },
+          {
+            "id": "minecraft:emerald",
+            "count": 3
+          },
+          {
+            "id": "minecraft:enchanted_book",
+            "enchants": {
+              "unbreaking": 1
+            }
+          },
+          {
+            "id": "minecraft:enchanted_book",
+            "enchants": {
+              "fortune": 2
+            }
+          },
+          {
+            "id": "minecraft:enchanted_book",
+            "enchants": {
+              "looting": 1
+            }
+          }
+        ]
+      },
+      "caravan": {
+        "name": "Wandering Caravan",
+        "everyHours": 32,
+        "minutes": 20
+      },
+      "hunt": {
+        "name": "The Hunt",
+        "everyHours": 32,
+        "minutes": 30,
+        "loot": [
+          {
+            "id": "minecraft:diamond",
+            "count": 5
+          },
+          {
+            "id": "minecraft:golden_apple",
+            "count": 3
+          },
+          {
+            "id": "minecraft:experience_bottle",
+            "count": 24
+          },
+          {
+            "id": "minecraft:emerald",
+            "count": 8
+          },
+          {
+            "id": "minecraft:leather",
+            "count": 12
+          },
+          {
+            "id": "minecraft:name_tag"
+          },
+          {
+            "id": "minecraft:enchanted_book",
+            "enchants": {
+              "sharpness": 2
+            }
+          },
+          {
+            "id": "minecraft:enchanted_book",
+            "enchants": {
+              "power": 3
+            }
+          },
+          {
+            "id": "minecraft:enchanted_book",
+            "enchants": {
+              "looting": 2
+            }
+          },
+          {
+            "id": "minecraft:enchanted_book",
+            "enchants": {
+              "unbreaking": 2
+            }
+          }
+        ]
+      },
+      "hold": {
+        "name": "Hold the Point",
+        "everyHours": 64,
+        "minutes": 15,
+        "holdSeconds": 180,
+        "loot": [
+          {
+            "id": "minecraft:diamond",
+            "count": 10
+          },
+          {
+            "id": "minecraft:golden_apple",
+            "count": 5
+          },
+          {
+            "id": "minecraft:ender_pearl",
+            "count": 12
+          },
+          {
+            "id": "minecraft:experience_bottle",
+            "count": 32
+          },
+          {
+            "id": "minecraft:emerald",
+            "count": 12
+          },
+          {
+            "id": "minecraft:blaze_rod",
+            "count": 6
+          },
+          {
+            "id": "minecraft:enchanted_book",
+            "enchants": {
+              "sharpness": 3
+            }
+          },
+          {
+            "id": "minecraft:enchanted_book",
+            "enchants": {
+              "protection": 3
+            }
+          },
+          {
+            "id": "minecraft:enchanted_book",
+            "enchants": {
+              "unbreaking": 2
+            }
+          },
+          {
+            "id": "minecraft:enchanted_book",
+            "enchants": {
+              "feather_falling": 4
+            }
+          },
+          {
+            "id": "minecraft:enchanted_book",
+            "enchants": {
+              "looting": 2
+            }
+          }
+        ]
+      }
+    }
+  }
+}
