@@ -369,6 +369,7 @@ globalThis.LauncherSequel = (lx) => {
       li(`Events only happen while ${ev.minOnline ?? 1}+ players are online, one at a time. Each is announced in chat with where it is and how long it lasts; `, cmd("/event"), " shows the one that's on."),
       ...types.map(([id, t]) => li(h("b", { text: t.name }), `. ${EVENT_WHAT[id] ? `${EVENT_WHAT[id]} ` : ""}${t.everyHours ? `About every ${hours(t.everyHours)}, ` : ""}lasts ${t.minutes} min${t.holdSeconds ? `; hold it ${secs(t.holdSeconds)} in total` : ""}.`)),
       li("The timing is random (from half to one and a half times the usual gap), so nobody can tell when the next one comes."),
+      ev.daily !== false ? li("One a day is guaranteed: if none has started by some random time between noon and 8 PM (server time), the next one starts as soon as anyone is on, even alone.") : null,
     ]);
 
     // Commands
