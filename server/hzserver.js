@@ -12,7 +12,7 @@
 // that name. The socket carries the raw Minecraft byte stream (the browser game's
 // TCP); the tunnel address never leaves this side.
 import { accountBlock, authed } from "./auth.js";
-import { NAME_RE, gameName, json, randomKey, sha256, setting } from "./util.js";
+import { NAME_RE, fail, gameName, json, randomKey, sha256, setting } from "./util.js";
 
 /** The Horizon server's public key (uncompressed P-256 point). Its private key is in its config.json. */
 const HORIZON_KEY = "BHhXKXh403k0tr02EohijVkoMBrCshG1IfLwCxKAOoMnRKXLTdpyyiWGQkWRIo8pi8/udeEYwgDkNLt+N8HPv0U=";
@@ -44,7 +44,36 @@ export const hzRoutes = {
     const url = set[URL_KEY];
     return json({ online: !!url && QUICK_TUNNEL.test(url) && c.now - Number(set[SEEN_KEY] || 0) <= OFFLINE_AFTER_MS });
   },
+
+  /** The account's Horizon waypoints, one file per server (games/horizon/play/waypoints.js). */
+  async hz_waypoints_get(c) {
+    const rows = (await c.db.prepare("SELECT k, v FROM hz_waypoints WHERE user_id = ? ORDER BY updated DESC LIMIT ?")
+      .bind(c.user.id, WAYPOINT_FILES).all()).results;
+    return json({ me: c.user.id, files: rows });
+  },
+
+  /** {k: "mp_<server>", v: the waypoints.json text}: saved for the account. */
+  async hz_waypoints_put(c, body) {
+    const k = String(body.k || "");
+    const v = typeof body.v === "string" ? body.v : "";
+    if (!WAYPOINT_KEY.test(k)) return fail("Not a server's waypoints.");
+    if (v.length > WAYPOINT_BYTES) return fail("Too many waypoints.", 413);
+    let list;
+    try {
+      list = JSON.parse(v)?.waypoints;
+    } catch {}
+    if (!Array.isArray(list)) return fail("Not a waypoints file.");
+    const { db, user, now } = c;
+    const have = await db.prepare("SELECT COUNT(*) AS n, SUM(k = ?) AS mine FROM hz_waypoints WHERE user_id = ?").bind(k, user.id).first();
+    if (!have?.mine && (have?.n || 0) >= WAYPOINT_FILES) return fail("Waypoints are kept for up to 20 servers.", 413);
+    await db.prepare("INSERT INTO hz_waypoints (user_id, k, v, updated) VALUES (?, ?, ?, ?) "
+      + "ON CONFLICT (user_id, k) DO UPDATE SET v = excluded.v, updated = excluded.updated").bind(user.id, k, v, now).run();
+    return json({ ok: true });
+  },
 };
+const WAYPOINT_KEY = /^mp_[A-Za-z0-9_.-]{1,80}$/;
+const WAYPOINT_BYTES = 64 * 1024;
+const WAYPOINT_FILES = 20;
 
 /**
  * A signed request from the PC: header X-MCWeb-Host "<ms>.<signature>" over "<kind>\n<ms>\n<body>".
