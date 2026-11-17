@@ -126,6 +126,8 @@ globalThis.LauncherSequel = (lx) => {
   // ---- items ----
   const rewardLabel = (r) => (r.who === "any" ? "Everyone who gives tribute" : r.who === "share" ? `Gave ${pct(r.min)} or more`
     : r.who === "rising" ? "Rising Star"
+    : r.who === "crew" ? `Best crew (gave ${pct(r.min ?? 0.05)}+ for it)`
+    : r.who === "mentor" ? "Mentors (the Rising Star's crew)"
     : r.andAbove && r.rank > 1 ? `Top ${r.rank}` : `${ordinal(r.rank)} place`);
   const viewer = () => (core.data?.me || core.boot?.me)?.name || null;
   /** A reward that is armor or a tool, while reward gear is on: what its tooltip needs (named after the viewer, its effects). */
@@ -134,8 +136,8 @@ globalThis.LauncherSequel = (lx) => {
     const kind = rg?.enabled ? SC.gearKind(it.id) : null;
     return kind ? { player: viewer(), name: rg.name, lockName: !!rg.lockName, worn: SC.gearWorn(kind), effects: rg.effects?.[kind] || [] } : null;
   };
-  const APPLY_LORE = "Put on with !apply by an anvil (book in off hand)";
-  // (a reward book with a reward-only level goes on with !apply: the game's book carries this lore line)
+  const APPLY_LORE = "Put on with /apply by an anvil (book in off hand)";
+  // (a reward book with a reward-only level goes on with /apply: the game's book carries this lore line)
   const applyLore = (config, it) => (/(^|:)enchanted_book$/.test(it.id || "") && SC.exclusiveIn(it.enchants, config.locked.exclusiveLevels).length ? [APPLY_LORE] : null);
   const rewardsPanel = (tier, config) => M.panel("Rewards", tier.rewards.map((r) => M.row(rewardLabel(r), r.items.map((it) => M.slot(it, { lore: `Tribute of ${tier.name}`, after: applyLore(config, it), gear: gearOf(config, it) })))));
   /** The reward-only levels in words: ["Sharpness V", ...] and the normal top levels one below. */
@@ -214,7 +216,7 @@ globalThis.LauncherSequel = (lx) => {
         h("div.lx-rows", null, ...top.map((p) => h("div.ls-friend-row.sq-top", null, lx.profileLink(p.name, face(p.name, 30)),
           h("div.ls-grow.ls-ell", null, person(m, p.name)), h("b.sq-share", { text: pct(p.share) })))));
     } else if (m.cur) {
-      body.append(lx.emptyState("users", "No tribute yet this tier", "Bring the items to the altar and type !tribute."));
+      body.append(lx.emptyState("users", "No tribute yet this tier", "Bring the items to the altar and type /tribute."));
     }
     return box;
   }
@@ -249,15 +251,15 @@ globalThis.LauncherSequel = (lx) => {
     const smithTiers = tiers.filter((t) => t.smiths);
     const ev = config.events || {};
 
-    // The altar and !tribute
+    // The altar and /tribute
     const cap = config.cap;
     const capAt = (k) => Math.min(1, Math.max(cap.floor, cap.factor / Math.max(k, cap.minActive)));
     const examples = [...new Set([cap.minActive, 6, 12].filter((k) => k >= cap.minActive))].sort((a, b) => a - b);
     const eq = Object.entries(config.blockEquivalents || {});
     const range = config.altar?.range;
-    group("altar", "trophy", "The altar and !tribute", [
-      li("The altar stands at the centre of the world. Stand ", range ? `within ${plural(range, "block")} of it` : "at it", " and type ", cmd("!tribute"), " to give everything you carry that the tier still needs, or ",
-        cmd("!tribute <item> [count]"), " for just one thing."),
+    group("altar", "trophy", "The altar and /tribute", [
+      li("The altar stands at the centre of the world. Stand ", range ? `within ${plural(range, "block")} of it` : "at it", " and type ", cmd("/tribute"), " to give everything you carry that the tier still needs, or ",
+        cmd("/tribute <item> [count]"), " for just one thing."),
       li("Only plain items count: not damaged, enchanted or renamed. Items inside shulker boxes, bundles or other containers don't count, so take them out first."),
       eq.length ? li(`Blocks count as their items: ${eq.map(([block, [item, k]]) => `${nameOf(block)} = ${k} × ${nameOf(item)}`).join(", ")}.`) : null,
       li(`Each tier, one player can give at most ${pct(cap.floor)} or ${pct(cap.factor)} ÷ the active players, whichever is more. Active means seen in the last ${plural(cap.activeDays, "day")}, counting at least ${cap.minActive}.`),
@@ -265,7 +267,7 @@ globalThis.LauncherSequel = (lx) => {
       cap.daily ? li(`You can give at most ${pct(cap.daily)} of a tier a day, so a full share takes more than one day. The day turns at midnight, server time.`) : null,
       cap.line ? li(`One player can give at most ${pct(cap.line)} of each tribute item, so every item has room for others.`) : null,
       config.quotaMultiplier !== 1 ? li(`Every tier's tribute is scaled ×${+Number(config.quotaMultiplier).toFixed(2)} right now (the amounts on this page already include it).`) : null,
-      li(cmd("!tribute status"), " shows what's still needed and your share; ", cmd("!tribute top"), " shows who gave the most."),
+      li(cmd("/tribute status"), " shows what's still needed and your share; ", cmd("/tribute top"), " shows who gave the most."),
     ]);
 
     // Shares and rewards
@@ -278,8 +280,10 @@ globalThis.LauncherSequel = (lx) => {
         h("li", null, h("b", { text: "Everyone who gives tribute" }), ": anyone who gave that tier anything."),
         shareMins.length ? h("li", null, h("b", { text: "Gave X% or more" }), `: your share was at least that much (${andList(shareMins.map(pct))} here).`) : null,
         ranked ? h("li", null, h("b", { text: "1st place, Top N" }), ": your place on that tier's leaderboard (Top N is that place or better). Players who gave their full share tie, and whoever got there first wins.") : null,
-        tiers.some((t) => t.rewards.some((r) => r.who === "rising")) ? h("li", null, h("b", { text: "Rising Star" }), ": the best giver outside that tier's top 3 who has never been in a top 3 before.") : null)),
-      li("Rewards that can't be handed to you right away (you're offline, say) wait in your unclaimed box: type ", cmd("!claim"), " to collect them. You're reminded when you join."),
+        tiers.some((t) => t.rewards.some((r) => r.who === "rising")) ? h("li", null, h("b", { text: "Rising Star" }), ": the best giver outside that tier's top 3 who has never been in a top 3 before.") : null,
+        tiers.some((t) => t.rewards.some((r) => r.who === "crew")) ? h("li", null, h("b", { text: "Best crew" }), ": everyone who gave enough of that tier for the crew whose members gave the most to it.") : null,
+        tiers.some((t) => t.rewards.some((r) => r.who === "mentor")) ? h("li", null, h("b", { text: "Mentors" }), ": the Rising Star's crewmates who gave for that crew too. Bring new players into your crew and help them climb.") : null)),
+      li("Rewards that can't be handed to you right away (you're offline, say) wait in your unclaimed box: type ", cmd("/claim"), " to collect them. You're reminded when you join."),
       li("Rewards are yours to keep: they never run out or get taken back."),
     ]);
 
@@ -321,22 +325,22 @@ globalThis.LauncherSequel = (lx) => {
         return li(h("b", { text: groupLabel(config, g) }), many ? h("span.ls-sub", { text: ` (${groupItems(config, g)})` }) : null,
           opens && smith ? `: Smiths can forge it once ${smith} is done; everyone can craft it after ${opens}.`
             : opens ? `: nobody can craft it until ${opens} is done, then everyone can.`
-              : smith ? ": only Smiths can make it, with !forge. It can't be crafted." : ": can't be crafted this season.");
+              : smith ? ": only Smiths can make it, with /forge. It can't be crafted." : ": can't be crafted this season.");
       }),
       roItems.length ? li(h("b", { text: "Reward-only" }), `: ${roItems.map(nameOf).join(", ")}. ${roItems.length === 1 ? "It doesn't" : "They don't"} turn up in loot or trades${roItems.includes("minecraft:elytra") ? " (even the End ship's elytra is gone)" : ""}: only as tier rewards.`) : null,
       roEnchants.length ? li(h("b", { text: "Reward-only enchantments" }), `: ${roEnchants.join(", ")}. The enchanting table, villagers and loot never offer ${roEnchants.length === 1 ? "it" : "them"}: books come only as tier rewards.`) : null,
       ex.length ? li(h("b", { text: "Reward-only levels" }), `: ${ex.map((e) => e.top).join(", ")} and up only come as rewards. The enchanting table, villagers, loot and anvils stop one level lower${ex.some((e) => e.below) ? ` (${andList(ex.filter((e) => e.below).map((e) => e.below))})` : ""}, and an item that has one without being a reward is lowered to the level below.`) : null,
-      ex.length ? li("A reward book with one of those levels goes on with ", cmd("!apply"), ": stand by an anvil with the item in your main hand and the book in your off hand. The server checks the item can take the enchantments and nothing conflicts, then takes the book. An anvil would lower them, so don't use one. Each player can !apply each enchantment once, so a spare book is one to trade.") : null,
+      ex.length ? li("A reward book with one of those levels goes on with ", cmd("/apply"), ": stand by an anvil with the item in your main hand and the book in your off hand. The server checks the item can take the enchantments and nothing conflicts, then takes the book. An anvil would lower them, so don't use one. Each player can /apply each enchantment once, so a spare book is one to trade.") : null,
     ]);
 
-    // Smiths and !forge
+    // Smiths and /forge
     if (smithTiers.length) {
       const forged = [...new Set(smithTiers.map((t) => t.smiths.group))].map((g) => groupLabel(config, g));
-      group("smiths", "tool", "Smiths and !forge", [
+      group("smiths", "tool", "Smiths and /forge", [
         ...smithTiers.map((t) => li(`When ${t.name} is done, its top ${t.smiths.count} contributor${t.smiths.count === 1 ? "" : "s"} who aren't Smiths yet become Smiths.`)),
         li(`There are never more than ${config.smithsMax ?? 5} Smiths.`),
-        li(`Smiths can make ${andList(forged)}, which nobody else can. Stand near a smithing table: `, cmd("!forge list"), " shows what you can make, ", cmd("!forge <item>"), " makes it from the materials its recipe takes."),
-        li("Everything made with !forge carries a \"Forged by: <name>\" lore line."),
+        li(`Smiths can make ${andList(forged)}, which nobody else can. Stand near a smithing table: `, cmd("/forge list"), " shows what you can make, ", cmd("/forge <item>"), " makes it from the materials its recipe takes."),
+        li("Everything made with /forge carries a \"Forged by: <name>\" lore line."),
         li("A netherite upgrade changes the diamond piece you hold in place, so its enchantments, damage, trims and lore carry over. Reward gear keeps its owner's name and effects as the netherite item."),
         li("Everyone else gets that gear by trading with a Smith."),
       ]);
@@ -362,25 +366,26 @@ globalThis.LauncherSequel = (lx) => {
     // Random events
     const types = Object.entries(ev.types || {});
     if (ev.enabled && types.length) group("events", "alert", "Random events", [
-      li(`Events only happen while ${ev.minOnline ?? 1}+ players are online, one at a time. Each is announced in chat with where it is and how long it lasts; `, cmd("!event"), " shows the one that's on."),
+      li(`Events only happen while ${ev.minOnline ?? 1}+ players are online, one at a time. Each is announced in chat with where it is and how long it lasts; `, cmd("/event"), " shows the one that's on."),
       ...types.map(([id, t]) => li(h("b", { text: t.name }), `. ${EVENT_WHAT[id] ? `${EVENT_WHAT[id]} ` : ""}${t.everyHours ? `About every ${hours(t.everyHours)}, ` : ""}lasts ${t.minutes} min${t.holdSeconds ? `; hold it ${secs(t.holdSeconds)} in total` : ""}.`)),
       li("The timing is random (from half to one and a half times the usual gap), so nobody can tell when the next one comes."),
     ]);
 
     // Commands
     group("commands", "hash", "Commands", [
-      ["!tribute", "give everything you carry that the altar needs (stand at the altar)"],
-      ["!tribute <item> [count]", "give just that, e.g. !tribute iron_ingot 64"],
-      ["!tribute status", "what this tier needs, and your share"],
-      ["!tribute top", "who gave the most"],
-      ["!tribute help", "these commands in the game"],
-      ["!claim", "collect rewards waiting for you"],
-      smithTiers.length ? ["!forge list", "what you may make at a smithing table"] : null,
-      smithTiers.length ? ["!forge <item>", "make it, near a smithing table"] : null,
-      ex.length ? ["!apply", "put a reward book on the item in your main hand (book in off hand, by an anvil; each enchantment once)"] : null,
-      ["!trade <player>", "a safe trade: you both hold what you give, then both type !trade yes and the server swaps them"],
-      ev.enabled ? ["!event", "the event that's on, and where"] : null,
-      ["!feedback <text>", "tell the owner something (also the Feedback tab here)"],
+      ["/tribute", "give everything you carry that the altar needs (stand at the altar)"],
+      ["/tribute <item> [count]", "give just that, e.g. /tribute iron_ingot 64"],
+      ["/tribute status", "what this tier needs, and your share"],
+      ["/tribute top", "who gave the most"],
+      ["/tribute help", "these commands in the game"],
+      ["/claim", "collect rewards waiting for you"],
+      smithTiers.length ? ["/forge list", "what you may make at a smithing table"] : null,
+      smithTiers.length ? ["/forge <item>", "make it, near a smithing table"] : null,
+      ex.length ? ["/apply", "put a reward book on the item in your main hand (book in off hand, by an anvil; each enchantment once)"] : null,
+      ["/trade <player>", "a safe trade: you both hold what you give, then both type /trade yes and the server swaps them"],
+      ["/crew", "your crew; /crew create <TAG>, /crew invite <player>, /crew join <TAG>, /crew leave, /crew list, /crew help"],
+      ev.enabled ? ["/event", "the event that's on, and where"] : null,
+      ["/feedback <text>", "tell the owner something (also the Feedback tab here)"],
     ].filter(Boolean).map(([c, what]) => li(cmd(c), ` ${what}`)));
 
     const all = groups.every((g) => infoOpen.has(g.id));
@@ -664,28 +669,29 @@ globalThis.LauncherSequel = (lx) => {
       right.append(lx.rise(h("div.lx-card.sq-smiths", null, h("div.lx-card-head", null, h("h3", null, S.icon("tool", 18), "Smiths"), names.length ? lx.countPill(names.length) : null),
         names.length ? h("div.lx-face-grid", null, ...names.map((name) => lx.profileLink(name, h("div.lx-face", null, face(name, 40), h("span.ls-ell", { text: name })))))
           : lx.emptyState("tool", "No Smiths yet", smithTiers.map((t) => `The top ${t.smiths.count} of ${t.name}`).join(", then ") + " become Smiths."),
-        h("p.ls-sub.sq-smith-note", { text: "Only Smiths can forge these, near a smithing table (!forge list, !forge <item>). Everyone else has to trade with one." }),
+        h("p.ls-sub.sq-smith-note", { text: "Only Smiths can forge these, near a smithing table (/forge list, /forge <item>). Everyone else has to trade with one." }),
         forged.length ? M.panel("Smiths forge", M.slots(forged.map((id) => M.slot({ id })))) : null), 2));
     }
 
     // How it works, short.
     const blocks = Object.keys(config.blockEquivalents).length;
     const steps = [
-      ["Bring the tier's items to the altar at the middle of the world and type !tribute. Only plain items count: nothing enchanted, damaged or renamed. !tribute status shows what's still needed, !tribute top who has given most."],
+      ["Bring the tier's items to the altar at the middle of the world and type /tribute. Only plain items count: nothing enchanted, damaged or renamed. /tribute status shows what's still needed, /tribute top who has given most."],
       blocks ? ["A block counts as its items: a block of iron is 9 iron ingots."] : null,
       [`One player can give at most ${pct(config.cap.floor)} of a tier (more when few are playing)${config.cap.daily ? `, ${pct(config.cap.daily)} a day` : ""}${config.cap.line ? ` and ${pct(config.cap.line)} of each item` : ""}, so it takes a team.`],
-      [`When everything is in, the border grows${config.border.expandSeconds ? ` over ${config.border.expandSeconds} seconds` : ""}, everyone gets the tier's boost, and rewards go out by how much you gave. Offline? They wait for you: !claim.`],
+      [`When everything is in, the border grows${config.border.expandSeconds ? ` over ${config.border.expandSeconds} seconds` : ""}, everyone gets the tier's boost, and rewards go out by how much you gave. Offline? They wait for you: /claim.`],
       // (a long list of reward-only levels is cut short here: Detailed information has all of them)
       config.locked.rewardOnly.length || exclusiveWords(config).length ? (() => {
         const ex = exclusiveWords(config).map((e) => `${e.top} and up`);
         const long = ex.length > 4;
         const items = [...config.locked.rewardOnly.map((id) => M.itemName({ id: id.includes(":") ? id : `minecraft:${id}` })), ...(long ? [] : ex)];
-        return [`Some things only come as rewards: ${andList(items)}${long ? `${items.length ? ", plus" : ""} the top enchantment levels (${ex.slice(0, 3).join(", ")} and ${ex.length - 3} more, all under Detailed information)` : ""}.${ex.length ? " Reward books with those levels go on with !apply by an anvil." : ""}`];
+        return [`Some things only come as rewards: ${andList(items)}${long ? `${items.length ? ", plus" : ""} the top enchantment levels (${ex.slice(0, 3).join(", ")} and ${ex.length - 3} more, all under Detailed information)` : ""}.${ex.length ? " Reward books with those levels go on with /apply by an anvil." : ""}`];
       })() : null,
-      smithTiers.length ? ["Smiths forge the locked gear near a smithing table: !forge list shows what you can make, !forge <item> makes it."] : null,
-      config.events.enabled ? ["Now and then an event starts somewhere in the world (it's announced with where and how long): !event shows the one that's on."] : null,
-      ["Trade safely with !trade <player>: you both hold what you give, both type !trade yes, and the server swaps them at once."],
-      ["Got an idea or a problem? Type !feedback <text> in game, or use the Feedback tab here."],
+      smithTiers.length ? ["Smiths forge the locked gear near a smithing table: /forge list shows what you can make, /forge <item> makes it."] : null,
+      config.events.enabled ? ["Now and then an event starts somewhere in the world (it's announced with where and how long): /event shows the one that's on."] : null,
+      ["Trade safely with /trade <player>: you both hold what you give, both type /trade yes, and the server swaps them at once."],
+      ["Band together in a crew of up to 6 (/crew create <TAG>, a 1 to 5 letter tag shown in chat). What you give counts for your crew too: the crew that gives the most to a tier wins the Best Crew reward, and the Rising Star's crewmates get a Mentor reward. Crews can still fight each other: PvP stays on."],
+      ["Got an idea or a problem? Type /feedback <text> in game, or use the Feedback tab here."],
     ].filter(Boolean);
     right.append(lx.rise(h("div.lx-card.sq-how", null, h("h3", null, S.icon("hand", 18), "How it works"), h("ol.sq-steps", null, ...steps.map(([text]) => h("li", { text })))), 3));
 
@@ -885,10 +891,10 @@ globalThis.LauncherSequel = (lx) => {
       const quota = h("div.sq-rows", null, ...tier.quota.map((q, k) => h("div.sq-row", null, tidy(itemId(q, "item"), q, "item"), num(q, "count", { min: 1, max: 1000000, "aria-label": "Count", title: "How many" }),
         x("Remove this tribute item", () => tier.quota.splice(k, 1)))), h("div", null, add("Add a tribute item", () => tier.quota.push({ item: "", count: 64 }))));
       const rewards = h("div.sq-rewards", null, ...tier.rewards.map((r, k) => {
-        const setWho = (who) => { r.who = who; delete r.min; delete r.rank; delete r.andAbove; if (who === "share") r.min = 0.05; if (who === "top") r.rank = 1; repaint(); };
+        const setWho = (who) => { r.who = who; delete r.min; delete r.rank; delete r.andAbove; if (who === "share" || who === "crew") r.min = 0.05; if (who === "top") r.rank = 1; repaint(); };
         return h("div.sq-reward", null, h("div.sq-reward-head", null,
-          select([["any", "Everyone who gives tribute"], ["share", "Gave at least…"], ["top", "Placed…"], ["rising", "Rising Star (best newcomer)"]], r.who, setWho, "Who gets it"),
-          r.who === "share" ? h("label.sq-inline", null, number(() => (r.min == null ? null : +(r.min * 100).toFixed(3)), (v) => { r.min = v === null ? null : v / 100; }, { min: 0.1, max: 100, step: 0.5, "aria-label": "Smallest share, percent" }), h("span.ls-sub", { text: "% of the tribute" })) : null,
+          select([["any", "Everyone who gives tribute"], ["share", "Gave at least…"], ["top", "Placed…"], ["rising", "Rising Star (best newcomer)"], ["crew", "Best crew"], ["mentor", "Mentors (Rising Star's crew)"]], r.who, setWho, "Who gets it"),
+          r.who === "share" || r.who === "crew" ? h("label.sq-inline", null, number(() => (r.min == null ? null : +(r.min * 100).toFixed(3)), (v) => { r.min = v === null ? null : v / 100; }, { min: 0.1, max: 100, step: 0.5, "aria-label": "Smallest share, percent" }), h("span.ls-sub", { text: "% of the tribute" })) : null,
           r.who === "top" ? [h("label.sq-inline", null, h("span.ls-sub", { text: "rank" }), num(r, "rank", { min: 1, max: 50, "aria-label": "Rank" })),
             check("and everyone above", () => r.andAbove, (on) => { if (on) r.andAbove = true; else delete r.andAbove; })] : null,
           h("span.ls-grow"), x("Remove this reward", () => tier.rewards.splice(k, 1))),
@@ -1041,7 +1047,7 @@ globalThis.LauncherSequel = (lx) => {
             fld("Daily limit", number(() => (c.cap.daily == null ? null : +(c.cap.daily * 100).toFixed(2)), (v) => { if (v === null) delete c.cap.daily; else c.cap.daily = v / 100; touch(); }, { min: 1, max: 100, step: 0.5, placeholder: "none" }), "Percent of a tier one player may give a day. Empty = no limit."),
             fld("Per-item limit", number(() => (c.cap.line == null ? null : +(c.cap.line * 100).toFixed(2)), (v) => { if (v === null) delete c.cap.line; else c.cap.line = v / 100; touch(); }, { min: 1, max: 100, step: 5, placeholder: "none" }), "Percent of each tribute item one player may give. Empty = no limit."),
             fld("Most Smiths ever", num(c, "smithsMax", { min: 0, max: 100, placeholder: "5" }, true), "Leave empty for the server's own (5)."),
-            fld("Altar range", num(c.altar, "range", { min: 1, max: 64 }), "Blocks from the altar !tribute works in.")),
+            fld("Altar range", num(c.altar, "range", { min: 1, max: 64 }), "Blocks from the altar /tribute works in.")),
           capNote,
           h("div.ls-sect.sq-ed-sect", { text: "Blocks that count as items" }),
           h("div.sq-rows", null, ...eqRows.map((r) => r.el()), h("div", null, add("Add a block", () => { c.blockEquivalents[""] = ["", 9]; })))),
@@ -1066,7 +1072,7 @@ globalThis.LauncherSequel = (lx) => {
           h("div.sq-rows", null, ...ro.map((_, k) => h("div.sq-row", null, h("input.ls-input", { value: ro[k], list: "sq-items", placeholder: "minecraft:elytra, or an enchantment: mending", maxLength: 121, spellcheck: false, "aria-label": "Item id or enchantment", oninput: (e) => { ro[k] = e.target.value.trim(); touch(); } }),
             x("Remove this entry", () => ro.splice(k, 1)))), h("div", null, add("Add an entry", () => ro.push("")))),
           h("div.ls-sect.sq-ed-sect", { text: "Exclusive enchantment levels" }),
-          h("p.ls-sub.sq-ex-note", { text: "This level and higher only come as rewards: the normal top level becomes one lower (enchanting table, villagers, loot, anvils), and reward books with these levels go on with !apply." }),
+          h("p.ls-sub.sq-ex-note", { text: "This level and higher only come as rewards: the normal top level becomes one lower (enchanting table, villagers, loot, anvils), and reward books with these levels go on with /apply." }),
           h("div.sq-rows", null, ...exEls, h("div", null, add("Add an enchantment", () => { exRows.push({ id: "", level: 5 }); writeEx(); })))),
         gearGroup,
         lx.group("Buffs", "The shared boosts a tier can give everyone when it is done. 0 minutes is a one-off (a pulse, a loot cache).",

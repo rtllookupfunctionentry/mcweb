@@ -10,7 +10,7 @@
   const ID_RE = /^[a-z0-9_]{1,24}$/;
   const ENCHANT_RE = /^(?:[a-z0-9_.-]{1,40}:)?[a-z0-9_]{1,40}$/;
   const PLAYER_RE = /^[A-Za-z0-9_]{3,16}$/;
-  const WHO = ["any", "share", "top", "rising"];
+  const WHO = ["any", "share", "top", "rising", "crew", "mentor"];
   const LIMITS = {
     tiers: 24, quota: 16, rewards: 16, items: 12, enchants: 12, groups: 16, groupItems: 64, rewardOnly: 64,
     buffs: 32, eventTypes: 16, loot: 24, equivalents: 64, gearEffects: 4, exclusive: 32,
@@ -281,12 +281,12 @@
       tier.rewards = list(t.rewards, `${where}, rewards`, "rewards", 0, LIMITS.rewards).map((r, j) => {
         const at = `${where}, ${ordinal(j + 1)} reward`;
         const row = known(r, at);
-        const one = { who: WHO.includes(row.who) ? row.who : (bad(at, "who gets it must be everyone (any), a share (share), a rank (top) or the Rising Star (rising)"), "any") };
+        const one = { who: WHO.includes(row.who) ? row.who : (bad(at, "who gets it must be everyone (any), a share (share), a rank (top), the Rising Star (rising), the best crew (crew) or mentors (mentor)"), "any") };
         if (one.who === "share") {
           one.min = num(row.min, at, "The smallest share", 0.001, 1, false);
-        } else if (one.who === "rising") {
+        } else if (one.who === "rising" || one.who === "crew") {
           if (row.min !== undefined) one.min = num(row.min, at, "The smallest share", 0.001, 1, false);
-        } else if (row.min !== undefined) bad(at, "only a share or Rising Star reward has a smallest share");
+        } else if (row.min !== undefined) bad(at, "only a share, Rising Star or best crew reward has a smallest share");
         if (one.who === "top") {
           one.rank = num(row.rank, at, "The rank", 1, 50, true);
           if (row.andAbove !== undefined && bool(row.andAbove, at, "\"and above\"")) one.andAbove = true;
