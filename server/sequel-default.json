@@ -13,7 +13,7 @@
     "range": 50
   },
   "cap": {
-    "floor": 0.2,
+    "floor": 0.3,
     "factor": 1.2,
     "activeDays": 3,
     "minActive": 3
