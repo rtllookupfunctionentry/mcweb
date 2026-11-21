@@ -34,9 +34,11 @@ function loadScript(src) {
 	});
 }
 
-// Speed: at most about 1080p worth of pixels, and never more than 1 per CSS pixel
-// (on a high-DPI Chromebook screen the browser scales the picture up; 1.25 until build 3).
-const pixelRatio = Math.max(0.5, Math.min(devicePixelRatio || 1, 1, Math.sqrt((1920 * 1080) / Math.max(1, innerWidth * innerHeight))));
+// At most about 1080p worth of pixels, else the screen's own (at most 2). Build 3
+// used 1 per CSS pixel: on a high-DPI Chromebook the browser stretched the
+// picture and the HUD text went blocky. The 3D is drawn at the game's render
+// scale (default 0.2) either way, so this mostly sharpens the HUD.
+const pixelRatio = Math.max(0.5, Math.min(devicePixelRatio || 1, 2, Math.sqrt((1920 * 1080) / Math.max(1, innerWidth * innerHeight))));
 
 // The game's name for this player (MCWebPeak.jslib reads it): the account's display name.
 self.mcwebPlayerName = String(host?.account?.shown || host?.account?.name || "");

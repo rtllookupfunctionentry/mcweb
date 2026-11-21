@@ -33,7 +33,7 @@ import path from "node:path";
 const STEPS = ["stage", "export", "maps", "patch", "build", "pack"];
 const GAME_VERSION = "26542162"; // Steam build the edits were written against (version.txt: 3.1.0, 55f91cd1d)
 // The newest build in patch-notes.json that needs a new game file.
-const GAME_FILE_BUILD = 3;
+const GAME_FILE_BUILD = 4;
 const UNITY_VERSIONS = ["6000.3.15f1", "6000.3.21f1"];
 
 const args = process.argv.slice(2);

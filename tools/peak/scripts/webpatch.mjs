@@ -279,8 +279,31 @@ export const TEXTURE_MAX = 1024;
 // is ~2000 textures more; at 2048 Unity's build of it runs past this PC's
 // memory, and the browser holds them all at once.
 export const MAP_TEXTURE_MAX = 512;
+// Sprite sheets are never made smaller (build 4). AssetRipper writes each
+// sprite as its own Sprite asset (Assets/**/Sprite/*.asset) whose rect is in
+// the sheet's pixels; a smaller sheet makes it cut the wrong spot (build 3:
+// key icons showed other keys, the backpack wheel's wedges came out small).
+export function spriteSheetGuids(assets) {
+	const guids = new Set();
+	const walk = (dir) => {
+		for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+			if (!e.isDirectory()) continue;
+			const p = path.join(dir, e.name);
+			if (e.name === "Sprite") {
+				for (const f of fs.readdirSync(p)) {
+					if (!f.endsWith(".asset")) continue;
+					const m = /\n    texture: \{fileID: \d+, guid: (\w+)/.exec(fs.readFileSync(path.join(p, f), "utf8"));
+					if (m) guids.add(m[1]);
+				}
+			} else walk(p);
+		}
+	};
+	walk(assets);
+	return guids;
+}
 function webTextures(root, crunch) {
 	const maps = path.join(root, "Assets", "Maps") + path.sep;
+	const sheets = spriteSheetGuids(path.join(root, "Assets"));
 	let n = 0;
 	const walk = (dir) => {
 		for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -293,7 +316,9 @@ function webTextures(root, crunch) {
 			const lf = crlf ? src.replace(/\r\n/g, "\n") : src;
 			const block = /\n  platformSettings:\n  - serializedVersion: (\d+)\n    buildTarget: DefaultTexturePlatform\n((?:    .*\n)+)/.exec(lf);
 			if (!block) continue;
-			const size = Math.min(Number(/    maxTextureSize: (\d+)/.exec(block[2])?.[1] || 2048), p.startsWith(maps) ? MAP_TEXTURE_MAX : TEXTURE_MAX);
+			const own = Number(/    maxTextureSize: (\d+)/.exec(block[2])?.[1] || 2048);
+			const sheet = sheets.has(/\nguid: (\w+)/.exec(lf)?.[1]);
+			const size = sheet ? own : Math.min(own, p.startsWith(maps) ? MAP_TEXTURE_MAX : TEXTURE_MAX);
 			const normal = /\n  textureType: 1\n/.test(lf);
 			const shape2d = /\n  textureShape: 1\n/.test(lf);
 			const web = block[2]

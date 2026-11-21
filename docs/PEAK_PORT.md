@@ -184,3 +184,27 @@ scripts are compiled (~0.8 GB) or the map scene can tip the build over.
 
 Game file `Peak_3.peakgame` (403,891,338 bytes, SHA-256 cb444970…df72) in
 Drive; Peak_2 kept as the one version behind.
+
+## Build 4 (2026-11-20): UI fix
+
+Build 3's smaller textures broke the UI: key icons showed other keys, the
+backpack wheel's wedges came out small. AssetRipper writes every sprite as its
+own Sprite asset (`Assets/**/Sprite/*.asset`) with its rect in the sheet's
+pixels, so a sheet imported smaller makes each sprite cut the wrong spot. The
+map's copies (Assets/Maps, cap 512) were the ones the UI uses: 47 sheets were
+over 512 (8 were already over build 2's 1024).
+
+- webpatch `spriteSheetGuids` + MCWebBuild.Optimize: textures any Sprite asset
+  points into keep their own max size (2048); every other texture keeps the
+  build 3 caps.
+- Play page pixel ratio: the screen's own again (at most 2, still at most about
+  1080p worth of pixels). At 1 per CSS pixel the browser stretched the picture
+  on high-DPI screens and the HUD text went blocky. The HUD (GUIManager) is a
+  Screen Space - Overlay canvas, so the render scale (Low = 0.2) never touched
+  it; the 3D is still drawn at the render scale.
+
+Peak_4.peakgame: 407,673,630 bytes, sha256
+7791b7fe6719c043238db725805a54f3c367d73c5b29295d71ffb1022602af29 (in Drive).
+Deployed mcweb 95fb5bb0, backuplauncher 23e957ae. Checked locally (muted):
+title menu signs, hotbar key glyphs 1-4 read right. Not checked: the backpack
+wheel itself, the rope prompts from the report.

@@ -65,6 +65,16 @@ public static class MCWebBuild
 	{
 		int max = int.Parse(Arg("-mcwebMaxTexture", "1024"));
 		int mapMax = int.Parse(Arg("-mcwebMaxMapTexture", "512")); // Assets/Maps (webpatch MAP_TEXTURE_MAX)
+		// Sprite sheets keep their size (webpatch spriteSheetGuids): the Sprite
+		// assets' rects are in the sheet's pixels.
+		var sheets = new System.Collections.Generic.HashSet<string>();
+		var texRef = new System.Text.RegularExpressions.Regex(@"\n    texture: \{fileID: \d+, guid: (\w+)");
+		foreach (string dir in Directory.GetDirectories("Assets", "Sprite", SearchOption.AllDirectories))
+			foreach (string file in Directory.GetFiles(dir, "*.asset"))
+			{
+				var m = texRef.Match(File.ReadAllText(file));
+				if (m.Success) sheets.Add(m.Groups[1].Value);
+			}
 		AssetDatabase.StartAssetEditing();
 		try
 		{
@@ -74,7 +84,7 @@ public static class MCWebBuild
 				if (!(AssetImporter.GetAtPath(path) is TextureImporter importer)) continue;
 				TextureImporterPlatformSettings web = importer.GetPlatformTextureSettings("WebGL");
 				bool crunch = Arg("-mcwebCrunch", "0") == "1" && importer.textureShape == TextureImporterShape.Texture2D;
-				int size = Math.Min(importer.maxTextureSize, path.StartsWith("Assets/Maps/") ? mapMax : max);
+				int size = sheets.Contains(guid) ? importer.maxTextureSize : Math.Min(importer.maxTextureSize, path.StartsWith("Assets/Maps/") ? mapMax : max);
 				int quality = importer.textureType == TextureImporterType.NormalMap ? 70 : 80;
 				if (web.overridden && web.maxTextureSize == size && web.crunchedCompression == crunch && web.compressionQuality == quality) continue;
 				web.overridden = true;
