@@ -329,7 +329,7 @@ const displayOnly = (t) => DISPLAY_ONLY.has(t) || LEFT_OUT.has(t) ||/^(CreateSou
 // FilterOutBloon; FilterBloonIfDamageType; FilterFrozenBloons; FilterGlueLevel;
 // FilterAllExceptTarget; FilterMutatedTarget; FilterOfftrack; FilterWithChance)
 function bloonFilter(f, list, unsupported) {
-	const r = { ifNoTarget: null, fov: null, camo: true, moab: 0, tagsIn: null, tagsOut: null, tagsOutOff: null, ids: null, cantHit: 0, notFrozen: false, glue: 0, onlyTarget: false, mutated: null, mutatedInverse: false, chance: 1, none: false };
+	const r = { ifNoTarget: null, fov: null, camo: true, moab: 0, tagsIn: null, tagsOut: null, tagF: null, tagsOutOff: null, ids: null, cantHit: 0, notFrozen: false, glue: 0, onlyTarget: false, mutated: null, mutatedInverse: false, chance: 1, none: false };
 	for (const x of f.list(list)) {
 		switch (x.$) {
 			// FilterInvisibleSubIntel: camo stays hidden unless the sub has intel (not in)
@@ -337,8 +337,11 @@ function bloonFilter(f, list, unsupported) {
 			case "FilterAllModel": r.none = true; break;
 			case "FilterOnlyCamoInModel": (r.tagsIn ||= []).push("Camo"); break;
 			case "FilterMoabModel": r.moab = x.flip ? -1 : 1; break; // 1: only non-MOAB; -1: only MOABs
-			case "FilterWithTagModel": if (x.inclusive) (r.tagsIn ||= []).push(x.tag); else (r.tagsOut ||= []).push(x.tag); break;
-			case "FilterWithTagsModel": for (const t of f.get(x.tags) || []) (x.inclusive ? (r.tagsIn ||= []) : (r.tagsOut ||= [])).push(t); break;
+			// FilterWithTag(s).FilterBloon: "has" = the bloon has one of the tags (FilterWithTag's flags
+			// instead: a MOAB / camo / fortified / regrow bloon); inclusive false lets only those
+			// through, inclusive true only the rest (Camo Trap: camo only; Psi: no ceramics or MOABs)
+			case "FilterWithTagModel": (r.tagF ||= []).push({ tags: [x.tag], only: !x.inclusive, moab: !!x.moabTag, camo: !!x.camoTag, fort: !!x.fortifiedTag, grow: !!x.growTag }); break;
+			case "FilterWithTagsModel": (r.tagF ||= []).push({ tags: f.get(x.tags) || [], only: !x.inclusive, moab: false, camo: false, fort: false, grow: false }); break;
 			// disableWhenSupportMutatorIDs: gone on a tower with one of those supports (SupportRemoveFilterOutTag: MIB)
 			case "FilterOutTagModel": { const off = f.get(x.disableWhenSupportMutatorIDs); if (Array.isArray(off) && off.length) (r.tagsOutOff ||= []).push({ tag: x.tag, ids: off }); else (r.tagsOut ||= []).push(x.tag); break; }
 			case "FilterOutBloonModel": (r.ids ||= []).push(x.bloonId); break;
@@ -398,6 +401,8 @@ function emissionKind(f, em, unsupported, F) {
 		// RandomTargetSpread: one at a random point within `spread` of the target
 		case "RandomTargetSpreadModel": return { k: "spread", spread: em.spread };
 		case "SingleEmissionModel": return { k: "single" };
+		// GrappleEmission (MOAB Takedown): one hook a target
+		case "GrappleEmissionModel": return { k: "single" };
 		// WererabbitEmission: its blast where the bloon it leapt at is
 		case "WererabbitEmissionModel": return { k: "spread", spread: 0 };
 		case "SingleEmmisionTowardsTargetModel": return { k: "towards", offset: em.offset || 0 };
@@ -496,6 +501,13 @@ function compileTower(f, tm, pack) {
 				case "TravelStraitModel": p.travel = { speed: perFrame(b.speed) }; life(Math.trunc(F(b.lifespan * 60) + 0.5)); break;
 				// TravelCurvy: a TravelStrait that swings maxTurnAngle either side of its first heading,
 				// turnRatePerFrame a frame, for its lifespan
+				// LinearTravel.Process (the grapple hook): straight at its target at speed; within a
+				// step of it (less its radius) it snaps onto it and (forceCollisionOnSnap) hits it
+				// once; gone when the target is (unless dontDestroyOnTargetLoss)
+				case "LinearTravelModel": p.linear = { speed: perFrame(b.speed), snap: !!b.forceCollisionOnSnap, keep: !!b.dontDestroyOnTargetLoss }; life(Math.min(1e7, Math.trunc(F(b.lifespan * 60) + 0.5))); break;
+				// TravelTowardsEmitTower.Process: back to where it was emitted at speed (delayedActivation:
+				// once it has hit), carrying the grappled MOAB with it
+				case "TravelTowardsEmitTowerModel": p.toTower = { speed: perFrame(b.speed), delayed: !!b.delayedActivation, frames: frames(b.lifespan) }; break;
 				case "TravelCurvyModel": p.travel = { speed: perFrame(b.speed) }; life(Math.trunc(F(b.lifespan * 60) + 0.5)); p.curvy = { max: b.maxTurnAngle, step: b.turnRatePerFrame || b.turnRate / 60, frames: Math.trunc(F(b.lifespan * 60) + 0.5) }; break;
 				// AgeModel.set_Lifespan: Math.Round(lifespan * 60); rounds: gone after that many round ends
 				// AgeRandom: a random lifespan between minLifespan and maxLifespan seconds
@@ -718,6 +730,11 @@ function compileTower(f, tm, pack) {
 			else if (x.$ === "SubmergedTargetModel") a.targets.push("Submerge");
 			// TargetTrackOrDefaultAcidPool (Acid Pool): no bloon for its target type -> a point on the track in range
 			else if (x.$ === "TargetTrackOrDefaultAcidPoolModel") a.trackFallback = true;
+			// TargetMoab.GetTargets (MOAB Assassin / Eliminator): the tower's own target type's
+			// visible targets, MOAB-class ones only
+			else if (x.$ === "TargetMoabModel") a.moabOnly = true;
+			// TargetGrapplable.GetTargets: the bloons in range by BloonDanger, highest first (Strong)
+			else if (x.$ === "TargetGrapplableModel") a.grapple = true;
 			else if (x.$ === "CheckTargetsWithoutOffsetsModel") a.noOffsets = true;
 			else if (x.$ === "RandomTargetSpreadModel") a.spread = x.spread;
 			// AttackMinimumRange: nothing closer than minimumRange
@@ -757,6 +774,9 @@ function compileTower(f, tm, pack) {
 				else if (x.$ === "CritMultiplierModel") wd.crit = { damage: x.damage, lower: x.lower, upper: x.upper };
 				// Offset.ProjectilesCreated: each projectile turned by a random -range/2..range/2 + angleOffset
 				else if (x.$ === "OffsetModel") wd.offsetRand = { range: x.range, angle: x.angleOffset || 0 };
+				// Spin (Blade Maelstrom): the weapon's angle turns rotationPerFrame every frame and each
+				// projectile it makes is turned by it (Spin.Process / ProjectilesCreated)
+				else if (x.$ === "SpinModel") wd.spin = x.rotationPerFrame ?? x.rotationPerSecond / 60;
 				else if (x.$ === "FireFromAirUnitModel") wd.fromAir = true;
 				// FireAlternateWeapon: firing sets off weapon weaponId (which waits for it: FireWhenAlternateWeaponIsReady)
 				else if (x.$ === "FireAlternateWeaponModel") wd.fireAlt = x.weaponId;
@@ -813,7 +833,7 @@ function compileTower(f, tm, pack) {
 		for (const x of f.list(b.behaviors)) {
 			switch (x.$) {
 				case "CreateEffectOnAbilityModel": ab.fx = effectOf(x); break;
-				case "ActivateAttackModel": ab.effects.push({ k: "attack", attacks: f.list(x.attacks).map(compileAttack), frames: frames(x.lifespan), oneShot: x.isOneShot, turnOff: x.turnOffExisting, endOnRoundEnd: x.endOnRoundEnd }); break;
+				case "ActivateAttackModel": ab.effects.push({ k: "attack", attacks: f.list(x.attacks).map(compileAttack), frames: frames(x.lifespan), oneShot: x.isOneShot, turnOff: x.turnOffExisting, endOnRoundEnd: x.endOnRoundEnd, cancelNoTarget: !!x.cancelIfNoTargets }); break;
 				case "TurboModel": ab.effects.push({ k: "turbo", mult: x.multiplier, frames: frames(x.lifespan), damage: x.extraDamage || 0 }); break;
 				case "MonkeyFanClubModel": ab.effects.push({ k: "fanClub", frames: frames(x.lifespan), maxTier: x.maxTier, count: x.towerCount, range: x.range, rate: x.reloadModifier, pierce: x.bonusPierce || 0, damage: x.bonusDamage || 0 }); break;
 				case "AbilityDamageAllModel": ab.effects.push({ k: "damageAll", damage: x.damage, tags: f.get(x.tags) || [], inclusive: x.inclusive }); break;

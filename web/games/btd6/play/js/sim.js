@@ -1316,6 +1316,8 @@ export class Sim {
 	}
 	// the tower's target types (First, Last, Close, Strong, Point…), from its first attack
 	targetModes(t) { return t.def.attacks[0]?.targets || []; }
+	// TargetMoab: the tower's current First / Last / Close / Strong (else First)
+	moabMode(t) { const m = this.targetModes(t)[t.target]; return m === "Last" || m === "Close" || m === "Strong" ? m : "First"; }
 	setTargetMode(t, k) {
 		const n = this.targetModes(t).length;
 		if (n) t.target = ((k % n) + n) % n;
@@ -1508,6 +1510,12 @@ export class Sim {
 			if (!off) return false;
 		}
 		if (f.tagsIn) { let ok = false; for (const tag of f.tagsIn) if (m.tags.includes(tag) || tag === m.base) { ok = true; break; } if (!ok) return false; }
+		// FilterWithTag(s): through when "has" the tag (or the flag's kind) equals only
+		if (f.tagF) for (const g of f.tagF) {
+			let has = (g.moab && m.isMoab) || (g.camo && this.isCamo(i, m)) || (g.fort && !!m.isFortified);
+			if (!has) { if (g.grow) has = !!m.isGrow; else for (const tag of g.tags) if (m.tags.includes(tag) || tag === m.base) { has = true; break; } }
+			if (has !== g.only) return false;
+		}
 		if (f.ids && (f.ids.includes(m.id) || f.ids.includes(m.base))) return false;
 		if (f.cantHit && m.props & f.cantHit) return false;
 		if (f.notFrozen && B.frzT[i] > this.tick) return false;
@@ -1523,6 +1531,9 @@ export class Sim {
 		for (let i = 0; i < B.n; i++) {
 			if (!B.alive[i] || B.flags[i] & F_HIDE) continue;
 			const m = bl[B.type[i]];
+			if (a.def.moabOnly && !m.isMoab) continue;
+			// TargetGrapplable.FilterBloon: MOAB-class, not already hooked
+			if (a.def.grapple && (!m.isMoab || B.flags[i] & F_HELD)) continue;
 			const dx = B.x[i] - ax, dy = B.y[i] - ay, r = range + m.radius, d2 = dx * dx + dy * dy;
 			if (d2 > r * r || d2 < min2) continue;
 			// off screen (not yet on the map) can't be seen
@@ -1664,6 +1675,8 @@ export class Sim {
 		const now = this.tick, B = this.bloons, ad = a.def, wd = w.def;
 		// rates that change as the game goes (lives)
 		if (wd.dyn) w.rateFrames = this.weaponRate(t, w);
+		// Spin.Process: the weapon's angle (kept under 360)
+		if (wd.spin) { w.spinA = (w.spinA || 0) + wd.spin; if (w.spinA >= 360) w.spinA -= 360; }
 		// BurstWeaponBehavior: the rest of the burst
 		if (w.burstLeft > 0 && w.burstAt <= now) { w.burstLeft--; w.burstAt = now + wd.burst.frames; this.emitProjectile(t, a, w); }
 		if (w.last + w.rateFrames > now) return this.pendingEmit(t, a, w);
@@ -1683,7 +1696,10 @@ export class Sim {
 		if (ad.patterns.length || ad.heli) mode = "First";
 		// TargetIndependant: the gun's own target type
 		if (mode === "Independent") mode = ad.independent || "First";
-		const ax = ad.noOffsets || o !== t ? o.x : t.x + ad.offset[0], ay = ad.noOffsets || o !== t ? o.y : t.y + ad.offset[1];
+		// TargetMoab: the tower's target type
+		if (ad.moabOnly) mode = this.moabMode(t);
+		if (ad.grapple) mode = "Strong";
+		const ax =ad.noOffsets || o !== t ? o.x : t.x + ad.offset[0], ay = ad.noOffsets || o !== t ? o.y : t.y + ad.offset[1];
 		let fire = false, tid = 0, tx = 0, ty = 0;
 		if (mode === "Point" || mode === "Pointer") {
 			if (this.anyBloon()) { const pt = mode === "Pointer" ? this.aimOf(t, range) : this.pointOf(t, range); tx = pt[0]; ty = pt[1]; fire = true; }
@@ -1772,6 +1788,12 @@ export class Sim {
 				if (p.maxPierce > 0) P.pierce[q] = Math.min(P.pierce[q], p.maxPierce);
 				P.p0[q] = P.pierce[q];
 			}
+		}
+		// Spin.ProjectilesCreated: each turned by the weapon's angle (the game's angles run the
+		// other way round)
+		if (wd.spin && w.spinA) {
+			const d = -w.spinA, rr = d * DEG, cc = Math.cos(rr), ss = Math.sin(rr);
+			for (let q = n0; q < P.n; q++) { const vx = P.vx[q], vy = P.vy[q]; P.vx[q] = vx * cc + vy * ss; P.vy[q] = vy * cc - vx * ss; P.rot[q] += d; }
 		}
 		// Offset.ProjectilesCreated: each turned by a random amount
 		const off = wd.offsetRand;
@@ -2121,6 +2143,34 @@ export class Sim {
 			if (i < B.n && B.alive[i]) { P.x[p] = B.x[i]; P.y[p] = B.y[i]; }
 			// destroyIfInvalid: gone with its target
 			else if (d.instant.destroyIfInvalid) { this.expire(p, d); return false; }
+			return true;
+		}
+		// TravelTowardsEmitTower (bit 64: on): to its emit point at speed, gone there
+		const tt = d.toTower;
+		if (tt && (P.fl[p] & 64 || !tt.delayed)) {
+			const dx = P.sx[p] - P.x[p], dy = P.sy[p] - P.y[p], dd = Math.hypot(dx, dy);
+			if (dd <= tt.speed || P.age[p] - P.arr[p] >= tt.frames) { this.expire(p, d); return false; }
+			P.x[p] += (dx / dd) * tt.speed; P.y[p] += (dy / dd) * tt.speed;
+			return true;
+		}
+		const ln = d.linear;
+		if (ln) {
+			// LinearTravel.Process: at its target (less the target's radius) at speed, else onto it
+			let i = P.tid[p] ? this.indexOfBloon(P.tid[p]) : -1;
+			if (i >= 0 && !B.alive[i]) i = -1;
+			if (i < 0) { if (ln.keep) { P.x[p] += P.vx[p]; P.y[p] += P.vy[p]; return true; } this.expire(p, d); return false; }
+			const m = this.model.bloons[B.type[i]], dx = B.x[i] - P.x[p], dy = B.y[i] - P.y[p], d2 = dx * dx + dy * dy;
+			if (ln.speed * ln.speed < d2 - m.radius * m.radius) {
+				const dd = Math.sqrt(d2);
+				P.vx[p] = (dx / dd) * ln.speed; P.vy[p] = (dy / dd) * ln.speed; P.rot[p] = (Math.atan2(dx, dy) * 180) / Math.PI;
+				P.x[p] += P.vx[p]; P.y[p] += P.vy[p];
+			} else {
+				P.x[p] = B.x[i]; P.y[p] = B.y[i];
+				// forceCollisionOnSnap: hits it the first time it gets there
+				if (ln.snap && !(P.fl[p] & 128)) { P.fl[p] |= 128; this.collide(p, d, i, m); }
+				// (then the hook comes back: TravelTowardsEmitTower activated, from now: arr)
+				if (tt && P.alive[p]) { P.fl[p] |= 64; P.arr[p] = P.age[p]; }
+			}
 			return true;
 		}
 		const tr = d.track, ac = d.accel;
@@ -3137,6 +3187,16 @@ export class Sim {
 			for (let k = 0; k < o.abilities.length; k++) if (this.tick >= o.abilities[k].readyAt) this.activateAbility(o, k);
 		}
 	}
+	// whether an ability's attack has a bloon to fire at now (its target type's; a point, track
+	// or random spot: any bloon on the map)
+	abilityHasTarget(t, ad) {
+		let mode = ad.grapple ? "Strong" : ad.moabOnly ? this.moabMode(t) : ad.targets[t.target] || ad.targets[0];
+		if (ad.patterns.length || ad.heli) mode = "First";
+		if (mode === "Independent") mode = ad.independent || "First";
+		if (mode !== "First" && mode !== "Last" && mode !== "Close" && mode !== "Strong") return this.anyBloon();
+		const o = ad.air && t.air ? t.air : t, ax = ad.noOffsets || o !== t ? o.x : t.x + ad.offset[0], ay = ad.noOffsets || o !== t ? o.y : t.y + ad.offset[1];
+		return this.findTarget(t, { def: ad }, ax, ay, this.rangeOf(t, ad.range), mode) >= 0;
+	}
 	// whether ability k of t needs the player to pick a tower ("tower") or a point ("point") first
 	abilityPick(t, k) {
 		const e = t.abilities[k]?.def.effects;
@@ -3147,6 +3207,8 @@ export class Sim {
 		if (!ab) return false;
 		const d = ab.def, now = this.tick;
 		if (now < ab.readyAt || (!this.roundActive && !d.betweenRounds)) return false;
+		// ActivateAttack cancelIfNoTargets (MOAB Assassin): nothing to fire at -> not used, no cooldown
+		if (d.effects.some((e) => e.k === "attack" && e.cancelNoTarget && !e.attacks.some((ad) => this.abilityHasTarget(t, ad)))) return false;
 		// AbilityCooldownScaleSupport (a Village or Mermonkey in range): cools x scale faster
 		ab.readyAt = now + Math.round((d.frames * (this.mk.has("GlobalAbilityCooldowns") ? 0.97 : 1)) / (t.buffs.cooldown || 1));
 		if (d.livesCost) this.lives = Math.max(1, this.lives - d.livesCost);

@@ -887,6 +887,28 @@ say what upgrades do.
 - Not done / not checked: stun-resistance ramp, projectiles bursting on
   blockers (x3x rockets), Power effect visuals, no real play test.
 
+## Build 15 (2026-11-21, site-only)
+Report: "it was monkey abilities, not powers": ability projectiles fly the wrong path.
+- FilterWithTag / FilterWithTags were the wrong way round (FilterWithTag.FilterBloon:
+  has = the tag, or the moab/camo/fortified/grow flag's kind; returns inclusive ? !has
+  : has). bloonFilter now makes r.tagF [{tags, only: !inclusive, moab, camo, fort,
+  grow}], sim.passes checks has === only. Fixes MOAB Assassin's missile (MOABs only),
+  Ninja shurikens (not bosses; before: bosses only), Psi, Camo Trap, Mega Mine,
+  Mermonkey Trance, the Buccaneer hook's ZOMG/BAD exclusion and more.
+- TargetMoab (MOAB Assassin / Eliminator): a.moabOnly, mode = the tower's own target
+  type (sim.moabMode), MOAB-class only in findTarget.
+- ActivateAttack cancelIfNoTargets: sim.abilityHasTarget; no target -> not used, no
+  cooldown.
+- MOAB / ZOMG Takedown: TargetGrapplable (a.grapple: Strong = BloonDanger order,
+  MOAB-class not already held), GrappleEmission = single, LinearTravel (p.linear: at
+  the target at speed, snap + forced hit, gone with the target), TravelTowardsEmitTower
+  (p.toTower: back to the emit point at speed after the hit; fl 64 on, 128 snapped).
+- Spin (weapon, Blade Maelstrom): wd.spin = rotationPerFrame; w.spinA turns every
+  processWeapon, new projectiles turned by -spinA (game angles run the other way).
+- Not done: the grapple rope effect (CreateRopeEffect), Buccaneer paragon multi-hook,
+  abilities whose own models are still unsupported (Overcharge, Carpet Bomb, hero
+  abilities like Drone Swarm, Sword Charge, MOAB Barrage...).
+
 ## To do next
 1. A general refine pass ("the game needs refined even more"): ask the user
    what felt off, or play through and compare with the real game.

@@ -662,6 +662,19 @@
     ],
     "btd6": [
       {
+        "build": 15,
+        "date": "2026-11-21",
+        "title": "Bloons TD 6: monkey ability fixes (testing)",
+        "newGameFile": false,
+        "changes": [
+          "No new game file: just reload the game page",
+          "MOAB Assassin and MOAB Eliminator fire their missile at a MOAB-class bloon (using the monkey's targeting) and actually hit it. With no MOAB in range the ability isn't used up",
+          "MOAB Takedown and ZOMG Takedown shoot the hook straight at the strongest MOAB, latch on and reel it back to the boat",
+          "Blade Maelstrom's blades spin round in a spiral like the real game instead of firing in two fixed lines",
+          "Fixed bloon filters that were the wrong way round: Ninja shurikens hit everything but bosses again, and Psi, Camo Trap, Mega Mine and Mermonkey's Trance pick the right bloons"
+        ]
+      },
+      {
         "build": 14,
         "date": "2026-11-20",
         "title": "Bloons TD 6: freeplay past 140, Dartling Gunner, upgrade descriptions (testing)",
