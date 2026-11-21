@@ -1,0 +1,27 @@
+/* The Bloons TD 6 page: /site.css plus its header colour and the game frame. */
+/* The banner art: the header and the glow behind the top of the page (site.css). */
+:root { --hero-art: url(/launcher/art/btd6-hero.webp); }
+.btd6-hero { --hero-tint: linear-gradient(180deg, #2a9df4, #0d4fa8); --logo-h: 132px; }
+
+.step-get .howto, .step-play .howto { color: var(--text); }
+/* LOAD GAME FILE's look before and after the first install is shared in site.css. */
+.btd6-ready #btd6-get-help { display: none; }
+.btd6-locked #btd6-update-help { display: none; }
+
+/* The game: a full-window frame above the page. */
+.btd6-stage { position: fixed; inset: 0; z-index: 10; background: #000; }
+.btd6-stage iframe { display: block; width: 100%; height: 100%; border: 0; background: #000; }
+/* The Social button steps aside while the game runs; P still opens it. */
+body[data-game-active] .ls-fab { display: none; }
+/* Top right: the game's dev line sits bottom left. */
+.btd6-window-quit { position: absolute; top: 10px; right: 10px; z-index: 2; display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px 6px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 999px; background: rgba(8, 12, 18, 0.8); color: #f4f7fa; font-weight: 650; font-size: 13px;
+  cursor: pointer; opacity: 0.55; transition: opacity 0.15s; }
+.btd6-window-quit:hover, .btd6-window-quit:focus-visible { opacity: 1; }
+.btd6-return-row { display: flex; justify-content: center; gap: 22px; flex-wrap: wrap; }
+.btd6-quit-link { color: var(--bad); }
+
+/* Locked until the game is unpacked (btd6.js lifts it). */
+/* (More stays while a half-unpacked file is left over, for its Remove button.) */
+.btd6-locked .mc-steps > section:not(.step-get), .btd6-locked:not(.btd6-leftovers) .mc-steps > details { display: none !important; }
+
