@@ -109,7 +109,7 @@
     presence: () => ({
       playing: inGame(),
       activity: !inGame() ? null
-        : globalThis.mcWebNet?.state?.() === "open" ? "On the MC-Web Server"
+        : globalThis.mcWebNet?.state?.() === "open" ? "On a server"
         : lan()?.joinState?.() === "connected" ? null // "in <host>'s world"
         : hostingWorld() ? (globalThis.mcWebWorldName ? `In ${globalThis.mcWebWorldName}` : "In a world")
         : "In the menus",
@@ -187,41 +187,9 @@
     const text = core.boot?.site?.gameBanners?.["minecraft"] || core.boot?.site?.banner || ""; // (this game's own banner replaces the main one here)
     el.hidden = !text;
     el.querySelector(".lx-banner-text").textContent = text;
-    paintEnd();
   }
-  // The MC-Web Server's End stays locked until the owner opens it for the
-  // dragon fight (server/mcserver.js); the open notice shows for 3 days.
-  // Same text as the launcher's Minecraft page (launcher.js endBanner).
-  function paintEnd() {
-    const el = document.getElementById("end-banner");
-    const end = core.boot?.site?.mcEnd;
-    const fresh = end?.open && end.since && (core.boot.now || Date.now()) - end.since < 3 * 86_400_000;
-    el.hidden = !end || (end.open && !fresh);
-    if (el.hidden) return;
-    el.classList.toggle("open", end.open);
-    el.querySelector(".lx-banner-ic").replaceChildren(S.icon(end.open ? "unlock" : "lock", 16));
-    el.querySelector(".lx-banner-text").textContent = end.open
-      ? "The End is open on the MC-Web Server. Go fight the Ender Dragon!"
-      : "The End is locked on the MC-Web Server. The Ender Dragon fight is a server event: the End opens when as many people as possible are online.";
-  }
-  // The MC-Web Server line under PLAY: up or not, and how many are on (mc_status;
-  // the site pings the laptop at most every 30 s). Checked on sign-in and again
-  // when the tab comes back after a minute, never on a timer while playing.
-  let serverChecked = 0;
-  async function paintServer() {
-    const el = document.getElementById("mc-server");
-    if (!el || !core.boot || Date.now() - serverChecked < 60_000) return;
-    serverChecked = Date.now();
-    let s = null;
-    try { s = await core.api("mc_status", {}, { quiet: true }); } catch {}
-    el.classList.toggle("on", !!s?.online);
-    el.querySelector(".gp-server-state").textContent = !s ? "Couldn't check"
-      : !s.online ? "Offline" : s.players == null ? "Online" : `${s.players} / ${s.max ?? 20} online`;
-  }
-  addEventListener("visibilitychange", () => { if (!document.hidden) paintServer(); });
   core.on("boot", lockPlayerName);
   core.on("boot", paintBanner);
-  core.on("boot", paintServer);
   if (core.boot) paintBanner();
   core.on("signedout", () => location.replace("/"));
 

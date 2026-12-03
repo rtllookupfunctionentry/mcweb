@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Terraria, from the decompile of the player's own Terraria.exe (port/ is
+       rebuilt from work/ by scripts/prepare.mjs). Steam, WeGame and a test tool
+       are left out: the browser build has no use for them. -->
+  <PropertyGroup>
+    <AssemblyName>Terraria</AssemblyName>
+    <RootNamespace></RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../port/Terraria/**/*.cs" />
+    <Compile Remove="../../port/Terraria/Terraria/Social/Steam/**" />
+    <Compile Remove="../../port/Terraria/Terraria/Social/WeGame/**" />
+    <Compile Remove="../../port/Terraria/Terraria/Net/SteamAddress.cs" />
+    <Compile Remove="../../port/Terraria/Terraria/Net/WeGameAddress.cs" />
+    <Compile Remove="../../port/Terraria/Terraria/Testing/FxReader.cs" />
+    <Compile Include="../Shims/**/*.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The data files the decompiler wrote out of Terraria.exe (translations,
+         tables), embedded again under their own names. The bundled libraries
+         (*.dll) are referenced below instead. -->
+    <EmbeddedResource Include="../../port/Terraria/*.json;../../port/Terraria/*.tsv;../../port/Terraria/Microsoft.Xna.Framework.RuntimeProfile" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/FNA/FNA.Core.csproj" />
+    <ProjectReference Include="../ReLogic/ReLogic.csproj" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <Reference Include="Ionic.Zip.CF"><HintPath>../../libs/Ionic.Zip.CF.dll</HintPath></Reference>
+    <Reference Include="CsvHelper"><HintPath>../../libs/CsvHelper.dll</HintPath></Reference>
+    <Reference Include="NVorbis"><HintPath>../../libs/NVorbis.dll</HintPath></Reference>
+    <Reference Include="MP3Sharp"><HintPath>../../libs/MP3Sharp.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>

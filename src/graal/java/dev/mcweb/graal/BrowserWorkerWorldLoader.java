@@ -77,6 +77,12 @@ public final class BrowserWorkerWorldLoader {
             throw new IllegalArgumentException("World id escapes the saves directory");
         }
         Files.createDirectories(worldDirectory);
+        // Build 24: the page sent the chunk files to this Worker directly; the
+        // command carries only the small files the client wrote or restored.
+        if (command.has("bulkFromPage") && command.get("bulkFromPage").getAsBoolean()) {
+            int bulk = BrowserWorldSnapshot.pullBulk(worldDirectory);
+            BrowserWorkerTransport.reportProgress("server:world-bulk files=" + bulk);
+        }
         BrowserWorldSnapshot.apply(worldDirectory, command.getAsJsonArray("files"));
         loadedLevelId = levelId;
         loadedWorldDirectory = worldDirectory;

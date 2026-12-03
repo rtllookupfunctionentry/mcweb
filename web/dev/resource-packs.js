@@ -42,7 +42,7 @@ globalThis.mcWebResourcePacks = globalThis.mcWebResourcePacks || (() => {
    */
   async function storage() {
     if (!globalThis.mcWebStorage) {
-      await loadScript("persistent-storage.js?v=20260814-packs4");
+      await loadScript("persistent-storage.js?v=20261021-worlds2");
     }
     await globalThis.mcWebStorage.ready();
     return globalThis.mcWebStorage;
@@ -419,5 +419,9 @@ globalThis.mcWebResourcePacks = globalThis.mcWebResourcePacks || (() => {
     return true;
   }
 
-  return { install, installZip, installDirectory, installFromUrl, list, remove, safeName };
+  return {
+    install, installZip, installDirectory, installFromUrl, list, remove, safeName,
+    // The zip reader, shared with world-files.js (world .zip import).
+    zip: { readCentralDirectory, readEntry, relativePath, bytesToBase64 },
+  };
 })();

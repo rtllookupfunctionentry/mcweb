@@ -45,6 +45,16 @@ import org.graalvm.webimage.api.JS;
  * held meshing to ~11 sections/s and left hoplite.gg's 265 chunks, all of
  * which had arrived within 8 s, still being drawn 24 s after world entry.
  *
+ * <p><b>Weak devices.</b> The interactive pace assumes slack frames. On the
+ * 2-core Chromebook every frame spends 40+ ms on Minecraft, so the slack gate
+ * never passed and only the 50 ms deferral let a section through: about one
+ * section every other frame, roughly two chunks a second, for already-visited
+ * terrain too. There, every frame with work meshes for a time budget instead
+ * ({@link #LOW_END_DRAIN_BUDGET_NANOS}, more while a backlog of
+ * {@link #LOW_END_BULK_QUEUE_THRESHOLD} sections waits): a few frames per
+ * second fewer while chunks stream in, several times the chunk rate. Any of
+ * the {@code ?mcweb_mesh_*} parameters restores the interactive pace.</p>
+ *
  * <p>{@code ?mcweb_mesh_pace=N} overrides the per-frame task budget
  * ({@code 0} = drain everything, reproducing the pre-pacing behavior for
  * A/B runs).
@@ -59,6 +69,11 @@ public final class BrowserMeshPaceExecutor extends AbstractExecutorService {
     private static final long DEFAULT_START_BUDGET_NANOS = 5_000_000L;
     private static final long MAX_SLACK_DEFERRAL_NANOS = 50_000_000L;
     private static final int DEFAULT_BULK_QUEUE_THRESHOLD = 32;
+    private static final long LOW_END_DRAIN_BUDGET_NANOS = 9_000_000L;
+    private static final long LOW_END_BULK_BUDGET_NANOS = 15_000_000L;
+    private static final int LOW_END_BULK_QUEUE_THRESHOLD = 12;
+    /** 0 not decided yet, 1 weak-device pace, 2 interactive pace. */
+    private static int lowEndPace;
 
     private final ArrayDeque<Runnable> queue = new ArrayDeque<>();
     private static volatile int budgetOverride = -1;
@@ -120,6 +135,16 @@ public final class BrowserMeshPaceExecutor extends AbstractExecutorService {
                     return;
                 }
                 long now = System.nanoTime();
+                if (useLowEndPace()) {
+                    bulk = queued >= LOW_END_BULK_QUEUE_THRESHOLD;
+                    if (bulk) {
+                        bulkFrames++;
+                    }
+                    nextInteractiveStartNanos = 0L;
+                    deadline = now + (bulk ? LOW_END_BULK_BUDGET_NANOS : LOW_END_DRAIN_BUDGET_NANOS);
+                    runTasks(loading, true, Integer.MAX_VALUE, deadline);
+                    return;
+                }
                 int rateHz = interactiveRateHz();
                 // Bulk streaming overrides the interactive pace.
                 //
@@ -173,6 +198,10 @@ public final class BrowserMeshPaceExecutor extends AbstractExecutorService {
                 deadline = now + drainBudgetNanos();
             }
         }
+        runTasks(loading, bulk, budget, deadline);
+    }
+
+    private void runTasks(boolean loading, boolean bulk, int budget, long deadline) {
         int run = 0;
         while (budget-- > 0) {
             Runnable task;
@@ -192,7 +221,7 @@ public final class BrowserMeshPaceExecutor extends AbstractExecutorService {
             }
         }
         if (run > 0) {
-            if (!loading && !bulk && interactiveRateHz() > 0) {
+            if (!loading && !bulk && interactiveRateHz() > 0 && !useLowEndPace()) {
                 nextInteractiveStartNanos = System.nanoTime()
                         + 1_000_000_000L / interactiveRateHz();
             }
@@ -218,6 +247,21 @@ public final class BrowserMeshPaceExecutor extends AbstractExecutorService {
             }
         }
     }
+
+    private static boolean useLowEndPace() {
+        if (lowEndPace == 0) {
+            lowEndPace = BrowserMinecraftMain.lowEnd() && !meshParametersPresent() ? 1 : 2;
+        }
+        return lowEndPace == 1;
+    }
+
+    @JS.Coerce
+    @JS(
+            value = "const q = new URLSearchParams(globalThis.location?.search || ''); "
+                    + "return ['mcweb_mesh_hz', 'mcweb_mesh_ms', 'mcweb_mesh_start_ms', 'mcweb_mesh_bulk']"
+                    + ".some((name) => q.has(name));",
+            args = {})
+    private static native boolean meshParametersPresent();
 
     /**
      * Queue depth at which the paced path switches to bulk streaming.

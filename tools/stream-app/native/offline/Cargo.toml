@@ -1,0 +1,21 @@
+[package]
+name = "stream-capture-offline"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "../src/lib.rs"
+
+[features]
+desktop = ["dep:cpal", "dep:windows"]
+
+[dependencies]
+anyhow = "1.0"
+cpal = { version = "0.16", optional = true }
+crossbeam-channel = "0.5"
+serde = { version = "1.0", features = ["derive"] }
+windows = { version = "0.62", optional = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[dev-dependencies]
+serde_json = "1.0"

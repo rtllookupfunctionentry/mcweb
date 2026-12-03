@@ -235,6 +235,7 @@
   const windowQuit = $("sf-window-quit");
   const inFullscreen = () => !!document.fullscreenElement;
   async function enterFullscreen() {
+    if (globalThis.LauncherShell) return globalThis.LauncherShell.fullscreen(); // (the same on every game page)
     if (!inFullscreen() && document.documentElement.requestFullscreen) {
       // Some browsers never settle the request; play on in a window then.
       await Promise.race([
@@ -250,6 +251,7 @@
   // events are handed to this page, where ui.js listens.
   const editable = (t) => !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ""));
   function forwardKey(e) {
+    if (e.type === "keydown" && !editable(e.target)) ui.noteKey?.(e);
     if (e.code !== core.pref("hotkey") || editable(e.target)) return;
     const copy = new KeyboardEvent(e.type, {
       key: e.key, code: e.code, repeat: e.repeat, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey, shiftKey: e.shiftKey,
@@ -290,7 +292,11 @@
       account: { id: core.boot.me.id, name, shown: /^https?:\/\//i.test(shown) ? name : shown },
       hookKeys,
       started: () => focusGame(),
-      failed: (message) => { stop(true); status(`PEAK stopped: ${message}`, "locked"); },
+      pendingCode: () => { const c = joinCode; joinCode = null; return c; },
+      network: (state) => { network = state; },
+      failed: (message) => { globalThis.LauncherShell?.failed(message); stop(true); status(`PEAK stopped: ${message}`, "locked"); },
+      // The game's own Quit (play/main.js onQuit).
+      quit: () => setTimeout(() => stop(true)),
     };
     document.body.dataset.gameActive = "true";
     document.body.style.overflow = "hidden";
@@ -371,10 +377,23 @@
     return { source: canvas, width: canvas.width, height: canvas.height };
   }
 
+  let network = null; // the online room (play/peak-net.js): {hosting, code, players, ...}
+  // Join a friend's room (Join buttons, chat invites, "#join=<name>&code=<code>"): the code waits
+  // here and fills the game's code box the moment the game asks for one (its Join menu).
+  let joinCode = null;
+  {
+    const p = new URLSearchParams(location.hash.slice(1));
+    if (p.get("code")) { joinCode = p.get("code").toUpperCase(); history.replaceState(null, "", location.pathname + location.search); }
+  }
+  const roomCode = () => (frame && network?.code && network.hosting && network.hosting !== "off" && core.myStatus?.() !== "invisible" ? network.code : null);
+  const gamePresence = () => core.game._presence();
   core.game = {
     id: GAME,
+    inviteCode: roomCode,
+    join: (name, code) => { joinCode = String(code || "").toUpperCase() || null; },
     // Playing while the game runs.
-    presence: () => (frame ? { playing: true, activity: null } : { playing: false }),
+    presence: () => ({ ...gamePresence(), worldCode: roomCode() }),
+    _presence: () => (frame ? { playing: true, activity: null } : { playing: false }),
     screenshot,
     hotkeyBlocked: () => false,
     onHide: () => focusGame(),
@@ -411,6 +430,7 @@
     let ok = false;
     try { ok = await core.start(); } catch (e) { ui.toast(e.message, true); return; }
     if (!ok) { location.replace("/"); return; }
+    globalThis.LauncherSocial.ach?.watch(GAME);
     paintBanner();
     paintHotkey();
     paint();

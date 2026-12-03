@@ -4,8 +4,9 @@ MC-Web builds Minecraft 26.2 as a browser WebAssembly image. The build uses
 your licensed Minecraft files and keeps them on your computer. This repository
 contains the browser platform code, not Minecraft code or assets.
 
-The local Node process serves the browser page and the Minecraft TCP relay. It
-binds to `127.0.0.1` by default.
+The local Node process serves the browser page. It binds to `127.0.0.1` by
+default. There is no sign-in: you pick a player name and play single-player
+with a local offline profile.
 
 ## Before you start
 
@@ -136,89 +137,34 @@ dist/build/build-manifest.json
 `build/web-graal/graal/minecraft-client.js.wasm`. The build manifest records
 the input JAR hash and the output Wasm hash.
 
-## Sign in for online play
+## Player profile and multiplayer
 
-Set the approved Entra application client ID before starting the local server:
+MC-Web has no sign-in. The page asks for a player name and builds a local
+offline profile from it, using the same UUID rule as vanilla offline mode.
+Nothing reads, uploads, or stores account files or tokens. Worlds and options
+are saved in the browser's IndexedDB on this computer.
 
-```sh
-MC_WEB_PORT=4199 \
-MCWEB_MS_CLIENT_ID=1d50bf3c-09c8-4378-9a47-7a89e34eb140 \
-node tools/dev-server.mjs
-```
+Multiplayer is not available in this build. The local server refuses every
+WebSocket upgrade, so joining a server from the game fails closed.
 
-Register `http://localhost:4199/auth/callback.html` as a **Single-page
-application** redirect URI in Entra. The page uses authorization code plus
-PKCE for Microsoft and Xbox. Microsoft/Xbox tokens stay in browser memory;
-only the short-lived XSTS proof is sent to the same-origin loopback helper for
-Minecraft's non-CORS ownership/profile checks and authenticated gateway.
-Open the test launcher at `http://localhost:4199/` so the browser origin exactly
-matches that Entra redirect.
+## Playing on a Chromebook (game file)
 
-Launcher JSON remains available beside Microsoft sign-in. The local Node
-process looks for an active Microsoft account in the official Launcher file.
-On macOS, it tries PrismLauncher if the official file is absent or unusable.
+A Chromebook cannot build the game, so a PC builds it once and exports one
+game file:
 
-MC-Web accepts these files:
+- On the PC page, click **Export game file**, or run
+  `node tools/game-file.mjs export` (add `--no-audio` to leave out sounds).
+  With sounds the file is about 390 MB.
+- Copy the `.mcweb` file to the Chromebook (USB stick or Drive).
+- Open the MC-Web page on the Chromebook, click **Load game file**, and pick
+  it. The page checks every file's size and SHA-256 hash, stores the game in
+  the browser, then **Play Minecraft** works with no local server.
 
-- The official Launcher `launcher_accounts.json` file must name one active
-  Microsoft account. That account needs an unexpired access token and a
-  Minecraft profile.
-- The PrismLauncher `accounts.json` file must contain exactly one active MSA
-  account. That account needs an unexpired token and a Minecraft profile.
-
-The page can send a file that you select to the loopback Node process. MC-Web
-validates the file in memory. It does not write the file, return the token to
-the browser, or send the token to a public host.
-
-Find the account file for your operating system:
-
-- On Windows, press **Win+R** and enter `%APPDATA%\.minecraft`. Select
-  `%APPDATA%\.minecraft\launcher_accounts.json`.
-- On macOS, open
-  `~/Library/Application Support/minecraft/launcher_accounts.json`. If that
-  file has no reusable token, use
-  `~/Library/Application Support/PrismLauncher/accounts.json`.
-- On Linux, use `~/.minecraft/launcher_accounts.json`.
-
-For a different location, set `MCWEB_LAUNCHER_ACCOUNTS` before you run MC-Web:
-
-```sh
-MCWEB_LAUNCHER_ACCOUNTS=/absolute/path/to/launcher_accounts.json ./run.sh
-```
-
-Do not paste an account file or token into a public page or command.
-
-## Choose which Minecraft servers the relay can reach
-
-This dev lane accepts any valid public Minecraft server selected in the game.
-The local auth-aware Node gateway terminates Minecraft login, encryption,
-compression, and framing, then carries only opaque TCP bytes through
-`wss://tcp.wasm.click/mcweb/socket`. It never opens a direct TCP fallback.
-Set `MC_RELAY_ALLOW` to an exact comma-separated `host:port` list only when you
-want to restrict the available servers; the default is `*` for public targets.
-
-Supply the same local-only relay secret that is stored in the Cloudflare
-Worker's `RELAY_SECRET` binding:
-
-```sh
-MC_WEB_PORT=4199 \
-MCWEB_MS_CLIENT_ID=1d50bf3c-09c8-4378-9a47-7a89e34eb140 \
-MC_RELAY_WORKER_SECRET=<local-only-secret> \
-node tools/dev-server.mjs
-```
-
-On Windows PowerShell:
-
-```powershell
-$env:MC_WEB_PORT = '4199'
-$env:MCWEB_MS_CLIENT_ID = '1d50bf3c-09c8-4378-9a47-7a89e34eb140'
-$env:MC_RELAY_WORKER_SECRET = '<local-only-secret>'
-node tools\dev-server.mjs
-```
-
-The secret is sent only in the Node-to-Worker WebSocket authorization header.
-It must never be put in browser JavaScript, a URL, or this repository. The
-browser still connects only to the same-origin `/mcweb/socket` endpoint.
+The game file is Minecraft built from your own game files. Keep it private:
+do not share it or host it anywhere. The page shell (`web/`) contains no game
+files, so it can be served on its own. The Chromebook still needs that page
+from an HTTPS address (or `localhost`), because WebGPU only runs in a secure
+context.
 
 ## Toolchain versions
 
@@ -257,8 +203,6 @@ The installer verifies the Minecraft 26.2 client with this SHA-256:
   other applications, then retry the build.
 - If `run` reports a missing image, run `build.sh` or `build.ps1` first. Confirm
   that `build/web-graal/graal/minecraft-client.js.wasm` exists.
-- If the relay refuses a server, check `MC_RELAY_ALLOW`. Private servers need
-  an exact `host:port` entry.
 
 ## Keep generated files private
 
@@ -266,7 +210,7 @@ You can share this source code and your own changes. Do not commit or
 redistribute these files:
 
 - `minecraft-26.2-client.jar`
-- Launcher libraries, account files, or tokens
+- Launcher libraries
 - Staged Minecraft textures or sounds
 - Generated JavaScript or Wasm files
 - The packaged `dist/build` directory
@@ -279,10 +223,9 @@ GPLv3. Minecraft and GraalVM keep their own terms.
 
 | Path | Contents |
 | --- | --- |
-| `src/graal/java` | Browser implementations for WebGPU, input, audio, storage, and networking |
+| `src/graal/java` | Browser implementations for WebGPU, input, audio, and storage |
 | `src/feature` | GraalVM substitutions for JDK code that cannot run in the browser |
 | `web/` | The page, workers, and browser host code |
 | `tools/build.mjs` | The image builder and packager |
-| `tools/dev-server.mjs` | The local HTTP server and authentication routes |
-| `tools/mc-relay.mjs` | The WebSocket-to-TCP Minecraft relay |
+| `tools/dev-server.mjs` | The local HTTP server |
 | `build.gradle` | The image build and exact-count bytecode transforms |

@@ -1,5 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="icon-title">
-  <title id="icon-title">🌀 MC-Web local development</title>
-  <rect width="512" height="512" rx="96" fill="#f7f7f4"/>
-  <text x="256" y="362" text-anchor="middle" font-family="Apple Color Emoji, Segoe UI Emoji, Noto Color Emoji, sans-serif" font-size="300">🌀</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" role="img" aria-labelledby="icon-title">
+  <title id="icon-title">Launcher</title>
+  <!-- The launcher mark (S.logo in social/icons.js): an L cradling a play, on a blue key with a darker lip. -->
+  <defs>
+    <linearGradient id="f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#36afff"/><stop offset="1" stop-color="#1567c2"/></linearGradient>
+    <linearGradient id="h" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".3"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient>
+  </defs>
+  <rect width="24" height="24" rx="6.5" fill="#0c4a86"/>
+  <rect width="24" height="22.4" rx="6.5" fill="url(#f)"/>
+  <rect x=".5" y=".5" width="23" height="21.4" rx="6" fill="none" stroke="url(#h)"/>
+  <g fill="#fff" stroke="#fff" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M6.6 5.6v12.8h11" fill="none" stroke-width="2.7"/>
+    <path d="M11 7.4v7l5.9-3.5z" stroke-width="1.4"/>
+  </g>
 </svg>

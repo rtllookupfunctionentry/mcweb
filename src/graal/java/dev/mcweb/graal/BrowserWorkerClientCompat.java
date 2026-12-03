@@ -45,6 +45,8 @@ public final class BrowserWorkerClientCompat {
     private static boolean pendingWorkerStop;
     private static JsonObject pendingCommand;
     private static Path pendingWorldRoot;
+    /** Build 24: the world was restored without its chunk files (the page sends them to the Worker). */
+    private static boolean pendingChunksFromPage;
     private static long launchDeadlineMillis;
     /** How long a world start waits for a failed Worker to answer a previous save. */
     private static final long SNAPSHOT_WAIT_MILLIS = 30_000L;
@@ -103,9 +105,15 @@ public final class BrowserWorkerClientCompat {
             // Startup restores only world-list metadata. Pull the selected
             // world's complete durable snapshot now, immediately before the
             // existing client->Worker capture reads its files.
+            // Build 24: when the page holds this world, its chunk files go from
+            // the page to the Worker as raw bytes, and only the small files make
+            // the Base64 round trip through this realm (they used to be the
+            // whole world, twice, on the main thread).
+            boolean chunksFromPage = !creating
+                    && BrowserPersistentStorage.pageSendsWorldChunks(access.getLevelId());
             if (!creating) {
                 BrowserPersistentStorage.restoreWorld(
-                        access.getLevelId(), access.getLevelPath(LevelResource.ROOT));
+                        access.getLevelId(), access.getLevelPath(LevelResource.ROOT), chunksFromPage);
             }
             access.saveDataTag(stem.worldDataAndGenSettings().data());
             // 26.2 keeps the world generator settings OUTSIDE level.dat, in
@@ -125,6 +133,7 @@ public final class BrowserWorkerClientCompat {
             // pending snapshot is applied or it would ship the pre-save world.
             pendingCommand = createCommand(client, access, stem, creating);
             pendingWorldRoot = access.getLevelPath(LevelResource.ROOT);
+            pendingChunksFromPage = chunksFromPage;
             pendingWorkerStop = previousWorker;
             pendingLaunch = true;
             launchDeadlineMillis = System.currentTimeMillis() + SNAPSHOT_WAIT_MILLIS;
@@ -222,7 +231,16 @@ public final class BrowserWorkerClientCompat {
         pendingLaunch = false;
         try {
             // Read the world only now: the snapshot above may have just rewritten it.
-            pendingCommand.add("files", BrowserWorldSnapshot.captureFiles(pendingWorldRoot));
+            // Decided again now: a world reopened right after quitting reaches
+            // the page only with the exit snapshot that just landed.
+            boolean chunksFromPage = !newWorld && BrowserPersistentStorage.pageSendsWorldChunks(levelId);
+            if (pendingChunksFromPage && !chunksFromPage) {
+                throw new IllegalStateException("The page no longer holds the chunk files of " + levelId);
+            }
+            pendingCommand.add("files", BrowserWorldSnapshot.captureFiles(pendingWorldRoot, !chunksFromPage));
+            if (chunksFromPage) {
+                pendingCommand.addProperty("bulkFromPage", true);
+            }
             commandJson = pendingCommand.toString();
         } catch (Throwable failure) {
             BrowserGpu.reportJavaFailure(
@@ -234,6 +252,7 @@ public final class BrowserWorkerClientCompat {
         } finally {
             pendingCommand = null;
             pendingWorldRoot = null;
+            pendingChunksFromPage = false;
         }
         // launch() replaces any previous Worker itself; a separate stop() would
         // park the state at "stopped", which the state machine reads as fatal.
@@ -382,6 +401,11 @@ public final class BrowserWorkerClientCompat {
         return minecraft != null;
     }
 
+    /** The save folder of the world open in the Worker, or null (MC-Web mods: per-world map and waypoints). */
+    public static String currentLevelId() {
+        return levelId;
+    }
+
     public static void stop() {
         if (workerConnection != null) {
             try {
@@ -406,6 +430,7 @@ public final class BrowserWorkerClientCompat {
         pendingWorkerStop = false;
         pendingCommand = null;
         pendingWorldRoot = null;
+        pendingChunksFromPage = false;
         commandSent = false;
         connected = false;
         failureReported = false;

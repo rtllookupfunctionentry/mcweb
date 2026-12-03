@@ -1,0 +1,34 @@
+/* The HTML parts of the game's screen: menu, lobby bar, buttons. The game's
+   own font (Barlow) comes from the game file; the rest of the look follows
+   the game's dark panels with thick white outlines. */
+.hud, .hud * { box-sizing: border-box; }
+.hud { position: fixed; inset: 0; pointer-events: none; font-family: Barlow, "Arial Narrow", Arial, sans-serif; color: #fff; user-select: none; }
+.hud [hidden] { display: none !important; }
+.hud .panel { pointer-events: auto; background: rgba(9, 13, 26, 0.9); border: 3px solid #fff; border-radius: 16px; box-shadow: 0 6px 0 rgba(0, 0, 0, 0.55); }
+.hud .btn { pointer-events: auto; font: 900 20px/1 Barlow, Arial, sans-serif; text-transform: uppercase; letter-spacing: 0.02em; color: #fff; background: #1a2236; border: 3px solid #fff; border-radius: 12px; padding: 12px 20px; cursor: pointer; box-shadow: 0 4px 0 rgba(0, 0, 0, 0.6); text-shadow: 0 2px 0 rgba(0, 0, 0, 0.6); }
+.hud .btn:hover { background: #26304b; }
+.hud .btn:active { transform: translateY(2px); box-shadow: 0 2px 0 rgba(0, 0, 0, 0.6); }
+.hud .btn:disabled { opacity: 0.45; cursor: default; transform: none; }
+.hud .btn.go { background: #1c6b2e; }
+.hud .btn.go:hover { background: #23853a; }
+.hud .btn.small { font-size: 15px; padding: 8px 14px; border-width: 2px; border-radius: 10px; }
+.hud input { pointer-events: auto; font: 800 22px Barlow, Arial, sans-serif; color: #fff; background: #000; border: 3px solid #fff; border-radius: 10px; padding: 10px 14px; outline: none; width: 100%; }
+.hud input:focus { border-color: #9fd8ff; }
+.hud .label { font: 800 13px Barlow, Arial, sans-serif; text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.8; }
+.hud .outlined { -webkit-text-stroke: 1.5px #000; paint-order: stroke fill; text-shadow: 0 3px 0 rgba(0, 0, 0, 0.7); }
+
+/* menu */
+.hud .menu { position: absolute; inset: 0; display: grid; place-items: center; background: radial-gradient(ellipse at center, rgba(20, 28, 60, 0.35), rgba(0, 0, 0, 0.85)); pointer-events: auto; }
+.hud .menu .box { width: min(420px, calc(100vw - 32px)); padding: 26px 24px 22px; display: grid; gap: 14px; }
+.hud .menu h1 { margin: 0 0 4px; font: 900 54px/0.95 Barlow, Arial, sans-serif; text-align: center; text-transform: uppercase; letter-spacing: 0.02em; }
+.hud .menu .row { display: flex; gap: 10px; }
+.hud .menu .row input { flex: 1; text-transform: uppercase; letter-spacing: 0.25em; }
+.hud .menu .msg { min-height: 20px; font: 700 15px Barlow, Arial, sans-serif; text-align: center; }
+.hud .menu .msg.err { color: #ff8a8a; }
+
+/* lobby bar */
+/* Start: the game's tinted button art (set from the game file by hud.js);
+   its label is dark teal on the bright button, like the game's. */
+
+/* toast */
+.hud .toast { position: absolute; left: 50%; top: 18%; transform: translateX(-50%); padding: 12px 20px; font: 800 18px Barlow, Arial, sans-serif; max-width: calc(100vw - 32px); text-align: center; }

@@ -1,0 +1,534 @@
+// The host kit: runs your server on this PC. Start it with "Start Server.cmd".
+//
+// Everything you can change (name, who can join, game rules...) is changed on the
+// site; this window fetches it, writes the server's files and applies changes while
+// it runs. There is nothing to edit by hand.
+//
+// It gets what it needs by itself, each checked against its publisher's checksum:
+// Java (Eclipse Temurin), the official Minecraft server from Mojang, and
+// cloudflared (Cloudflare's tunnel, so no router setup). Your world lives in
+// %LOCALAPPDATA%\LauncherHost, so downloading the kit again keeps it.
+import { spawn, spawnSync } from "node:child_process";
+import { createHash, createPrivateKey, generateKeyPairSync, sign } from "node:crypto";
+import { createWriteStream, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { connect, createServer as createNetServer } from "node:net";
+import { homedir, totalmem } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { fileURLToPath } from "node:url";
+import { createBridge } from "./bridge.mjs";
+
+const KIT = fileURLToPath(new URL("..", import.meta.url));
+const HOME = process.env.HOSTKIT_HOME || join(process.env.LOCALAPPDATA || join(homedir(), ".local", "share"), "LauncherHost");
+const RUNTIME = join(HOME, "runtime");
+// (testing only, against a site running on this same PC: no tunnel, and optionally a stand-in server)
+const LOCAL = process.env.HOSTKIT_LOCAL === "1";
+const STAND_IN = LOCAL && process.env.HOSTKIT_SERVER_CMD ? JSON.parse(process.env.HOSTKIT_SERVER_CMD) : null;
+const CHECKIN_MS = 30_000;
+const BACKUP_MS = 6 * 3_600_000;
+const BACKUPS_KEPT = 5;
+
+const logLines = [];
+function keep(text) {
+  for (const row of String(text).split(/\r?\n/)) if (row.trim()) logLines.push(row.slice(0, 500));
+  if (logLines.length > 300) logLines.splice(0, logLines.length - 300);
+}
+const log = (message) => { console.log(`[Host] ${message}`); keep(`[Host] ${message}`); };
+
+const readJson = (path) => { try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; } };
+const writeJson = (path, value) => writeFileSync(path, JSON.stringify(value, null, 2));
+
+class Stop extends Error {}
+
+const ask = createInterface({ input: process.stdin });
+let onLine = null;
+ask.on("line", (text) => onLine?.(text));
+const question = (text) => new Promise((resolve) => {
+  console.log(text);
+  onLine = (answer) => { onLine = null; resolve(answer.trim()); };
+});
+
+// ---- downloads, each checked ----
+
+async function get(url, as = "json") {
+  const response = await fetch(url, { headers: { "user-agent": "launcher-host-kit" }, signal: AbortSignal.timeout(60_000) });
+  if (!response.ok) throw new Error(`${new URL(url).host} answered ${response.status}`);
+  return as === "json" ? response.json() : response.text();
+}
+
+async function download(url, path, algorithm, expected, what) {
+  if (!/^[0-9a-f]{40,128}$/i.test(expected || "")) throw new Error(`no checksum published for ${what}, so it wasn't downloaded`);
+  log(`Downloading ${what}...`);
+  const response = await fetch(url, { headers: { "user-agent": "launcher-host-kit" } });
+  if (!response.ok) throw new Error(`downloading ${what} failed (${response.status})`);
+  const hash = createHash(algorithm);
+  const part = `${path}.part`;
+  const body = Readable.fromWeb(response.body);
+  body.on("data", (chunk) => hash.update(chunk));
+  await pipeline(body, createWriteStream(part));
+  if (hash.digest("hex").toLowerCase() !== expected.toLowerCase()) {
+    rmSync(part, { force: true });
+    throw new Error(`${what} didn't match its checksum. Run this again.`);
+  }
+  renameSync(part, path);
+}
+
+const versionText = (command, args) => {
+  const out = spawnSync(command, args, { encoding: "utf8", windowsHide: true });
+  return out.error ? "" : `${out.stdout || ""}${out.stderr || ""}`;
+};
+const javaMajor = (command) => Number(/version "(\d+)/.exec(versionText(command, ["-version"]))?.[1] || 0);
+
+async function ensureJava() {
+  const own = join(RUNTIME, "java", "bin", "java.exe");
+  if (existsSync(own)) return own;
+  if (javaMajor("java") >= 25) return "java";
+  const [asset] = await get("https://api.adoptium.net/v3/assets/latest/25/hotspot?architecture=x64&image_type=jre&os=windows&vendor=eclipse");
+  const pack = asset?.binary?.package;
+  if (!pack) throw new Error("couldn't find a Java download");
+  const zip = join(RUNTIME, "java.zip");
+  await download(pack.link, zip, "sha256", pack.checksum, "Java (once, about 50 MB)");
+  const unpack = join(RUNTIME, "java-new");
+  rmSync(unpack, { recursive: true, force: true });
+  mkdirSync(unpack, { recursive: true });
+  // (Windows' own tar opens zips)
+  if (spawnSync("tar.exe", ["-xf", zip, "-C", unpack]).status !== 0) throw new Error("couldn't unpack Java");
+  rmSync(join(RUNTIME, "java"), { recursive: true, force: true });
+  renameSync(join(unpack, readdirSync(unpack)[0]), join(RUNTIME, "java"));
+  rmSync(unpack, { recursive: true, force: true });
+  rmSync(zip, { force: true });
+  return own;
+}
+
+async function ensureCloudflared() {
+  const own = join(RUNTIME, "cloudflared.exe");
+  if (existsSync(own)) return own;
+  if (versionText("cloudflared", ["--version"])) return "cloudflared";
+  const release = await get("https://api.github.com/repos/cloudflare/cloudflared/releases/latest");
+  const asset = release.assets?.find((a) => a.name === "cloudflared-windows-amd64.exe");
+  if (!asset) throw new Error("couldn't find the tunnel tool");
+  await download(asset.browser_download_url, own, "sha256", String(asset.digest || "").replace(/^sha256:/, ""), "the tunnel tool (once)");
+  return own;
+}
+
+/** The official server.jar for `version`, from Mojang, by Mojang's own checksum. */
+async function ensureServerJar(dir, version) {
+  const jar = join(dir, "server.jar");
+  const mark = join(dir, "server-version.txt");
+  const have = existsSync(jar) && existsSync(mark) ? readFileSync(mark, "utf8").trim() : null;
+  if (have === version) return;
+  const manifest = await get("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json");
+  const entry = manifest.versions?.find((v) => v.id === version);
+  if (!entry) throw new Error(`Mojang's list has no Minecraft ${version}`);
+  const server = (await get(entry.url)).downloads?.server;
+  if (!server?.url) throw new Error(`Mojang lists no server for ${version}`);
+  if (have && existsSync(join(dir, "world"))) await copyWorld(dir, `before-${version}`);
+  await download(server.url, jar, "sha1", server.sha1, `the Minecraft ${version} server from Mojang`);
+  writeFileSync(mark, version);
+}
+
+// ---- backups ----
+
+const stamp = () => new Date().toISOString().slice(0, 19).replace("T", "_").replace(/:/g, "-");
+async function copyWorld(dir, label = "backup") {
+  const world = join(dir, "world");
+  if (!existsSync(world)) return null;
+  const folder = join(dir, "..", "backups");
+  mkdirSync(folder, { recursive: true });
+  const name = `${stamp()}_${label}`;
+  cpSync(world, join(folder, name), { recursive: true, filter: (from) => !from.endsWith("session.lock") });
+  // (the newest few automatic ones are kept; ones you asked for stay)
+  const auto = readdirSync(folder).filter((n) => n.endsWith("_auto")).sort();
+  for (const old of auto.slice(0, Math.max(0, auto.length - BACKUPS_KEPT))) rmSync(join(folder, old), { recursive: true, force: true });
+  return join(folder, name);
+}
+
+// ---- linking this PC to the server on the site ----
+
+async function api(site, route, body) {
+  const response = await fetch(`${site}/api/${route}`, {
+    method: "POST", headers: { "content-type": "application/json", "x-launcher": "1" }, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000),
+  });
+  const out = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(out.error || `the site answered ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+  return out;
+}
+
+async function link() {
+  const fresh = readJson(join(KIT, "link.json"));
+  const used = readJson(join(KIT, "kit", "linked.json"));
+  const info = fresh || used;
+  if (!info?.id || !/^https:\/\/[a-z0-9.-]+$|^http:\/\/127\.0\.0\.1:\d+$/.test(info.site || "")) {
+    throw new Stop("This kit has no link to a server. Download it again from the site's Servers page.");
+  }
+  const dir = join(HOME, `server-${info.id}`);
+  mkdirSync(join(dir, "server"), { recursive: true });
+  const identityFile = join(dir, "identity.json");
+  if (fresh) {
+    const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    const spki = pair.publicKey.export({ type: "spki", format: "der" });
+    const pub = spki.subarray(spki.length - 65).toString("base64");
+    try {
+      const out = await api(fresh.site, "host_link", { id: fresh.id, code: fresh.code, pub });
+      writeJson(identityFile, { id: fresh.id, site: fresh.site, control: out.control, key: pair.privateKey.export({ type: "pkcs8", format: "pem" }) });
+      writeJson(join(KIT, "kit", "linked.json"), { id: fresh.id, site: fresh.site });
+      rmSync(join(KIT, "link.json"), { force: true });
+      log("This PC is linked to your server.");
+    } catch (error) {
+      if (error.status !== 410 || !readJson(identityFile)) throw new Stop(error.message);
+    }
+  }
+  const identity = readJson(identityFile);
+  if (!identity) throw new Stop("This PC isn't linked yet. Download the kit again from the site's Servers page.");
+  return { identity, dir: join(dir, "server") };
+}
+
+// ---- settings -> the server's files ----
+
+const freePort = () => new Promise((resolve, reject) => {
+  const probe = createNetServer();
+  probe.once("error", reject);
+  probe.listen(0, "127.0.0.1", () => { const { port } = probe.address(); probe.close(() => resolve(port)); });
+});
+
+const escapeValue = (v) => String(v).replace(/\\/g, "\\\\").replace(/[^\x20-\x7e]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
+function writeProperties(dir, config, port) {
+  const s = config.settings;
+  const wanted = {
+    // what the bridge relies on
+    "online-mode": "false", "server-ip": "127.0.0.1", "server-port": port, "enforce-secure-profile": "false",
+    "enable-rcon": "false", "enable-query": "false", "white-list": "false", "level-name": "world",
+    // the host's choices
+    motd: config.motd, "max-players": s.maxPlayers, gamemode: s.gamemode, difficulty: s.difficulty, hardcore: s.hardcore,
+    "allow-flight": s.flight, "force-gamemode": s.forceGamemode, "spawn-protection": s.spawnProtection,
+    "view-distance": s.viewDistance, "simulation-distance": s.simulationDistance,
+    "level-type": `minecraft:${s.worldType}`, "level-seed": s.seed, "generate-structures": s.structures,
+  };
+  const path = join(dir, "server.properties");
+  const lines = existsSync(path) ? readFileSync(path, "utf8").split(/\r?\n/) : [];
+  const seen = new Set();
+  const out = lines.map((row) => {
+    const m = /^\s*([^#!=\s][^=]*?)\s*=/.exec(row);
+    if (!m || !(m[1] in wanted)) return row;
+    seen.add(m[1]);
+    return `${m[1]}=${escapeValue(wanted[m[1]])}`;
+  });
+  for (const [key, value] of Object.entries(wanted)) if (!seen.has(key)) out.push(`${key}=${escapeValue(value)}`);
+  while (out.length && out[out.length - 1] === "") out.pop();
+  writeFileSync(path, `${out.join("\n")}\n`);
+}
+
+/** Settings that only take hold when the server starts again. */
+const NEEDS_RESTART = ["maxPlayers", "hardcore", "flight", "forceGamemode", "spawnProtection", "viewDistance", "simulationDistance"];
+/** Game rules, by their current name and the one older versions used. */
+const RULES = {
+  keepInventory: ["keep_inventory", "keepInventory"], mobGriefing: ["mob_griefing", "mobGriefing"],
+  daylightCycle: ["advance_time", "doDaylightCycle"], weatherCycle: ["advance_weather", "doWeatherCycle"],
+  pvp: ["pvp", "pvp"], commandBlocks: ["command_blocks_work", "commandBlocksEnabled"],
+};
+
+// ---- running ----
+
+async function main() {
+  mkdirSync(RUNTIME, { recursive: true });
+  const { identity, dir } = await link();
+  const key = createPrivateKey(identity.key);
+
+  const call = async (kind, data) => {
+    const payload = JSON.stringify(data);
+    const ts = Date.now();
+    const sig = sign("sha256", Buffer.from(`host\n${kind}\n${identity.id}\n${ts}\n${payload}`), { key, dsaEncoding: "ieee-p1363" }).toString("hex");
+    return api(identity.site, "host_call", { id: identity.id, kind, ts, payload, sig });
+  };
+
+  let config;
+  try {
+    config = (await call("checkin", { url: null, players: [], state: "Getting ready", appliedRev: 0 })).config;
+  } catch (error) {
+    throw new Stop(`Couldn't reach the site: ${error.message}`);
+  }
+
+  // Mojang's EULA is yours to accept: the kit asks, and remembers your answer on this PC.
+  const eulaFile = join(dir, "eula.txt");
+  if (!/^\s*eula\s*=\s*true\s*$/m.test(existsSync(eulaFile) ? readFileSync(eulaFile, "utf8") : "")) {
+    console.log("\nThe server is made by Mojang. To run it you must agree to the Minecraft EULA:\n  https://aka.ms/MinecraftEULA\nDon't charge people to play on your server.\n");
+    const answer = await question("Read it, then type yes and press Enter to agree (anything else stops):");
+    if (answer.toLowerCase() !== "yes") throw new Stop("The server can't run without agreeing to the EULA.");
+    writeFileSync(eulaFile, "# Agreed to in the host kit's window: https://aka.ms/MinecraftEULA\neula=true\n");
+  }
+
+  const java = STAND_IN ? null : await ensureJava();
+  if (!STAND_IN) await ensureServerJar(dir, config.version);
+  const cloudflared = LOCAL ? null : await ensureCloudflared();
+
+  const serverPort = await freePort();
+  const bridgePort = await freePort();
+
+  let child = null;
+  let ready = false;
+  let state = "Starting";
+  let restartNeeded = false;
+  let appliedRev = 0;
+  let running = config; // what the server process was started with
+  let after = null; // what to do once it stops: "restart" | "newworld" | null (close the kit)
+  let tunnelUrl = LOCAL ? `http://127.0.0.1:${bridgePort}` : null;
+  let tunnel = null;
+  let closing = false;
+  let listed = null;
+  const listeners = new Set();
+
+  const send = (command) => {
+    if (!child?.stdin.writable) throw new Error("The server isn't running.");
+    child.stdin.write(`${command}\n`);
+  };
+  /** A console command, and what the server printed just after it. */
+  const run = (command, ms = 900) => new Promise((resolve, reject) => {
+    const got = [];
+    const listener = (row) => got.push(row);
+    listeners.add(listener);
+    try { send(command); } catch (error) { listeners.delete(listener); return reject(error); }
+    setTimeout(() => { listeners.delete(listener); resolve(got); }, ms);
+  });
+  const shown = (rows) => rows.map((r) => r.replace(/^\[[\d:]+\] \[[^\]]*\]:\s*/, "")).join(" ").slice(0, 300);
+
+  let oldRules = null;
+  async function setRule(name, value) {
+    const [now, before] = RULES[name];
+    if (oldRules === null) oldRules = /unknown|incorrect/i.test((await run(`gamerule ${now}`, 600)).join(" "));
+    send(`gamerule ${oldRules ? before : now} ${value}`);
+  }
+
+  async function applyLive(next) {
+    const s = next.settings;
+    send(`difficulty ${s.difficulty}`);
+    send(`defaultgamemode ${s.gamemode}`);
+    for (const name of Object.keys(RULES)) await setRule(name, s[name]);
+    const opsFile = join(dir, "kit-ops.json");
+    const had = readJson(opsFile) || [];
+    for (const name of had) if (!next.ops.includes(name)) send(`deop ${name}`);
+    for (const name of next.ops) send(`op ${name}`);
+    writeJson(opsFile, next.ops);
+    for (const name of bridge.players()) if (next.bans.includes(name)) bridge.kick(name);
+  }
+
+  async function takeConfig(next) {
+    config = next;
+    restartNeeded = NEEDS_RESTART.some((k) => running.settings[k] !== next.settings[k]) || running.motd !== next.motd;
+    if (ready) await applyLive(next);
+    writeProperties(dir, next, serverPort);
+    if (ready && !restartNeeded) appliedRev = next.rev;
+  }
+
+  let backingUp = false;
+  async function backup(label) {
+    if (backingUp) throw new Error("A backup is already being made.");
+    backingUp = true;
+    try {
+      if (ready) {
+        send("save-off");
+        await run("save-all flush", 4000);
+      }
+      const made = await copyWorld(dir, label);
+      if (!made) throw new Error("There's no world to back up yet.");
+      return made;
+    } finally {
+      if (ready) { try { send("save-on"); } catch {} }
+      backingUp = false;
+    }
+  }
+
+  function stopServer(then) {
+    after = then;
+    if (!child) return;
+    state = then === "restart" ? "Restarting" : then === "newworld" ? "Making a new world" : "Stopping";
+    ready = false;
+    try { send("stop"); } catch {}
+    const was = child;
+    setTimeout(() => { if (child === was) was.kill(); }, 60_000).unref();
+  }
+
+  async function control(body) {
+    if (body.action === "status") return { ok: true, log: logLines.slice(-200), state, players: bridge.players(), restartNeeded };
+    if (body.action === "config") {
+      await takeConfig(body.config);
+      return { ok: true, restartNeeded };
+    }
+    if (body.action === "command") {
+      const command = String(body.arg || "").replace(/[\r\n]/g, " ");
+      if (!ready) return { ok: false, error: "The server is still starting." };
+      keep(`> ${command}`);
+      if (/^stop$/i.test(command)) { stopServer(null); return { ok: true, message: "Stopping the server." }; }
+      return { ok: true, message: shown(await run(command)) || "Sent." };
+    }
+    if (body.action === "kick") {
+      if (!/^[A-Za-z0-9_]{3,16}$/.test(body.arg || "")) return { ok: false, error: "Pick a player." };
+      send(`kick ${body.arg}`);
+      setTimeout(() => bridge.kick(body.arg), 800);
+      return { ok: true, message: `Removed ${body.arg}.` };
+    }
+    if (body.action === "backup") {
+      await backup("saved");
+      return { ok: true, message: "Backed up. It's in the backups folder on the host PC." };
+    }
+    if (body.action === "restart") { setTimeout(() => stopServer("restart"), 200); return { ok: true, message: "Restarting. Give it a minute." }; }
+    if (body.action === "newworld") { setTimeout(() => stopServer("newworld"), 200); return { ok: true, message: "Making a new world. The old one is kept in the backups folder." }; }
+    if (body.action === "stop") { setTimeout(() => stopServer(null), 200); return { ok: true, message: "Stopping." }; }
+    return { ok: false, error: "The kit doesn't know that. Download the newest kit from the site." };
+  }
+
+  let soon = null;
+  const bridge = createBridge({
+    serverPort,
+    token: () => identity.control,
+    log,
+    control,
+    changed: () => { clearTimeout(soon); soon = setTimeout(() => checkIn(), 2000); },
+    redeem: async (nonce) => {
+      try {
+        const name = (await call("redeem", { nonce })).name;
+        if (/^[A-Za-z0-9_]{3,16}$/.test(name || "")) return name;
+      } catch {}
+      return null;
+    },
+  });
+
+  let lastWord = "";
+  async function checkIn(offline = false) {
+    if (closing && !offline) return;
+    let word;
+    try {
+      const out = await call("checkin", { url: !offline && ready && tunnelUrl ? tunnelUrl : null, players: bridge.players(), state, appliedRev });
+      if (out.off) {
+        log(out.off);
+        stopServer(null);
+        return;
+      }
+      listed = out.listed;
+      word = out.full || (out.listed ? "Online: your server is in the list for everyone who can join." : "");
+      if (!offline && out.config.rev !== config.rev) await takeConfig(out.config);
+    } catch (error) {
+      if (error.status === 410) {
+        log(error.message);
+        stopServer(null);
+        return;
+      }
+      word = `Couldn't reach the site (${error.message}). Trying again.`;
+    }
+    if (word && word !== lastWord) log(word);
+    if (word) lastWord = word;
+  }
+
+  function startTunnel() {
+    let output = "";
+    tunnel = spawn(cloudflared, ["tunnel", "--no-autoupdate", "--url", `http://127.0.0.1:${bridgePort}`], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    const scan = (chunk) => {
+      output = (output + chunk.toString()).slice(-8192);
+      const m = /https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/.exec(output);
+      if (m && m[0] !== tunnelUrl) { tunnelUrl = m[0]; log("Tunnel is up."); checkIn(); }
+    };
+    tunnel.stdout.on("data", scan);
+    tunnel.stderr.on("data", scan);
+    tunnel.on("error", (error) => log(`The tunnel couldn't start (${error.code || error.message}).`));
+    tunnel.on("exit", () => {
+      tunnel = null;
+      tunnelUrl = null;
+      if (!closing) setTimeout(startTunnel, 10_000);
+    });
+  }
+
+  async function startServer() {
+    // A copy of the world before every start, so a bad day can be undone.
+    try { await copyWorld(dir, "auto"); } catch (error) { log(`Couldn't back up the world first (${error.message}).`); }
+    await ensureVersion();
+    writeProperties(dir, config, serverPort);
+    running = config;
+    restartNeeded = false;
+    state = "Starting";
+    ready = false;
+    oldRules = null;
+    const gb = Math.max(1, Math.min(4, Math.floor(totalmem() / 4 / 2 ** 30)));
+    const [command, ...args] = STAND_IN || [java, "-Xms1G", `-Xmx${gb}G`, "-jar", "server.jar", "nogui"];
+    child = spawn(command, args, { cwd: dir, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, HOSTKIT_PORT: String(serverPort) } });
+    let rest = "";
+    const read = (chunk) => {
+      process.stdout.write(chunk);
+      const text = rest + chunk.toString("utf8");
+      const cut = text.lastIndexOf("\n") + 1;
+      rest = text.slice(cut).slice(-4096);
+      for (const row of text.slice(0, cut).split(/\r?\n/).filter(Boolean)) {
+        keep(row);
+        for (const listener of listeners) listener(row);
+        if (!ready && /\]: Done \([\d.]+s\)!/.test(row)) {
+          ready = true;
+          state = "Running";
+          applyLive(config).then(() => { appliedRev = config.rev; checkIn(); }).catch((error) => log(error.message));
+        }
+      }
+    };
+    child.stdout.on("data", read);
+    child.stderr.on("data", read);
+    child.on("error", (error) => { log(`Couldn't start the server (${error.code || error.message}).`); finish(1); });
+    child.on("exit", async (code) => {
+      child = null;
+      ready = false;
+      bridge.closeAll(after ? "The server is restarting. Join again in a minute." : "The server was stopped.");
+      if (after === "newworld" && existsSync(join(dir, "world"))) {
+        const folder = join(dir, "..", "backups");
+        mkdirSync(folder, { recursive: true });
+        try { renameSync(join(dir, "world"), join(folder, `${stamp()}_old-world`)); } catch (error) { log(`Couldn't move the old world (${error.message}).`); }
+      }
+      if (after && !closing) {
+        after = null;
+        await checkIn(true);
+        return setTimeout(() => startServer().catch((error) => { log(error.message); finish(1); }), 3000);
+      }
+      if (code && !closing) log("The server stopped with an error. The lines above say why.");
+      finish(code || 0);
+    });
+  }
+
+  async function ensureVersion() {
+    if (!STAND_IN) await ensureServerJar(dir, config.version);
+  }
+
+  let finished = false;
+  async function finish(code) {
+    if (finished) return;
+    finished = true;
+    closing = true;
+    state = "Off";
+    await checkIn(true);
+    tunnel?.kill();
+    bridge.server.close();
+    log("Your server is off. Your world is saved.");
+    process.exit(code);
+  }
+
+  await new Promise((resolve, reject) => {
+    bridge.server.once("error", reject);
+    bridge.server.listen(bridgePort, "127.0.0.1", resolve);
+  });
+  console.log(`\n"${config.name}"\nChange its settings on the site's Servers page. Keep this window open while people play.\nType stop here (or press Stop on the site) to turn it off.\nWorld and backups: ${join(dir, "..")}\n`);
+  onLine = (text) => {
+    if (text.trim().toLowerCase() === "stop") return stopServer(null);
+    try { send(text); } catch (error) { console.log(error.message); }
+  };
+  await startServer();
+  if (!LOCAL) startTunnel();
+  setInterval(checkIn, Number(LOCAL && process.env.HOSTKIT_CHECKIN_MS) || CHECKIN_MS);
+  setInterval(() => { if (ready && bridge.players().length) backup("auto").catch((error) => log(error.message)); }, BACKUP_MS);
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => stopServer(null));
+  process.on("uncaughtException", (error) => log(`Error (still running): ${error?.stack || error}`));
+}
+
+main().catch((error) => {
+  console.log(`\n[Host] ${error instanceof Stop ? error.message : `Something went wrong: ${error?.message || error}`}`);
+  process.exit(1);
+});

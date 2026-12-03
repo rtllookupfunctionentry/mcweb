@@ -1,0 +1,144 @@
+/* The casino pages (Blackjack, Texas Hold'em, Roulette). Chrome follows the site's colour theme
+   (--t-* roles); the felt, chips and cards are the table itself and stay the same in every theme.
+   Corners are squircles (--sq), no rings or hairlines: states are fills and lifts. */
+html.cs { height: 100%; }
+.cs body, body.cs-body { margin: 0; min-height: 100dvh; background: var(--t-bg, #0b1016); color: var(--t-text, #c9d5e0); font: 500 15px/1.35 "Launcher Sans", system-ui, sans-serif; overflow: hidden; user-select: none; }
+body.cs-body { --r: calc(14px * var(--sq, 1)); --r-s: calc(9px * var(--sq, 1)); --felt: #0f5c3b; --felt-d: #083d27; --rail: #2b1a10;
+  --chip-w: 54px; display: flex; flex-direction: column; height: 100dvh; }
+.cs-body button { font: inherit; color: inherit; cursor: pointer; border: 0; }
+.cs-body button:disabled { cursor: default; opacity: .45; }
+
+/* ---- top bar ---- */
+.cs-bar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: var(--t-surface, #141b24); flex: none; z-index: 5; }
+.cs-back { width: 38px; height: 38px; border-radius: var(--r-s); background: var(--t-surface-2, #1a232f); display: grid; place-items: center; color: inherit; text-decoration: none; font-size: 20px; }
+.cs-back:hover { filter: brightness(1.25); }
+.cs-title { font-weight: 800; font-size: 18px; letter-spacing: .2px; }
+.cs-sub { color: var(--t-text-dim, #8191a3); font-size: 13px; }
+.cs-grow { flex: 1; }
+.cs-btn { padding: 9px 16px; border-radius: var(--r-s); background: var(--t-surface-2, #1a232f); font-weight: 700; transition: filter .12s, transform .12s; }
+.cs-btn:hover:not(:disabled) { filter: brightness(1.3); }
+.cs-btn:active:not(:disabled) { transform: translateY(1px); }
+.cs-btn.pri { background: var(--t-play, #5c9e1f); color: #fff; }
+.cs-btn.acc { background: var(--t-accent, #66c0f4); color: var(--t-accent-text, #06121c); }
+.cs-btn.bad { background: var(--t-danger, #d9443f); color: #fff; }
+.cs-btn.on { background: color-mix(in srgb, var(--t-accent, #66c0f4) 30%, var(--t-surface-2, #1a232f)); }
+.cs-wallet { display: flex; align-items: center; gap: 8px; padding: 6px 14px 6px 8px; border-radius: var(--r-s); background: var(--t-surface-2, #1a232f); font-weight: 800; font-variant-numeric: tabular-nums; }
+.cs-wallet small { font-weight: 600; color: var(--t-text-dim, #8191a3); font-size: 12px; }
+.cs-wallet .cs-chip { --chip-w: 28px; }
+.cs-wallet.bump { animation: cs-bump .5s; }
+@keyframes cs-bump { 30% { transform: scale(1.12); background: color-mix(in srgb, var(--t-play, #5c9e1f) 45%, var(--t-surface-2, #1a232f)); } }
+
+/* ---- lobby ---- */
+.cs-lobby { flex: 1; display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(300px, 1fr); gap: 18px; padding: 20px; overflow: auto; align-content: start; }
+.cs-lobby h2 { margin: 0 0 12px; font-size: 20px; }
+.cs-tables { display: grid; gap: 12px; }
+.cs-tcard { display: flex; align-items: center; gap: 16px; padding: 16px 18px; border-radius: var(--r); background: var(--t-surface, #141b24); }
+.cs-tcard .felt { width: 84px; height: 56px; border-radius: calc(26px * var(--sq, 1)); background: radial-gradient(ellipse at 50% 40%, var(--felt), var(--felt-d)); flex: none; box-shadow: 0 0 0 5px var(--rail); }
+.cs-tcard b { font-size: 17px; display: block; }
+.cs-tcard .cs-sub { margin-top: 2px; }
+.cs-note { color: var(--t-text-dim, #8191a3); font-size: 13px; line-height: 1.5; margin: 14px 2px 0; }
+.cs-panel { background: var(--t-surface, #141b24); border-radius: var(--r); padding: 16px 18px; }
+.cs-tabs { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+.cs-tabs button { padding: 6px 12px; border-radius: var(--r-s); background: transparent; color: var(--t-text-dim, #8191a3); font-weight: 700; font-size: 13px; }
+.cs-tabs button.on { background: color-mix(in srgb, var(--t-accent, #66c0f4) 24%, transparent); color: var(--t-text, #c9d5e0); }
+.cs-lb { display: grid; gap: 2px; }
+.cs-lb .row { display: grid; grid-template-columns: 28px 1fr auto; gap: 10px; align-items: center; padding: 7px 8px; border-radius: var(--r-s); font-variant-numeric: tabular-nums; }
+.cs-lb .row.me { background: color-mix(in srgb, var(--t-accent, #66c0f4) 16%, transparent); }
+.cs-lb .row .rk { color: var(--t-text-dim, #8191a3); font-weight: 800; text-align: right; }
+.cs-lb .row:nth-child(-n+3) .rk { color: var(--t-podium, #f0b847); }
+.cs-lb .row b { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cs-lb .none { color: var(--t-text-dim, #8191a3); padding: 10px 8px; }
+.cs-drawer { position: fixed; right: 0; top: 0; bottom: 0; width: min(380px, 100vw); background: var(--t-surface, #141b24); z-index: 30; padding: 18px; overflow: auto; transform: translateX(105%); transition: transform .22s ease; box-shadow: -12px 0 40px #0008; }
+.cs-drawer.open { transform: none; }
+.cs-drawer h3 { margin: 0 0 12px; display: flex; align-items: center; justify-content: space-between; }
+
+/* ---- the table ---- */
+.cs-main { flex: 1; position: relative; min-height: 0; display: flex; flex-direction: column; }
+.cs-felt { position: relative; flex: 1; min-height: 0; margin: 10px 14px 0; border-radius: calc(46px * var(--sq, 1)); background: radial-gradient(ellipse 80% 70% at 50% 42%, var(--felt) 0%, var(--felt-d) 100%); box-shadow: 0 0 0 10px var(--rail), 0 18px 50px #000a, inset 0 0 90px #0007; overflow: hidden; }
+.cs-felt::before { content: ""; position: absolute; inset: 0; opacity: .08; pointer-events: none; background-image: repeating-linear-gradient(45deg, #fff 0 1px, transparent 1px 4px), repeating-linear-gradient(-45deg, #000 0 1px, transparent 1px 4px); }
+.cs-label { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); font-weight: 900; letter-spacing: 6px; text-transform: uppercase; font-size: clamp(16px, 2.6vw, 30px); color: #ffffff1c; white-space: nowrap; pointer-events: none; text-align: center; }
+.cs-actions { flex: none; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 12px 150px 14px 14px; min-height: 76px; flex-wrap: wrap; }
+.cs-actions .cs-btn { min-width: 92px; padding: 13px 20px; font-size: 16px; }
+.cs-msg { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); padding: 7px 16px; border-radius: var(--r-s); background: #000a; font-weight: 700; z-index: 3; white-space: nowrap; }
+.cs-timer { position: absolute; left: 0; bottom: 0; height: 5px; background: var(--t-accent, #66c0f4); width: 100%; transform-origin: left; transform: scaleX(0); z-index: 4; border-radius: 0; }
+.cs-toasts { position: fixed; top: 64px; right: 14px; display: grid; gap: 8px; z-index: 50; pointer-events: none; }
+.cs-toast { padding: 11px 16px; border-radius: var(--r-s); background: var(--t-surface-2, #1a232f); box-shadow: 0 8px 30px #0009; animation: cs-in .3s ease; max-width: 320px; }
+.cs-toast.bad { background: color-mix(in srgb, var(--t-danger, #d9443f) 70%, #000); color: #fff; }
+.cs-toast.ach { background: linear-gradient(135deg, #7c5a14, #c9942a); color: #fff; }
+.cs-toast.ach b { display: block; }
+@keyframes cs-in { from { opacity: 0; transform: translateX(30px); } }
+
+/* ---- cards ---- */
+.pc { --cw: 74px; width: var(--cw); aspect-ratio: 167 / 243; position: relative; perspective: 700px; flex: none; }
+.pc .in { position: absolute; inset: 0; transform-style: preserve-3d; transition: transform .45s cubic-bezier(.3, .7, .3, 1); }
+.pc.down .in { transform: rotateY(180deg); }
+.pc .f, .pc .b { position: absolute; inset: 0; border-radius: calc(7px * var(--sq, 1)); backface-visibility: hidden; overflow: hidden; box-shadow: 0 3px 8px #0008; }
+.pc .f { background: #fff; }
+.pc .f img { width: 100%; height: 100%; display: block; }
+.pc .b { transform: rotateY(180deg); background: #7d1c26; background-image: repeating-linear-gradient(45deg, #ffffff22 0 3px, transparent 3px 9px), repeating-linear-gradient(-45deg, #ffffff22 0 3px, transparent 3px 9px); box-shadow: 0 3px 8px #0008, inset 0 0 0 5px #f4eee4; }
+.pc.deal { animation: cs-deal .5s cubic-bezier(.2, .8, .25, 1) both; animation-delay: var(--d, 0s); }
+@keyframes cs-deal { from { transform: translate(var(--fx, 0px), var(--fy, -160px)) rotate(-25deg) scale(.7); opacity: 0; } 60% { opacity: 1; } }
+.pc.win { filter: drop-shadow(0 0 10px #ffe08a); }
+.pc.dim { filter: brightness(.6); }
+.cs-hand { display: flex; position: relative; min-height: calc(var(--cw, 74px) * 1.45); }
+.cs-hand .pc + .pc { margin-left: calc(var(--cw, 74px) * -.3); }
+.cs-hand .pc { transition: margin .2s; }
+
+/* ---- chips (round game pieces, drawn in CSS) ---- */
+.cs-chip { --c: #d93a3a; --chip-w: 54px; width: var(--chip-w); aspect-ratio: 1; border-radius: 50%; corner-shape: round; position: relative; flex: none; display: grid; place-items: center; color: #fff; font-weight: 900; font-size: calc(var(--chip-w) * .27); text-shadow: 0 1px 2px #0008;
+  background: radial-gradient(circle, var(--c) 0 56%, transparent 57%), repeating-conic-gradient(#fff 0 12deg, var(--c) 12deg 30deg); box-shadow: 0 3px 0 color-mix(in srgb, var(--c) 50%, #000), 0 5px 8px #0007; }
+.cs-chip::before { content: ""; position: absolute; inset: 14%; border-radius: 50%; corner-shape: round; background: color-mix(in srgb, var(--c) 78%, #fff 0%); box-shadow: inset 0 0 0 0 transparent, inset 0 -3px 6px #0004, inset 0 3px 6px #fff3; }
+.cs-chip > span { position: relative; z-index: 1; }
+.cs-chip.k10 { --c: #8d96a3; } .cs-chip.k50 { --c: #d93a3a; } .cs-chip.k100 { --c: #2b2f36; } .cs-chip.k500 { --c: #7a3fb8; }
+.cs-chip.k1000 { --c: #d49a1c; } .cs-chip.k5000 { --c: #1f8a52; } .cs-chip.k10000 { --c: #2563c4; } .cs-chip.k50000 { --c: #c0306b; }
+.cs-chip.sm { --chip-w: 36px; }
+.cs-rack { display: flex; gap: 10px; align-items: center; }
+.cs-rack button.cs-chip { transition: transform .12s; padding: 0; }
+.cs-rack button.cs-chip:hover:not(:disabled) { transform: translateY(-5px); }
+.cs-rack button.cs-chip:active:not(:disabled) { transform: translateY(-1px) scale(.96); }
+.cs-rack button.cs-chip.sel { transform: translateY(-9px); filter: brightness(1.2) drop-shadow(0 6px 6px #0008); }
+.cs-stack { position: relative; width: var(--chip-w, 40px); height: calc(var(--chip-w, 40px) + var(--h, 0px)); }
+.cs-stack .cs-chip { position: absolute; left: 0; bottom: var(--b, 0px); --chip-w: var(--cw2, 40px); }
+.cs-pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 4px; border-radius: var(--r-s); background: #000b; font-weight: 800; font-variant-numeric: tabular-nums; }
+.cs-pill .cs-chip { --chip-w: 20px; box-shadow: none; }
+.cs-flyer { position: fixed; z-index: 40; pointer-events: none; transition: transform .7s cubic-bezier(.3, .7, .2, 1), opacity .7s; }
+
+/* ---- seats ---- */
+.cs-seat { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.cs-name { padding: 4px 12px; border-radius: var(--r-s); background: #000b; font-weight: 700; font-size: 13px; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: background .2s, transform .2s; }
+.cs-seat.me .cs-name { background: color-mix(in srgb, var(--t-accent, #66c0f4) 55%, #000); }
+.cs-seat.turn .cs-name { background: var(--t-play, #5c9e1f); color: #fff; transform: scale(1.1); }
+.cs-seat.away { opacity: .55; }
+.cs-seat .sit { padding: 7px 14px; border-radius: var(--r-s); background: #0007; color: #fff9; font-weight: 700; font-size: 13px; }
+.cs-seat .sit:hover { background: #000b; color: #fff; }
+.cs-total { padding: 2px 9px; border-radius: var(--r-s); background: #000c; font-weight: 800; font-size: 14px; font-variant-numeric: tabular-nums; }
+.cs-total.bust { background: var(--t-danger, #d9443f); }
+.cs-total.bj { background: var(--t-podium, #f0b847); color: #2a1a00; }
+.cs-badge { padding: 2px 10px; border-radius: var(--r-s); font-weight: 900; font-size: 13px; background: #000c; }
+.cs-badge.win { background: var(--t-play, #5c9e1f); color: #fff; }
+.cs-badge.lose { background: var(--t-danger, #d9443f); color: #fff; }
+.cs-badge.push { background: #5a6575; color: #fff; }
+.cs-float { position: absolute; top: -26px; font-weight: 900; font-size: 20px; text-shadow: 0 2px 6px #000; animation: cs-rise 2.6s ease-out forwards; pointer-events: none; }
+.cs-float.pos { color: #8bf06b; } .cs-float.neg { color: #ff8a80; }
+@keyframes cs-rise { to { transform: translateY(-34px); opacity: 0; } }
+
+@media (max-width: 900px) { .cs-lobby { grid-template-columns: 1fr; } .cs-felt { margin: 6px 6px 0; border-radius: calc(30px * var(--sq, 1)); } }
+@media (max-height: 700px) { .pc { --cw: 62px; } .cs-actions { min-height: 62px; padding: 8px; } .cs-actions .cs-btn { padding: 9px 16px; } .cs-chip { --chip-w: 46px; } }
+
+/* ---- hold'em board, roulette cloth ---- */
+.cs-board { gap: 8px; }
+.cs-board .pc + .pc { margin-left: 0; }
+.cs-board .pc { --cw: 64px; }
+.rl-spot { position: absolute; display: grid; place-items: center; box-sizing: border-box; color: #fff; font-weight: 800; font-size: calc(var(--u) * .34); cursor: pointer; transition: filter .1s, background .15s; border: calc(var(--u) * .03) solid #0b3a26; border-radius: calc(5px * var(--sq, 1)); }
+.rl-spot.red { background: #c4262e; } .rl-spot.black { background: #17181c; } .rl-spot.green { background: #0f7a45; }
+.rl-spot.out { background: #0f6a45; font-size: calc(var(--u) * .3); text-align: center; }
+.rl-spot:hover { filter: brightness(1.25); }
+.rl-spot.hl { filter: brightness(1.45); }
+.rl-spot.win { animation: rl-win .9s ease-in-out infinite alternate; z-index: 1; }
+@keyframes rl-win { to { filter: brightness(1.9) saturate(1.4); transform: scale(1.06); } }
+.rl-dia { width: 36%; aspect-ratio: 1; transform: rotate(45deg) scale(.8); background: currentColor; display: block; border-radius: 3px; }
+.rl-spot.dia.red { color: #c4262e; background: #0f6a45; } .rl-spot.dia.black { color: #17181c; background: #0f6a45; }
+.rl-zone { position: absolute; width: calc(var(--u) * .3); height: calc(var(--u) * .3); transform: translate(-50%, -50%); border-radius: 50%; corner-shape: round; cursor: pointer; z-index: 2; }
+.rl-zone:hover { background: #ffffff55; }
+.cs-seat.bj { position: relative; transform: none; min-width: 0; flex: 1 1 0; }
+.cs-lobby[hidden], .cs-main[hidden], .cs-msg[hidden], .cs-total[hidden] { display: none !important; }

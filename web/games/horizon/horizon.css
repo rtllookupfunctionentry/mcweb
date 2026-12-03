@@ -1,0 +1,47 @@
+/* The Horizon page: /site.css plus its header colour and the game frame. */
+/* The header is Minecraft's (site.css .mc-hero: its art and green). */
+
+.step-get .howto { color: var(--text); }
+/* (a world import or export that failed, worlds.js) */
+#hz-world-status.bad { color: var(--bad); }
+/* The Sequel's link under PLAY (the launcher's own jump tile, lx-jump). */
+.hz-sequel { display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 14px; border: 1px solid var(--line); border-radius: var(--ls-r-xl); background: var(--ls-card); box-shadow: var(--ls-edge), var(--ls-e1);
+  color: var(--text); text-decoration: none; transition: transform 0.18s var(--ls-ease), border-color var(--ls-fast); }
+.hz-sequel:hover { transform: translateY(-2px); border-color: rgba(102, 192, 244, 0.4); box-shadow: var(--ls-edge), var(--ls-e2); }
+.hz-sequel:focus-visible { outline: none; box-shadow: var(--ring); }
+.hz-sequel:active { transform: translateY(0); transition-duration: 0.06s; }
+.hz-sequel-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 1.45; color: var(--muted); }
+.hz-sequel-text strong { color: var(--strong); font-size: 14px; font-weight: 700; }
+.hz-sequel svg { flex: none; color: var(--muted); transition: transform 0.18s var(--ls-ease), color var(--ls-fast); }
+.hz-sequel:hover svg { color: var(--accent); transform: translateX(2px); }
+@media (prefers-reduced-motion: reduce) { .hz-sequel, .hz-sequel svg { transition: none; } .hz-sequel:hover { transform: none; } }
+/* (a touch screen keeps no hover: a tapped tile doesn't stay lifted, and it gives a little as it's pressed) */
+@media (hover: none) { .hz-sequel:hover:not(:active) { transform: none; } .hz-sequel:active { transform: scale(0.985); } }
+/* LOAD GAME FILE's look before and after the first install is shared in site.css. */
+.horizon-ready #horizon-get-help { display: none; }
+.horizon-locked #horizon-update-help { display: none; }
+
+/* The game: a full-window frame above the page. */
+.horizon-stage { position: fixed; inset: 0; z-index: 10; background: #000; }
+.horizon-stage iframe { display: block; width: 100%; height: 100%; border: 0; background: #000; }
+/* The Social button steps aside while the game runs; P still opens it. */
+body[data-game-active] .ls-fab { display: none; }
+.horizon-window-quit { position: absolute; top: 10px; left: 10px; z-index: 2; display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px 6px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.16); border-radius: calc(10px * var(--sq, 1));  background: rgba(8, 12, 18, 0.8); color: #f4f7fa; font-weight: 650; font-size: 13px;
+  cursor: pointer; opacity: 0.55; transition: opacity 0.15s; }
+.horizon-window-quit:hover, .horizon-window-quit:focus-visible { opacity: 1; }
+.horizon-return-row { display: flex; justify-content: center; gap: 22px; flex-wrap: wrap; }
+.horizon-quit-link { color: var(--bad); }
+
+/* Locked until the game is unpacked (horizon.js lifts it). */
+/* (More stays while a half-unpacked file is left over, for its Remove button.) */
+.horizon-locked .mc-steps > section:not(.step-get), .horizon-locked:not(.horizon-leftovers) .mc-steps > details { display: none !important; }
+/* The game died (horizon.js showCrash): what happened, what to do, PLAY AGAIN */
+.hz-crash { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid var(--bad); border-radius: var(--ls-r-xl); background: var(--ls-card); box-shadow: var(--ls-edge), var(--ls-e1); font-size: 13px; line-height: 1.45; color: var(--text); }
+.hz-crash[hidden] { display: none; }
+/* (it rises in when the game stops, like the page's cards) */
+.hz-crash:not([hidden]) { animation: site-rise var(--ls-t3) var(--ls-ease-out); }
+.hz-crash > strong { color: var(--strong); font-size: 14px; }
+.hz-crash ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.hz-crash-error { margin: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.hz-crash .mc-button { width: 100%; }

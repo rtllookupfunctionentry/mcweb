@@ -1,36 +1,60 @@
+/* Every game's page (/games/<id>/): a header with the game's banner art and
+   logo, then the steps. It's the launcher's look: the colours, buttons, cards,
+   inputs and motion all come from the --ls-* tokens in /social/social.css (the
+   short names below point at them), and html.ls-light is the light theme.
+   Each page sets --hero-art on :root (its own .css; Minecraft's is below), which
+   both the header and the soft glow behind the top of the page use. */
 :root {
-  color-scheme: light;
-  --paper: #f7f7f4;
-  --ink: #171816;
-  --muted: #73766f;
-  --glyph: #aeb1ab;
-  --line: #dadcd6;
-  --red: #d5231f;
-  --red-dark: #8e1613;
-  --surface-red: #ef323d;
-  --green: #3d6f25;
-  font-family: "Helvetica Neue", Arial, sans-serif;
-  font-stretch: normal;
+  color-scheme: dark;
+  --bg: var(--ls-bg);
+  --panel: var(--ls-panel);
+  --panel2: var(--ls-panel2);
+  --line: var(--ls-line);
+  --line2: var(--ls-line-strong);
+  --text: var(--ls-text);
+  --strong: var(--ls-strong);
+  --muted: var(--ls-muted);
+  --accent: var(--ls-accent);
+  --green: var(--ls-green);
+  --ok: var(--ls-ok);
+  --warn: var(--ls-warn);
+  --bad: var(--ls-bad);
+  --ease: var(--ls-ease);
+  --spring: var(--ls-spring);
+  --ring: var(--ls-ring);
+  /* a well sunk into a card (the get-the-game bar, lists, drop zones) */
+  --well: rgba(5, 9, 13, 0.36);
+  /* the buttons' faces, as the launcher's .ls-btn paints them: the grey one, its glow, and the sheen a face takes on hover */
+  --mc-grey-face: linear-gradient(180deg, #283546, #212c3a);
+  --mc-grey-hi: rgba(255, 255, 255, 0.07);
+  --mc-grey-glow: 0 3px 8px rgba(0, 0, 0, 0.2);
+  --mc-blue-glow: 0 4px 12px -3px rgba(21, 119, 208, 0.55);
+  --mc-sheen-grey: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.03));
+  --mc-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.17), rgba(255, 255, 255, 0.04));
   --mc-safe-width: calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
   --mc-safe-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
-  background: var(--paper);
-  color: var(--ink);
+  font: 15px/1.55 var(--ls-font);
+  font-feature-settings: "cv11", "ss01";
+  background: var(--bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
 }
+:root:has(.mc-hero) { --hero-art: url(/launcher/art/minecraft-hero.webp); }
+.mc-hero { --hero-tint: #3f6b34; }
 
-* { box-sizing: border-box; }
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--ls-scroll) transparent; }
 [hidden] { display: none !important; }
-
 html, body { width: 100%; min-height: 100%; }
-
-body {
-  min-height: 100dvh;
-  margin: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-  background: var(--paper);
-}
-
-button, a { font: inherit; font-stretch: normal; }
+body { min-height: 100dvh; margin: 0; overflow-x: hidden; background: radial-gradient(900px 500px at 50% -120px, rgba(26, 159, 255, 0.12), transparent 70%), var(--bg); }
+body[data-game-active="true"] { background: #000; }
+button, a, input, textarea { font: inherit; }
+a { color: var(--accent); text-underline-offset: 2px; }
+a, button { -webkit-tap-highlight-color: transparent; }
+::selection { background: rgba(102, 192, 244, 0.35); }
+/* code as in the launcher's pages; keys are keycaps, a small grey button face on its lip */
+code, kbd { padding: 1px 5px; border-radius: calc(4px * var(--sq, 1)); background: var(--ls-panel3); color: var(--strong); font: 12.5px ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+kbd { display: inline-block; min-width: 1.85em; margin: 0 1px; padding: 1px 6px; border-radius: calc(6px * var(--sq, 1)); text-align: center; font: 700 11.5px/1.6 var(--ls-font); vertical-align: 1px;
+  box-shadow: 0 2px 0 var(--ls-grey-lip); }
 
 #minecraft-canvas {
   position: fixed;
@@ -44,482 +68,707 @@ button, a { font: inherit; font-stretch: normal; }
   touch-action: none;
 }
 
-.launcher {
-  position: relative;
-  z-index: 50;
-  width: 100%;
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
-  min-width: 0;
-  min-height: 100dvh;
-  padding: clamp(32px, 6vh, 68px) clamp(40px, 7vw, 96px) clamp(28px, 5vh, 52px);
-  overflow-x: hidden;
-  background: var(--paper);
+/* ---- Layout ---- */
+
+.site { position: relative; isolation: isolate; overflow-x: clip; display: flex; justify-content: center; padding: 0 16px; }
+/* The game's art, blurred and dimmed, glowing behind the top of the page. */
+.site::before { content: ""; position: absolute; z-index: -1; inset: -80px -60px auto; height: 820px; pointer-events: none;
+  background: var(--hero-art, none) center top / cover no-repeat; filter: blur(56px) saturate(1.25) brightness(0.62); opacity: 0.5;
+  -webkit-mask-image: linear-gradient(180deg, #000 20%, transparent 92%); mask-image: linear-gradient(180deg, #000 20%, transparent 92%);
+  animation: site-glow 1.6s var(--ease) backwards; }
+@keyframes site-glow { from { opacity: 0; } }
+body[data-game-active] .site::before { display: none; }
+.site-shell { display: grid; gap: 18px; width: min(1180px, 100%); }
+/* A store page: the header art and the steps on the left; on the right, what to do (PLAY, LOAD GAME
+   FILE, how things stand, the update box) in one card that stays in view while the page scrolls. */
+.gp-layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; align-items: start; gap: 18px 24px; }
+.gp-layout > .hero, .gp-layout > .mc-steps { grid-column: 1; }
+.gp-side { grid-column: 2; grid-row: 1 / span 2; position: sticky; top: 16px; display: grid; gap: 14px; }
+/* the page's parts rise in, one after another (once; the steps that appear after an install rise in too) */
+.site-shell > :not(.gp-layout), .gp-layout > .hero, .gp-side, .mc-steps > * { animation: site-rise 0.42s var(--ls-ease-out) backwards; }
+.gp-layout > .hero { animation-delay: 0.03s; }
+.gp-side { animation-delay: 0.07s; }
+.mc-steps > :nth-child(1) { animation-delay: 0.1s; }
+.mc-steps > :nth-child(2) { animation-delay: 0.13s; }
+.mc-steps > :nth-child(3) { animation-delay: 0.16s; }
+.mc-steps > :nth-child(4) { animation-delay: 0.19s; }
+.mc-steps > :nth-child(5) { animation-delay: 0.22s; }
+.mc-steps > :nth-child(n + 6) { animation-delay: 0.25s; }
+@keyframes site-rise { from { opacity: 0; transform: translateY(8px); } }
+/* (the launcher's banner, v2: a deep blue strip, brightest in the middle where the words are, lit along its top; here a rounded card) */
+.lx-banner { display: flex; align-items: center; justify-content: center; gap: 11px; margin-top: 14px; padding: 9px 18px; border-radius: var(--ls-r-lg);
+  background: radial-gradient(60% 140% at 50% 0%, rgba(102, 192, 244, 0.28), transparent 70%), linear-gradient(90deg, #0e3657, #175b90 50%, #0e3657);
+  color: #fff; font-size: 13.5px; font-weight: 600; line-height: 1.4; letter-spacing: 0.005em; text-shadow: 0 1px 1px rgba(0, 0, 0, 0.25);
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.25), var(--ls-e1); }
+.lx-banner-ic { flex: none; display: inline-flex; padding: 5px; border-radius: calc(8px * var(--sq, 1)); background: linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.1));
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2); }
+/* (the End banner's lock is drawn by its script after sign-in: its chip keeps its size until then) */
+.lx-banner-ic:empty { width: 26px; height: 26px; }
+/* (and a remembered End banner, shown before that, draws the same lock meanwhile) */
+.lx-end-banner .lx-banner-ic:empty::before { content: ""; width: 16px; height: 16px; background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='11' width='16' height='10' rx='2'/%3E%3Cpath d='M8 11V7a4 4 0 0 1 8 0v4'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='11' width='16' height='10' rx='2'/%3E%3Cpath d='M8 11V7a4 4 0 0 1 8 0v4'/%3E%3C/svg%3E") center / contain no-repeat; }
+.lx-end-banner.open .lx-banner-ic:empty::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='11' width='16' height='10' rx='2'/%3E%3Cpath d='M8 11V7a4 4 0 0 1 7.9-1'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='11' width='16' height='10' rx='2'/%3E%3Cpath d='M8 11V7a4 4 0 0 1 7.9-1'/%3E%3C/svg%3E"); }
+.lx-banner-text { white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; }
+.lx-end-banner { background: linear-gradient(90deg, #26123a, #43205f 50%, #26123a); }
+.lx-end-banner.open { background: linear-gradient(90deg, #3b1658, #6d32a0 50%, #3b1658); }
+.lx-banner:not([hidden]) + .lx-end-banner { margin-top: 0; }
+/* Minecraft's End notice sits under the action card, as under the launcher's play bar: a card the column's width,
+   its words from the left and the lock level with their first line. */
+.gp-side > .lx-end-banner { align-items: flex-start; justify-content: flex-start; margin: 0; padding: 12px 14px; border-radius: var(--ls-r-xl); font-size: 13px; line-height: 1.45; }
+.gp-side > .lx-end-banner .lx-banner-ic { margin-top: -3px; }
+/* (it rises in with the card, or on its own when sign-in brings it on a first visit) */
+.gp-side > .lx-end-banner { animation: site-rise 0.42s var(--ls-ease-out) 0.1s backwards; }
+
+.mc-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0 0; }
+.mc-back { display: inline-flex; align-items: center; gap: 4px; padding: 7px 15px 7px 9px; border: 1px solid rgba(255, 255, 255, 0.09); border-radius: calc(10px * var(--sq, 1)); 
+  background: rgba(16, 22, 30, 0.8); color: var(--text); font-weight: 650; font-size: 14px; text-decoration: none;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+  transition: background var(--ls-fast), color var(--ls-fast), border-color var(--ls-fast), transform var(--ls-t2) var(--spring); }
+.mc-back svg { transition: transform 0.2s var(--ease); }
+.mc-back:hover { color: var(--strong); background: rgba(30, 41, 55, 0.92); border-color: rgba(255, 255, 255, 0.16); }
+.mc-back:hover svg { transform: translateX(-3px); }
+.mc-back:active { transform: translateY(1px); }
+.mc-back:focus-visible { outline: none; box-shadow: var(--ring); }
+/* LAUNCHER: back to the launcher's home. */
+/* (the launcher's top-bar brand: same weight, tracking and hover) */
+.mc-brand { display: inline-flex; align-items: center; gap: 10px; padding: 6px 4px; border-radius: calc(8px * var(--sq, 1)); color: var(--strong); font-weight: 800; font-size: 14px; letter-spacing: 0.16em;
+  text-decoration: none; transition: opacity var(--ls-fast); }
+.mc-brand svg { transition: transform 0.35s var(--spring); filter: drop-shadow(0 3px 8px rgba(26, 159, 255, 0.32)); }
+a.mc-brand:hover { opacity: 0.88; }
+a.mc-brand:hover svg { transform: rotate(-8deg) scale(1.08); }
+.mc-brand:focus-visible { outline: none; box-shadow: var(--ring); }
+
+/* The header: the game's banner art (1920×620) under a scrim, its logo or name and one line on top. */
+/* (--hero-tint, the page's colour under the art, is painted with it: a colour on the header itself shows as a fringe along its clipped edges) */
+/* (width: a grid item with an aspect ratio doesn't stretch; without it, min-height would widen the header) */
+.hero { position: relative; display: flex; align-items: flex-end; width: 100%; aspect-ratio: 31 / 10; min-height: 228px; border-radius: var(--ls-r-xl); overflow: hidden; isolation: isolate;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.25), 0 24px 60px -12px rgba(0, 0, 0, 0.7); }
+.hero::before { content: ""; position: absolute; inset: 0; z-index: -2; background: var(--hero-art, none) var(--hero-pos, center) / cover no-repeat, var(--hero-tint, #1a232f);
+  animation: hero-in 1.4s var(--ease) backwards; }
+.hero::after { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; border-radius: inherit;
+  background: linear-gradient(90deg, rgba(8, 12, 17, 0.66), rgba(8, 12, 17, 0.18) 58%, transparent 80%), linear-gradient(0deg, rgba(8, 12, 17, 0.78), rgba(8, 12, 17, 0.2) 48%, transparent 70%);
+  box-shadow: none; }
+@keyframes hero-in { from { opacity: 0; transform: scale(1.06); } }
+/* Once it's in, the art drifts very slowly (scale and translate, which add to any transform a page gives it; the
+   zoom keeps the edges outside the header). Not while a game runs, nor on a Chromebook or small machine (gp-lite,
+   the head script: the games need the GPU), nor with reduced motion; a hidden tab doesn't run it at all. */
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.gp-lite) body:not([data-game-active]) .hero::before { animation: hero-in 1.4s var(--ease) backwards, hero-drift 30s ease-in-out 1.4s infinite alternate; }
 }
+@keyframes hero-drift { to { scale: 1.06; translate: -1.2% -0.8%; } }
+.hero-text { position: relative; z-index: 1; max-width: 800px; padding: 30px 34px 28px; }
+/* (its lines come in one after another: a kicker, the logo or name, then the line under it) */
+.hero-text > * { animation: hero-text-in 0.7s var(--ls-ease-out) 0.12s backwards; }
+.hero-text > :nth-child(2) { animation-delay: 0.2s; }
+.hero-text > :nth-child(n + 3) { animation-delay: 0.28s; }
+@keyframes hero-text-in { from { opacity: 0; transform: translateY(10px); } }
+/* Logos differ in shape: each sits in the same height of box (pages can tune --logo-h), bottom left. */
+.hero-logo { display: block; width: auto; height: var(--logo-h, 104px); max-width: min(100%, 440px); margin-bottom: 14px; object-fit: contain; object-position: left bottom;
+  filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.55)); }
+.hero h1 { margin: 0; color: #fff; font-size: 50px; line-height: 1.02; font-weight: 850; letter-spacing: -0.025em; text-shadow: 0 3px 22px rgba(0, 0, 0, 0.6); }
+.hero h1:not(:has(.hero-logo)) { margin-bottom: 12px; }
+.hero p { margin: 0; color: #eef3f8; font-size: 16px; line-height: 1.5; font-weight: 500; text-shadow: 0 1px 12px rgba(0, 0, 0, 0.8), 0 1px 2px rgba(0, 0, 0, 0.6); }
 
-body[data-launcher-state="game"] {
-  overflow: hidden;
-  background: #000;
+/* ---- Steps ---- */
+
+.mc-steps { display: grid; gap: 16px; }
+/* A step is a launcher card (.lx-card): same face, edge, radius and shadow; its title is the section size (modal heads, "Active now"). */
+/* (the design system's card, .ls-card: line, card face, lit top edge, resting shadow) */
+.panel { padding: 22px 24px; border: 1px solid var(--line); border-radius: var(--ls-r-lg); background: var(--ls-card); box-shadow: var(--ls-edge), var(--ls-e1); }
+/* (and its section title, .ls-title) */
+.panel h2 { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 0 0 14px; color: var(--strong); font-size: 17px; line-height: 1.3; font-weight: 750; letter-spacing: -0.015em; }
+.step-n { flex: none; display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: calc(9px * var(--sq, 1)); background: var(--ls-blue); color: #fff; font-size: 14.5px; font-weight: 800;
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.18), 0 4px 12px rgba(26, 159, 255, 0.32); }
+.step-n-icon { background: linear-gradient(180deg, #2a3748, #212c3a); color: var(--accent); box-shadow: none; }
+.step-play .step-n { background: var(--ls-green-face); box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.18), 0 4px 12px rgba(79, 148, 25, 0.38); }
+/* "optional", quietly, after a section's name. */
+h2 .optional { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; font-weight: 550; letter-spacing: 0; text-transform: capitalize; }
+h2 .optional::before { content: ""; width: 4px; height: 4px; border-radius: 50%; corner-shape: round; background: currentColor; opacity: 0.6; }
+.panel p { margin: 0 0 10px; }
+.panel p:last-child { margin-bottom: 0; }
+/* a field's name, as the launcher's forms set it (.ls-field-label) */
+.panel label, .skin-model legend { display: block; margin-bottom: 6px; color: var(--muted); font-size: 11.5px; font-weight: 700; line-height: 1.3; letter-spacing: 0.04em; text-transform: uppercase; }
+
+/* Numbered how-to steps: a badge per step on a thin line down the side. */
+.howto { display: grid; gap: 14px; margin: 0 0 16px; padding: 0; list-style: none; counter-reset: howto; }
+.howto > li { position: relative; min-height: 26px; padding-left: 40px; counter-increment: howto; }
+.howto > li::before { content: counter(howto); position: absolute; top: -1px; left: 0; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; corner-shape: round;
+  background: linear-gradient(180deg, #2a3748, #212c3a); color: var(--strong); font-size: 12.5px; font-weight: 750; font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25); }
+.howto > li:not(:last-child)::after { content: ""; position: absolute; top: 30px; bottom: -11px; left: 12.5px; width: 1px; background: linear-gradient(180deg, var(--line2), transparent); }
+.howto strong { color: var(--strong); font-weight: 650; }
+
+.touchpad-option { margin-top: 18px; padding: 14px 16px; border: 1px solid var(--line); border-radius: calc(10px * var(--sq, 1)); background: var(--well); }
+.panel .check-row { display: flex; align-items: center; gap: 10px; margin: 0; color: var(--strong); font-size: 15px; font-weight: 400; line-height: 1.55; letter-spacing: normal; text-transform: none; cursor: pointer; }
+.check-row input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--ls-accent2); cursor: pointer; }
+/* (a label's words in one span wrap as a line beside the switch, not as columns) */
+.check-row > span { min-width: 0; }
+/* An on/off setting is the launcher's switch (.ls-switch). */
+/* (v2: a sunken track, the knob slides by transform and squishes when pressed, a green glow when on) */
+.check-row input[type="checkbox"] { -webkit-appearance: none; appearance: none; position: relative; width: 40px; height: 22px; border-radius: calc(11px * var(--sq, 1)); background: var(--ls-panel3);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35); transition: background-color var(--ls-t2); corner-shape: round; }
+.check-row input[type="checkbox"]::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; corner-shape: round; background: linear-gradient(180deg, #fff, #e8edf2);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4); transition: transform var(--ls-t2) var(--spring); }
+.check-row input[type="checkbox"]:checked { background: var(--ls-green2); box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.2), 0 0 12px -2px rgba(117, 176, 34, 0.55); }
+.check-row input[type="checkbox"]:checked::after { transform: translateX(18px); }
+.check-row input[type="checkbox"]:active::after { width: 19px; }
+.check-row input[type="checkbox"]:checked:active::after { transform: translateX(15px); }
+.check-row input:focus-visible { outline: none; box-shadow: var(--ring); }
+.touchpad-hint { margin: 6px 0 0 !important; color: var(--warn); font-size: 13px; }
+.touchpad-option > .fine-print { margin-top: 8px; }
+
+/* Text fields are the launcher's (.ls-input, v2): a sunken well, a stronger line under the pointer, the ring when focused. */
+.mc-input { width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: calc(8px * var(--sq, 1)); background: var(--bg); color: var(--strong); font-size: 14px; line-height: 1.3;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22); transition: border-color var(--ls-t1), background-color var(--ls-t1); }
+.mc-input::placeholder { color: var(--ls-faint); }
+.mc-input:hover:not(:focus):not([readonly]) { border-color: var(--ls-line-strong); }
+.mc-input[readonly] { color: var(--text); background: var(--ls-bg2); }
+.mc-input:focus { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
+
+.fine-print { margin-top: 8px; color: var(--muted); font-size: 13.5px; line-height: 1.55; }
+.fine-print strong { color: var(--text); font-weight: 650; }
+/* A file name or command stays on one line where there's room for it (a phone may still break it). */
+@media (min-width: 641px) { .panel :is(p, li) > code { white-space: nowrap; } }
+
+/* The status lines: a dot that says how things stand. */
+.dev-status { display: flex; align-items: baseline; gap: 9px; margin: 10px 0 0; color: var(--muted); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.dev-status::before { content: ""; flex: none; position: relative; top: -1px; width: 8px; height: 8px; border-radius: 50%; corner-shape: round; background: var(--ls-faint); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ls-faint) 22%, transparent); }
+.dev-status[data-state="reading"] { color: var(--warn); }
+.dev-status[data-state="reading"]::before { top: 1px; width: 10px; height: 10px; border: 2px solid color-mix(in srgb, var(--warn) 28%, transparent); border-top-color: var(--warn); background: none; box-shadow: none; animation: mc-spin 0.8s linear infinite; }
+.dev-status[data-state="accepted"] { color: var(--ok); }
+.dev-status[data-state="accepted"]::before { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 20%, transparent), 0 0 10px color-mix(in srgb, var(--ok) 60%, transparent); }
+.dev-status[data-state="locked"] { color: var(--bad); }
+.dev-status[data-state="locked"]::before { background: var(--bad); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 20%, transparent); }
+@keyframes mc-spin { to { transform: rotate(1turn); } }
+@keyframes mc-blink { 50% { opacity: 0.3; } }
+
+/* While the first paint is a guess: "checking" is a quiet pulse on the status dot. */
+.dev-status[data-state="checking"]::before { animation: mc-blink 1.1s ease-in-out infinite; }
+
+/* ---- The action card (right column) ---- */
+/* How things stand, PLAY, LOAD GAME FILE, the unpacking progress and the update box, in that order. */
+.gp-action { position: relative; display: grid; gap: 10px; padding: 18px; border: 1px solid var(--line); border-radius: var(--ls-r-xl); background: var(--ls-card);
+  box-shadow: var(--ls-edge), var(--ls-e2); }
+/* a soft light from the top edge, as on the launcher's raised cards */
+.gp-action::before { content: ""; position: absolute; inset: 0 0 auto; height: 96px; border-radius: inherit; pointer-events: none;
+  background: radial-gradient(120% 100% at 50% 0, rgba(102, 192, 244, 0.07), transparent 70%); }
+.gp-action > .dev-status { min-height: 44px; margin: 0 0 4px; padding: 11px 14px; border: 1px solid var(--ls-line-soft); border-radius: calc(11px * var(--sq, 1)); background: var(--well);
+  color: var(--text); font-size: 14px; font-weight: 600; line-height: 1.45; align-items: baseline; transition: border-color var(--ls-t2), background var(--ls-t2), color var(--ls-t2); }
+/* Ready: the dot pops in green as the state lands (unpacked, or confirmed on load). */
+.gp-action > .dev-status[data-state="accepted"]::before { animation: gp-dot 0.32s var(--spring); }
+@keyframes gp-dot { from { transform: scale(0.3); opacity: 0; } }
+/* (in the action card the "ready" dot is a tick, which turns in on its spring, and the line settles with it) */
+.gp-action > .dev-status[data-state="accepted"] { animation: gp-land 0.42s var(--spring); }
+@keyframes gp-land { from { transform: scale(0.97); } }
+.gp-action > .dev-status[data-state="accepted"]::before { top: 3px; width: 15px; height: 15px; animation: gp-tick 0.5s var(--spring);
+  background: var(--ls-green) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 10px no-repeat; }
+@keyframes gp-tick { from { transform: scale(0.2) rotate(-45deg); opacity: 0; } 60% { opacity: 1; } }
+/* PLAY appears when the game is ready (a lock class lifts): it settles in instead of jumping on. */
+.gp-play { animation: gp-pop 0.42s var(--spring); }
+@keyframes gp-pop { from { opacity: 0; transform: scale(0.92); } }
+/* Ready to play: PLAY's sheen breathes three times, then rests (never left running; not while a game runs). */
+@media (prefers-reduced-motion: no-preference) {
+  body:not([data-game-active]) .gp-play:not(:disabled)::after { animation: gp-breathe 2.4s ease-in-out 0.5s 3; }
 }
+@keyframes gp-breathe { 50% { opacity: 0.9; } }
+.gp-action > .dev-status[data-state="accepted"] { border-color: color-mix(in srgb, var(--ok) 20%, transparent); background: linear-gradient(180deg, rgba(117, 176, 34, 0.1), rgba(117, 176, 34, 0.04)); color: var(--ok); }
+.gp-action > .dev-status[data-state="reading"] { border-color: color-mix(in srgb, var(--warn) 28%, transparent); }
+.gp-action > .dev-status[data-state="locked"] { border-color: color-mix(in srgb, var(--bad) 35%, transparent); background: linear-gradient(180deg, rgba(60, 16, 16, 0.42), rgba(40, 10, 10, 0.3)); }
+.gp-action > .dev-progress { margin-top: 6px; }
+.gp-action > .fine-print { margin: 0; }
+.gp-action > .update-needed { margin: 6px 0 0; }
+.gp-action #load-game-file { width: 100%; }
+/* A server status line at the foot of a game's action card */
+.gp-server { display: flex; align-items: center; gap: 8px; margin: 4px 0 0; padding-top: 12px; border-top: 1px solid var(--ls-line-soft); color: var(--ls-muted); font-size: 13px; line-height: 18px; }
+.gp-server-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; corner-shape: round; background: var(--ls-faint); }
+/* (the same green dot and ring as the status line's "ready") */
+.gp-server.on .gp-server-dot { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 20%, transparent); animation: gp-dot 0.32s var(--spring); }
+.gp-server-name { color: var(--ls-strong); font-weight: 650; }
+.gp-server-state { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gp-server.on .gp-server-state { color: var(--ls-text); font-weight: 600; }
+/* PLAY: the launcher's green play button, the width of the card (long names get a little less spacing). */
+.gp-play { padding: 12px 14px; font-size: 16.5px; letter-spacing: 0.08em; white-space: nowrap; }
+/* Not loaded yet: LOAD GAME FILE is the thing to do (big and green, below), and there's no PLAY. */
+:is(.mcweb-locked, .amongus-locked, .btd6-locked, .gd-locked, .goi-locked, .horizon-locked, .brotato-locked, .balatro-locked, .landlord-locked, .badpiggies-locked, .guitarhero-locked, .domekeeper-locked, .cookieclicker-locked, .henrystickmin-locked, .fnaf-locked, .ab-locked, .sf-locked, .sv-locked, .tr-locked) .gp-play { display: none; }
+/* Loaded: PLAY leads, and LOAD GAME FILE steps back to a grey key (it's how updates come in) until an
+   update is offered, when it's the blue one again. */
+/* (the launcher's large button under PLAY: 46px, a 10px radius) */
+.gp-action #load-game-file { --lip: var(--ls-grey-lip); --hi: var(--mc-grey-hi); --glow: var(--mc-grey-glow); --sheen: var(--mc-sheen-grey); min-height: 46px; padding: 10px 16px 10px 12px;
+  border-radius: calc(10px * var(--sq, 1)); background: var(--mc-grey-face); color: var(--strong); }
+.gp-action:has(> .update-needed:not([hidden])) #load-game-file:not(:disabled) { --lip: var(--ls-blue-lip); --hi: rgba(255, 255, 255, 0.24); --glow: var(--mc-blue-glow); --sheen: var(--mc-sheen); background: var(--ls-blue); color: #fff; }
 
-.glyph-frame {
-  position: absolute;
-  z-index: 1;
-  inset: clamp(14px, 3vw, 28px);
-  pointer-events: none;
-  border: 2px solid #c9cbc5;
-  background: transparent;
-  opacity: .58;
-}
+/* The first paint's guess (the head script): PLAY looks as it will, though it waits for sign-in to
+   work, and with no guess yet the card holds its place quietly while the steps wait. */
+html.gp-confirming .gp-play:disabled { opacity: 1; cursor: progress; box-shadow: inset 0 1px 0 var(--hi), 0 3px 0 var(--lip), var(--glow); }
+html.gp-checking .gp-action > :is(button, .update-needed) { visibility: hidden; }
+/* (the size of the big LOAD GAME FILE it stands in for) */
+html.gp-checking .gp-action::after { content: ""; position: absolute; left: 18px; right: 18px; bottom: 18px; height: 56px; border-radius: calc(12px * var(--sq, 1)); background: var(--ls-panel3);
+  animation: mc-blink 1.1s ease-in-out infinite; }
+.mc-steps { transition: opacity var(--ls-t3) var(--ls-ease-out); }
+html.gp-checking .mc-steps { opacity: 0; }
 
-.launcher-panel {
-  position: relative;
-  z-index: 2;
-  align-self: center;
-  justify-self: center;
-  width: min(680px, 100%);
-  min-width: 0;
-  text-align: center;
-}
+/* A newer build needs a new game file (launcher/builds.js). */
+/* (in the action card: its name beside the icon, then what to do under both, the card's full width) */
+.update-needed { position: relative; margin: 0 0 14px; padding: 12px 14px 13px; border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); border-radius: calc(11px * var(--sq, 1));
+  background: linear-gradient(180deg, rgba(224, 168, 74, 0.14), rgba(224, 168, 74, 0.08)); color: var(--warn); font-size: 13.5px; line-height: 1.5; text-wrap: pretty;
+  box-shadow: none; transition: background var(--ls-fast), transform var(--ls-t2) var(--spring); }
+.update-needed::before { content: ""; position: absolute; top: 13px; left: 14px; width: 20px; height: 20px; background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 12a9 9 0 0 1-15.5 6.2L3 16M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M3 21v-5h5'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 12a9 9 0 0 1-15.5 6.2L3 16M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M3 21v-5h5'/%3E%3C/svg%3E") center / contain no-repeat; }
+/* (its name on a line of its own, level with the icon, then what to do) */
+.update-needed strong { display: block; margin-bottom: 4px; padding-left: 30px; color: #ffd38a; font-size: 12.5px; line-height: 22px; font-weight: 800; letter-spacing: 0.08em; }
+.update-needed a { display: block; color: inherit; text-decoration: none; }
+.update-needed a:focus-visible { outline: none; }
+.update-needed:has(a:focus-visible) { box-shadow: var(--ring); }
+.update-needed:has(a):hover { background: linear-gradient(180deg, rgba(224, 168, 74, 0.2), rgba(224, 168, 74, 0.12)); transform: translateY(-1px); }
+.update-needed-go { display: inline-block; margin-left: 2px; color: #ffd38a; font-weight: 750; letter-spacing: 0.04em; text-decoration: underline; text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, currentColor 50%, transparent); white-space: nowrap; transition: text-decoration-color var(--ls-fast); }
+.update-needed:has(a):hover .update-needed-go { text-decoration-color: currentColor; }
+/* An optional update (builds.js): offered, never required. */
+.update-needed.optional { border-color: rgba(102, 192, 244, 0.45); background: linear-gradient(180deg, rgba(102, 192, 244, 0.13), rgba(102, 192, 244, 0.07)); color: var(--ls-info); }
+.update-needed.optional strong, .update-needed.optional .update-needed-go { color: #c4e6fb; }
+.update-needed.optional:has(a):hover { background: linear-gradient(180deg, rgba(102, 192, 244, 0.19), rgba(102, 192, 244, 0.11)); }
 
-.launcher-view {
-  display: grid;
-  justify-items: center;
-  gap: 18px;
-  animation: view-enter 280ms steps(4, end) both;
-}
+/* ---- Buttons ---- */
 
-@keyframes view-enter {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
-}
+.button-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0; }
+/* Buttons are the launcher's (.ls-btn, design v2): a face lit from above (--hi) on a darker lip (--lip), with a soft
+   glow in its own colour (--glow). Hovering fades a sheen in (--sheen, on ::after: ::before is some buttons' icon) and
+   lifts it a pixel; pressing sinks it onto the lip at once. Nothing animates a shadow or a filter (a Chromebook would
+   repaint it every frame). A plain .mc-button is the grey one; the labels are in capitals, so they're spaced a little. */
+.mc-button { --lip: var(--ls-grey-lip); --hi: var(--mc-grey-hi); --glow: var(--mc-grey-glow); --sheen: var(--mc-sheen-grey);
+  position: relative; isolation: isolate; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 8px 16px; border: 0; border-radius: calc(8px * var(--sq, 1));
+  background: var(--mc-grey-face); color: var(--strong); font-size: 14px; font-weight: 650; line-height: 1.25; letter-spacing: 0.04em; text-decoration: none; cursor: pointer; user-select: none;
+  box-shadow: inset 0 1px 0 var(--hi), 0 2px 0 var(--lip), var(--glow); transition: transform var(--ls-t2) var(--spring); }
+.mc-button::after { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; background: var(--sheen); opacity: 0; transition: opacity var(--ls-t1); }
+.mc-button:hover:not(:disabled)::after { opacity: 1; }
+.mc-button:hover:not(:disabled) { transform: translateY(-1px); }
+.mc-button:active:not(:disabled) { transform: translateY(2px); transition-duration: 0.04s; box-shadow: inset 0 1px 0 var(--hi), 0 0 0 var(--lip), 0 1px 3px rgba(0, 0, 0, 0.25); }
+.mc-button:focus-visible { outline: none; box-shadow: inset 0 1px 0 var(--hi), 0 2px 0 var(--lip), var(--ring); }
+.mc-button:disabled { opacity: 0.5; cursor: default; transform: none; box-shadow: inset 0 1px 0 var(--hi), 0 2px 0 var(--lip); }
+#load-game-file { --lip: var(--ls-blue-lip); --hi: rgba(255, 255, 255, 0.24); --glow: var(--mc-blue-glow); --sheen: var(--mc-sheen); background: var(--ls-blue); color: #fff; padding: 10px 18px 10px 14px; }
+/* LOAD GAME FILE's icon: a file with an arrow going in. */
+#load-game-file::before { content: ""; flex: none; width: 18px; height: 18px; background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z'/%3E%3Cpath d='M14 2v6h6M12 18v-6M9 15l3-3 3 3'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z'/%3E%3Cpath d='M14 2v6h6M12 18v-6M9 15l3-3 3 3'/%3E%3C/svg%3E") center / contain no-repeat; }
+.mc-button-green { --lip: var(--ls-green-lip); --hi: rgba(255, 255, 255, 0.24); --glow: 0 4px 12px -3px rgba(79, 148, 25, 0.6); --sheen: var(--mc-sheen); background: var(--ls-green-face); color: #fff; }
+/* The big button (PLAY) is the launcher's play button on its game page (.lx-game .lx-play): 56px tall, rounder,
+   a thicker lip and a wide glow in its colour. */
+.mc-button-big { --hi: rgba(255, 255, 255, 0.28); width: 100%; min-height: 56px; padding: 12px 18px; font-size: 17px; font-weight: 800; letter-spacing: 0.1em; border-radius: calc(12px * var(--sq, 1));
+  box-shadow: inset 0 1px 0 var(--hi), 0 3px 0 var(--lip), var(--glow); }
+.mc-button-green.mc-button-big { --glow: 0 8px 22px rgba(79, 148, 25, 0.38); }
+.mc-button-big:active:not(:disabled) { transform: translateY(3px); transition-duration: 0.06s; box-shadow: inset 0 1px 0 var(--hi), 0 0 0 var(--lip), 0 3px 10px rgba(0, 0, 0, 0.3); }
+.mc-button-big:focus-visible { box-shadow: inset 0 1px 0 var(--hi), 0 3px 0 var(--lip), var(--ring); }
+.mc-button-big:disabled { box-shadow: none; }
+/* PLAY's icon (scripts rewrite the label, so it's drawn here). */
+.gp-play::before { content: ""; flex: none; width: 19px; height: 19px; margin-right: 2px; background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 4.6v14.8a1.2 1.2 0 0 0 1.8 1l12.2-7.4a1.2 1.2 0 0 0 0-2L8.8 3.6A1.2 1.2 0 0 0 7 4.6z'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 4.6v14.8a1.2 1.2 0 0 0 1.8 1l12.2-7.4a1.2 1.2 0 0 0 0-2L8.8 3.6A1.2 1.2 0 0 0 7 4.6z'/%3E%3C/svg%3E") center / contain no-repeat; }
+.mc-button-small { gap: 7px; padding: 5px 11px; font-size: 13px; border-radius: calc(7px * var(--sq, 1)); }
+.text-button { padding: 0; border: 0; background: none; color: var(--accent); font-weight: 600; text-decoration: underline; text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); cursor: pointer; transition: text-decoration-color var(--ls-fast); }
+.text-button:hover { filter: brightness(1.2); text-decoration-color: currentColor; }
+.text-button:active { opacity: 0.75; }
+.text-button:focus-visible { outline: none; border-radius: calc(4px * var(--sq, 1)); box-shadow: var(--ring); }
 
-.kicker {
-  margin: 0;
-  color: #777a74;
-  font: 800 11px/1.2 ui-monospace, "SFMono-Regular", Menlo, monospace;
-  letter-spacing: .22em;
-}
+/* (the track is a lighter groove than the well around it, so the part still to go reads as a bar too) */
+.dev-progress { position: relative; height: 8px; margin-top: 12px; border-radius: calc(10px * var(--sq, 1));  background: rgba(148, 196, 240, 0.08); overflow: hidden;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45), 0 1px 0 rgba(255, 255, 255, 0.03); }
+.dev-progress span { position: relative; display: block; width: 0; height: 100%; border-radius: inherit; overflow: hidden; transition: width 0.3s var(--ease);
+  background: linear-gradient(90deg, #1a9fff, #66c0f4); box-shadow: 0 0 12px rgba(26, 159, 255, 0.55); }
+/* (the light that runs along it slides by transform, so the bar isn't repainted every frame while a file unpacks) */
+.dev-progress span::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(100deg, transparent 20%, rgba(255, 255, 255, 0.35) 50%, transparent 80%); animation: dev-flow 1.6s linear infinite; }
+@keyframes dev-flow { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+/* (the bar and its line come in gently when an unpack starts, as does the update box when it's offered) */
+.gp-action > :is(.dev-progress, #runtime-progress-label, .update-needed) { animation: gp-show var(--ls-t3) var(--ls-ease-out); }
+@keyframes gp-show { from { opacity: 0; transform: translateY(-3px); } }
+#runtime-progress-label { color: var(--text); font-size: 13px; font-variant-numeric: tabular-nums; }
 
-.kicker-error { color: var(--red); }
+/* ---- Folds ---- */
 
-h1 {
-  max-width: 660px;
-  margin: 0;
-  color: var(--ink);
-  font-family: "Arial Black", "Helvetica Neue", Arial, sans-serif;
-  font-size: clamp(42px, 6vw, 78px);
-  font-weight: 900;
-  font-stretch: normal;
-  line-height: .98;
-  letter-spacing: 0;
-  text-transform: uppercase;
-}
+.fold { margin-top: 14px; }
+.fold summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; color: var(--strong); list-style: none; border-radius: calc(6px * var(--sq, 1)); transition: color var(--ls-fast); }
+.fold summary:hover { color: var(--accent); }
+.fold summary:focus-visible { outline: none; box-shadow: var(--ring); }
+.fold summary::-webkit-details-marker { display: none; }
+.fold summary::before { content: ""; flex: none; width: 7px; height: 7px; margin: 0 4px 0 2px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform 0.2s var(--ease); }
+.fold[open] summary::before { transform: rotate(45deg); }
+.fold > p, .fold > ol { margin-top: 10px; }
+.fold[open] > :not(summary) { animation: fold-open 0.3s var(--ease) backwards; }
+@keyframes fold-open { from { opacity: 0; transform: translateY(-4px); } }
+/* "More" at the bottom: the whole bar opens it, chevron on the right. */
+.fold-panel { margin-top: 0; padding-top: 0; padding-bottom: 0; }
+.fold-panel > summary { margin: 0 -24px; padding: 16px 24px; border-radius: var(--ls-r-lg); color: var(--muted); font-weight: 600; transition: color var(--ls-fast), background var(--ls-fast); }
+.fold-panel > summary:hover { color: var(--strong); background: var(--ls-hover); }
+.fold-panel > summary::before { width: 16px; height: 16px; margin: 0 2px 0 0; border: 0; transform: none; background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 7h-9M14 17H5'/%3E%3Ccircle cx='17' cy='17' r='3'/%3E%3Ccircle cx='7' cy='7' r='3'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 7h-9M14 17H5'/%3E%3Ccircle cx='17' cy='17' r='3'/%3E%3Ccircle cx='7' cy='7' r='3'/%3E%3C/svg%3E") center / contain no-repeat; }
+.fold-panel[open] > summary::before { transform: none; }
+.fold-panel > summary::after { content: ""; flex: none; width: 8px; height: 8px; margin: -4px 4px 0 auto; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
+  transform: rotate(45deg); transition: transform 0.25s var(--ease), margin 0.25s var(--ease); }
+.fold-panel[open] > summary::after { margin-top: 4px; transform: rotate(-135deg); }
+.fold-panel[open] > summary { margin-bottom: 16px; border-radius: var(--ls-r-lg) var(--ls-r-lg) 0 0; color: var(--strong); box-shadow: none; }
+.fold-panel[open] { padding-bottom: 20px; }
+/* (the installed-version line is empty until there's something installed) */
+.fold-panel > .fine-print:empty { display: none; }
+/* A lone button in More gets the same air above it as a button row after text. */
+.fold-panel > .mc-button { margin-top: 12px; }
+.fold-panel > .button-row { margin-top: 12px; }
 
-.launcher-copy {
-  max-width: 520px;
-  margin: 0;
-  color: var(--muted);
-  font-size: clamp(15px, 1.6vw, 18px);
-  font-weight: 500;
-  line-height: 1.5;
-}
+.dev-command-group { display: grid; gap: 4px; margin-top: 8px; }
+.dev-command-label { margin: 6px 0 0 !important; color: var(--muted); font-size: 13px; }
+.dev-command { display: flex; min-width: 0; border: 1px solid var(--line); border-radius: calc(6px * var(--sq, 1)); background: var(--bg); }
+.dev-command code { flex: 1 1 auto; min-width: 0; overflow-x: auto; padding: 8px; background: none; white-space: nowrap; }
+.dev-copy { border: 0; border-left: 1px solid var(--line); background: var(--ls-panel3); color: var(--text); cursor: pointer; padding: 0 10px; transition: color var(--ls-fast); }
+.dev-copy:hover { color: var(--strong); }
 
-.site-accent { color: var(--red); }
+/* (Minecraft's boot log: its own part of More, under a hairline) */
+.runtime-diagnostics { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.runtime-diagnostics > .mc-button { margin-top: 4px; }
+.runtime-diagnostics ol { max-height: 220px; overflow: auto; margin: 8px 0; padding: 8px 10px 8px 30px; border-radius: calc(8px * var(--sq, 1)); background: var(--well); font: 12px/1.4 ui-monospace, Consolas, monospace; }
+.runtime-diagnostics ol:empty { display: none; }
+.runtime-diagnostics li { margin: 2px 0; overflow-wrap: anywhere; }
 
-.launcher-copy-compact { max-width: 560px; font-size: clamp(13px, 1.3vw, 16px); }
+/* ---- Resource packs ---- */
 
-.launcher-disclaimer {
-  max-width: 570px;
-  padding: 10px 14px;
-  border: 2px solid #b8b9b2;
-  background: #e7e8e3;
-  color: #41433e;
-  font: 800 10px/1.45 ui-monospace, "SFMono-Regular", Menlo, monospace;
-  letter-spacing: .055em;
-}
-
-.fine-print {
-  max-width: 460px;
-  margin: -2px 0 0;
-  color: #858880;
-  font: 500 11px/1.45 ui-monospace, "SFMono-Regular", Menlo, monospace;
-}
-
-.fine-print-warning {
-  max-width: 520px;
-  padding: 8px 12px;
-  border: 1px solid #e6c9a6;
-  background: #fdf4e6;
-  color: #7a4a12;
-}
-
-.pixel-button {
-  position: relative;
-  min-width: min(330px, 84vw);
-  min-height: 58px;
-  margin-top: 6px;
-  padding: 16px 28px 20px;
-  border: 2px solid #070807;
-  border-radius: 0;
-  outline: 2px solid transparent;
-  outline-offset: 3px;
-  background: #252622;
-  color: #fff;
-  box-shadow: inset 0 -6px #0b0c0b, inset 0 2px #4e514a, 0 8px 0 rgb(0 0 0 / 9%);
-  font: 900 15px/1 ui-monospace, "SFMono-Regular", Menlo, monospace;
-  letter-spacing: .07em;
-  cursor: pointer;
-  transition: transform 100ms steps(2, end), filter 100ms linear;
-}
-
-.pixel-button:hover:not(:disabled) { filter: brightness(1.18); }
-.pixel-button:focus-visible { outline-color: var(--red); }
-.pixel-button:active:not(:disabled) { transform: translateY(4px); box-shadow: inset 0 -2px #0b0c0b, inset 0 2px #4e514a, 0 4px 0 rgb(0 0 0 / 9%); }
-.pixel-button:disabled { cursor: wait; color: #b8bbb3; filter: saturate(.3); }
-
-.pixel-button-red {
-  border-color: var(--red-dark);
-  background: var(--red);
-  box-shadow: inset 0 -6px var(--red-dark), inset 0 2px #ef5d59, 0 8px 0 rgb(142 22 19 / 13%);
-}
-
-.player-row {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  min-width: min(380px, 84vw);
-  padding: 12px 16px 12px 12px;
-  border: 1px solid var(--line);
-  background: #fff;
-  text-align: left;
-  box-shadow: 0 6px 0 #e8e9e4;
-}
-
-.player-row > div:last-child { display: grid; gap: 6px; }
-
-/* The image is the composited 8x8 head; `pixelated` is what blows it up. */
-.player-avatar {
-  position: relative;
-  flex: 0 0 64px;
-  width: 64px;
-  height: 64px;
-  overflow: hidden;
-  border: 2px solid #1b1c1a;
-  background-color: #ced0ca;
-  background-repeat: no-repeat;
-  background-size: 100% 100%;
-  background-position: center;
-  image-rendering: pixelated;
-}
-
-.player-avatar-fallback {
-  background-image: none !important;
-  background-color: #c7c9c4;
-}
-
-.player-label {
-  color: #858880;
-  font: 800 10px/1 ui-monospace, "SFMono-Regular", Menlo, monospace;
-  letter-spacing: .13em;
-}
-
-.player-row strong {
-  max-width: 250px;
-  overflow: hidden;
-  color: #20211e;
-  font-size: 23px;
-  line-height: 1;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pack-manager {
-  width: min(520px, 86vw);
-  margin-top: 4px;
-  text-align: left;
-}
-
-.pack-toggle {
-  width: 100%;
-  min-height: 44px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  background: #fff;
-  color: #55584f;
-  font: 800 10px/1 ui-monospace, "SFMono-Regular", Menlo, monospace;
-  letter-spacing: .18em;
-  cursor: pointer;
-}
-
-.pack-toggle::after { content: " ▾"; }
-.pack-toggle[aria-expanded="true"]::after { content: " ▴"; }
-.pack-toggle:hover { border-color: #b9bcb5; }
-
-.pack-body {
-  display: grid;
-  gap: 10px;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-top: 0;
-  background: #fcfcfa;
-}
-
-.pack-drop {
-  display: grid;
-  gap: 10px;
-  justify-items: center;
-  padding: 18px 12px;
-  border: 2px dashed #c3c6be;
-  background: #fff;
-}
-
-.pack-drop-active { border-color: var(--red); background: #fff6f5; }
-
-.pack-hint {
-  margin: 0;
-  color: var(--muted);
-  font: 600 12px/1.3 ui-monospace, "SFMono-Regular", Menlo, monospace;
-}
-
+.pack-manager { margin-top: 16px; }
+.pack-toggle { display: inline-flex; align-items: center; gap: 8px; padding: 2px 0; border: 0; border-radius: calc(6px * var(--sq, 1)); background: none; color: var(--strong); font-weight: 650; letter-spacing: 0.04em; cursor: pointer; transition: color var(--ls-fast); }
+.pack-toggle:hover { color: var(--accent); }
+.pack-toggle:focus-visible { outline: none; box-shadow: var(--ring); }
+.pack-toggle::after { content: ""; width: 7px; height: 7px; margin-top: -3px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); transition: transform 0.2s var(--ease); }
+.pack-toggle[aria-expanded="true"]::after { margin-top: 3px; transform: rotate(-135deg); }
+.pack-body { display: grid; gap: 8px; margin-top: 10px; }
+.pack-drop { display: grid; gap: 10px; justify-items: center; padding: 20px; border: 1.5px dashed var(--line2); border-radius: calc(10px * var(--sq, 1)); text-align: center; background: var(--well); transition: border-color var(--ls-fast), background var(--ls-fast); }
+.pack-drop-active { border-color: var(--accent); background: rgba(26, 159, 255, 0.08); }
+.pack-hint { margin: 0 !important; }
+/* (no status yet, no packs yet: no empty gaps in the grid) */
+.pack-body > .fine-print:empty, .pack-body > .pack-list:empty { display: none; }
 .pack-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
-
-.pack-mini {
-  min-height: 44px;
-  padding: 8px 12px;
-  border: 1px solid #252622;
-  background: #252622;
-  color: #fff;
-  font: 800 10px/1 ui-monospace, "SFMono-Regular", Menlo, monospace;
-  letter-spacing: .1em;
-  cursor: pointer;
-}
-
-.pack-mini:hover:not(:disabled) { filter: brightness(1.25); }
-.pack-mini:disabled { cursor: wait; filter: saturate(.3); }
-
 .pack-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.pack-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 9px 12px; border: 1px solid var(--line); border-radius: calc(10px * var(--sq, 1)); background: var(--well); }
+.pack-remove { flex: none; padding: 2px 4px; border: 0; border-radius: calc(5px * var(--sq, 1)); background: none; color: var(--bad); cursor: pointer; font-weight: 600;
+  text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 3px; transition: text-decoration-color var(--ls-fast); }
+.pack-remove:hover { text-decoration-color: currentColor; }
+.pack-remove:focus-visible, .dev-copy:focus-visible { outline: none; box-shadow: var(--ring); }
+/* A row (dev.js): its name takes the room, the size sits quietly by the button. */
+.pack-list li > strong { flex: 1 1 auto; min-width: 0; color: var(--strong); font-weight: 650; overflow-wrap: anywhere; }
+.pack-list li > span { flex: none; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-.pack-list li {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  background: #fff;
-  font: 600 12px/1.2 ui-monospace, "SFMono-Regular", Menlo, monospace;
-}
+/* ---- Footer ---- */
 
-.pack-list span { color: #858880; font-weight: 500; }
+.site-footer { display: grid; justify-items: center; gap: 6px; margin-top: 6px; padding: 26px 0 88px; color: var(--muted); font-size: 12px; line-height: 1.6; text-align: center;
+  background: linear-gradient(90deg, transparent, var(--line2) 30%, var(--line2) 70%, transparent) top / 100% 1px no-repeat; }
+.site-footer p { max-width: 620px; margin: 0; text-wrap: balance; }
+.site-footer a { color: var(--text); }
+.site-footer a:hover { color: var(--accent); }
+.disclaimer { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; opacity: 0.85; }
 
-.pack-remove {
-  padding: 5px 9px;
-  border: 1px solid #c9ccc4;
-  background: #fff;
-  color: #8e1613;
-  font: 800 10px/1 ui-monospace, "SFMono-Regular", Menlo, monospace;
-  cursor: pointer;
-}
+/* ---- In-game overlays ---- */
 
-.install-progress {
-  width: min(330px, 84vw);
-  height: 12px;
-  padding: 2px;
-  border: 2px solid #252622;
-  background: #fff;
-}
-
-.install-progress span {
-  display: block;
-  width: 0;
-  height: 100%;
-  background: var(--green);
-  transition: width 120ms linear;
-}
-
-.launcher-loading { gap: 20px; }
-.launcher-loading h1 { font-size: clamp(38px, 5vw, 66px); }
-
-.mcb-log {
-  width: min(620px, 86vw);
-  min-height: 3.5em;
-  max-height: 6em;
-  margin: 8px 0 0;
-  overflow: hidden;
-  color: #9a9d96;
-  font: 10px/1.5 ui-monospace, "SFMono-Regular", Menlo, monospace;
-  text-align: center;
-  white-space: pre-wrap;
-}
-
-.launcher-footer {
-  position: relative;
-  z-index: 2;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  align-items: baseline;
-  color: #90938c;
-  font: 800 9px/1 ui-monospace, "SFMono-Regular", Menlo, monospace;
-  letter-spacing: .16em;
-}
-
-.launcher-footer > :first-child { justify-self: start; }
-.launcher-footer > :nth-child(2) { justify-self: center; text-align: center; }
-.launcher-footer > :last-child { justify-self: end; }
-.launcher-footer a { color: #777a74; text-decoration: underline; text-underline-offset: 3px; }
-.launcher-footer a {
-  display: inline-flex;
-  min-height: 44px;
-  align-items: center;
-}
-
-/* The local development shell keeps the launcher's paper/ink language while
-   remaining a separate development surface. */
-.local-page {
+.fullscreen-return {
   position: fixed;
-  z-index: 60;
+  z-index: 100;
   inset: 0;
-  overflow: auto;
-  padding: clamp(32px, 6vh, 68px) clamp(24px, 7vw, 96px);
-  background: var(--paper);
-  color: var(--ink);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  /* (a plain dim, no blur: the game keeps drawing underneath, and blurring it every frame is heavy on a Chromebook) */
+  background: radial-gradient(closest-side, rgba(3, 6, 10, 0.72), rgba(3, 6, 10, 0.86)) center / 100% 100%;
+  animation: return-fade 0.2s ease-out;
 }
-
-.local-shell {
-  width: min(860px, 100%);
-  margin: 0 auto;
-}
-
-.local-shell h1 { max-width: 760px; margin-bottom: 22px; }
-.local-effective { margin: 0 0 18px; color: #858880; font: 600 11px/1.45 ui-monospace, "SFMono-Regular", Menlo, monospace; letter-spacing: .08em; }
-.local-lede { max-width: 700px; margin: 0 0 24px; color: var(--muted); font-size: clamp(16px, 1.8vw, 21px); line-height: 1.5; }
-.local-card { margin-top: 14px; padding: 20px 22px; border: 1px solid var(--line); background: #fff; box-shadow: 0 6px 0 #e8e9e4; }
-.local-card h2 { margin: 0 0 10px; color: var(--ink); font-size: 22px; line-height: 1.1; }
-.local-card p { max-width: 72ch; margin: 0 0 12px; color: var(--muted); font-size: 15px; line-height: 1.6; }
-.local-card p:last-child { margin-bottom: 0; }
-.setup-steps { display: grid; gap: 8px; max-width: 66ch; margin: 14px 0 18px; padding-left: 24px; color: var(--ink); }
-.setup-steps li { padding-left: 4px; font-size: 15px; line-height: 1.5; }
-.local-card pre { margin: 10px 0; padding: 12px; overflow-x: auto; border: 1px solid var(--line); background: #f2f3ef; color: var(--ink); }
-.local-card code { color: #41433e; font: 600 12px/1.4 ui-monospace, "SFMono-Regular", Menlo, monospace; }
-.local-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 18px; margin-top: 20px; }
-.local-links a, .local-shell a { color: var(--red-dark); font-weight: 700; text-underline-offset: 3px; }
-.local-disclaimer { display: flex; align-items: center; justify-content: center; max-width: 760px; margin: 24px 0 0; padding: 12px 14px; border: 2px solid #b8b9b2; background: #e7e8e3; color: #41433e; font: 800 10px/1.45 ui-monospace, "SFMono-Regular", Menlo, monospace; letter-spacing: .055em; text-align: center; }
-.local-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; column-gap: 18px; row-gap: 8px; margin: 16px 0 0; color: #777a74; font: 600 11px/1.5 ui-monospace, "SFMono-Regular", Menlo, monospace; text-align: center; }
-.local-note span { max-width: 100%; overflow-wrap: anywhere; }
-.local-note a { color: inherit; text-underline-offset: 3px; }
-
-.dev-shell { width: min(760px, 100%); }
-.dev-shell h1 { font-size: clamp(38px, 6vw, 70px); }
-.dev-card { max-width: 760px; }
-.dev-picker {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: min(330px, 100%);
-  min-height: 54px;
-  margin-top: 8px;
-  padding: 14px 20px;
-  border: 2px solid var(--red-dark);
-  background: var(--red);
-  color: #fff;
-  font: 900 13px/1 ui-monospace, "SFMono-Regular", Menlo, monospace;
-  letter-spacing: .08em;
-  cursor: pointer;
-  box-shadow: inset 0 -6px var(--red-dark), inset 0 2px #ef5d59, 0 6px 0 rgb(142 22 19 / 13%);
-}
-.dev-picker:hover { filter: brightness(1.08); }
-.dev-picker:focus-within { outline: 2px solid var(--red); outline-offset: 3px; }
-.dev-picker input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; clip-path: inset(50%); }
-.dev-status { margin: 18px 0 0; color: #858880; font: 600 12px/1.5 ui-monospace, "SFMono-Regular", Menlo, monospace; }
-.dev-status[data-state="reading"] { color: #7a4a12; }
-.dev-status[data-state="accepted"] { color: var(--green); }
-.dev-status[data-state="locked"] { color: var(--red-dark); }
-.dev-result { margin-top: 16px; padding: 14px 16px; border: 1px solid #e6c9a6; background: #fdf4e6; color: #7a4a12; }
-.dev-result strong { display: block; margin-bottom: 6px; font-size: 15px; }
-.dev-result p { margin: 0; color: inherit; font-size: 14px; line-height: 1.5; }
-.launcher-paths { display: grid; gap: 10px; margin: 18px 0; }
-.launcher-path { padding: 12px 14px; border: 1px solid var(--line); background: #f7f8f4; }
-.launcher-path h3 { margin: 0 0 6px; color: var(--ink); font: 900 12px/1.2 ui-monospace, "SFMono-Regular", Menlo, monospace; letter-spacing: .08em; text-transform: uppercase; }
-.launcher-path p { margin-bottom: 6px; font-size: 13px; line-height: 1.45; }
-.launcher-path > code { display: block; overflow-wrap: anywhere; color: var(--ink); }
-.launcher-upload { display: grid; gap: 8px; margin: 18px 0 4px; padding: 14px; border: 1px solid var(--line); background: #f7f8f4; }
-.launcher-upload label { color: var(--ink); font: 900 12px/1.2 ui-monospace, "SFMono-Regular", Menlo, monospace; letter-spacing: .08em; text-transform: uppercase; }
-.launcher-upload input { width: 100%; min-height: 42px; padding: 8px; border: 1px solid #bfc1ba; background: #fff; color: var(--ink); font: 600 12px/1.2 ui-monospace, "SFMono-Regular", Menlo, monospace; }
-.launcher-upload input:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
-.launcher-upload .fine-print { margin: 0; }
-.auth-actions { display: grid; gap: 10px; justify-items: center; margin: 18px 0 12px; }
-.auth-actions span { color: var(--muted); font: 800 10px/1.2 ui-monospace, "SFMono-Regular", Menlo, monospace; letter-spacing: .12em; }
-kbd { padding: 2px 5px; border: 1px solid #bfc1ba; border-bottom-width: 2px; background: #fff; color: var(--ink); font: 700 11px/1.2 ui-monospace, "SFMono-Regular", Menlo, monospace; }
-.dev-command-group { display: grid; gap: 8px; margin-top: 16px; }
-.dev-command-label { margin: 4px 0 0; color: #858880; font: 800 10px/1.2 ui-monospace, "SFMono-Regular", Menlo, monospace; letter-spacing: .08em; text-transform: uppercase; }
-.dev-command { display: flex; align-items: stretch; min-width: 0; border: 1px solid var(--line); background: #f2f3ef; }
-.dev-command code { flex: 1 1 auto; min-width: 0; overflow-x: auto; padding: 12px; color: var(--ink); font-size: 11px; white-space: nowrap; }
-.dev-copy { flex: 0 0 auto; min-width: 58px; border: 0; border-left: 1px solid var(--line); background: #e7e8e3; color: var(--red-dark); font: 800 10px/1 ui-monospace, "SFMono-Regular", Menlo, monospace; cursor: pointer; }
-.dev-copy:hover { background: #dfe0da; }
-.dev-copy:focus-visible { outline: 2px solid var(--red); outline-offset: -3px; }
-.dev-pairing-input { display: block; width: 100%; min-height: 78px; margin-top: 8px; padding: 10px; resize: vertical; border: 1px solid var(--line); background: #f2f3ef; color: var(--ink); font: 600 11px/1.45 ui-monospace, "SFMono-Regular", Menlo, monospace; overflow-wrap: anywhere; }
-.dev-pairing-input:focus { outline: 2px solid var(--red); outline-offset: 2px; }
-.dev-card > .dev-pairing-input + .pixel-button { margin-top: 12px; }
-.dev-progress { width: min(620px, 100%); height: 12px; margin-top: 16px; padding: 2px; border: 2px solid #252622; background: #fff; }
-.dev-progress span { display: block; width: 0; height: 100%; background: var(--green); transition: width 150ms linear; }
-.dev-progress[hidden], .dev-progress-label[hidden] { display: none; }
-.build-help { margin-top: 18px; padding-top: 14px; border-top: 1px solid #d7d8d2; }
-.build-help summary { cursor: pointer; color: #565851; font: 700 11px/1.4 ui-monospace, "SFMono-Regular", Menlo, monospace; letter-spacing: .08em; }
-.build-help > p { margin-top: 10px; }
-.account-help { margin: 8px 0 18px; }
-.file-format-help { margin-bottom: 4px; }
-.dev-card > .pixel-button { margin-right: 10px; }
-.dev-recovery { margin-top: 16px; padding: 14px 16px; border: 1px solid #c43a35; background: #fff0ef; color: #7d201c; }
-.dev-recovery strong { display: block; margin-bottom: 6px; font: 900 12px/1.3 ui-monospace, "SFMono-Regular", Menlo, monospace; letter-spacing: .08em; }
-.dev-recovery p { margin: 0 0 10px; color: inherit; font-size: 13px; line-height: 1.5; }
-.dev-recovery .pixel-button { margin: 0; }
-
-@media (max-width: 520px) {
-  .dev-command code { font-size: 10px; }
-  .dev-card > .pixel-button { width: 100%; margin: 8px 0 0; }
-}
-
-.runtime-diagnostics { display: block; margin-top: 18px; padding-top: 14px; border-top: 1px solid #d7d8d2; }
-.runtime-diagnostics summary { cursor: pointer; color: #565851; font: 700 11px/1.4 ui-monospace, "SFMono-Regular", Menlo, monospace; letter-spacing: .08em; }
-.runtime-diagnostics .fine-print { margin-top: 10px; }
-.runtime-diagnostics ol { max-height: 180px; overflow: auto; margin: 10px 0 0; padding-left: 24px; color: #6e706b; font: 11px/1.45 ui-monospace, "SFMono-Regular", Menlo, monospace; }
-.runtime-diagnostics li { margin: 3px 0; overflow-wrap: anywhere; }
-.runtime-diagnostics .pixel-button { margin-top: 10px; }
+.fullscreen-return-panel { display: grid; gap: 12px; width: min(440px, 100%); padding: 26px 26px 22px; text-align: center; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+  animation: return-pop 0.35s var(--spring); }
+.fullscreen-return-panel h2 { justify-content: center; margin-bottom: 0; font-size: 21px; }
+@keyframes return-fade { from { opacity: 0; } }
+@keyframes return-pop { from { opacity: 0; transform: translateY(10px) scale(0.96); } }
 
 #failure {
   position: fixed;
   z-index: 90;
   inset: auto 16px 16px;
-  max-height: 30vh;
+  max-height: 40vh;
   overflow: auto;
-  padding: 14px;
-  border: 2px solid #c43a35;
-  background: #2f0908;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid #7a2a24;
+  border-radius: calc(8px * var(--sq, 1));
+  background: #2a0f0d;
   color: #ffd8d6;
-  font: 11px/1.45 ui-monospace, "SFMono-Regular", Menlo, monospace;
+  font: 12px/1.45 ui-monospace, Consolas, monospace;
   white-space: pre-wrap;
+  animation: return-fade 0.2s ease-out;
 }
 
-@media (max-width: 700px), (max-height: 620px) {
-  .launcher {
-    grid-template-rows: auto auto;
-    align-content: center;
-    padding: 28px 18px 18px;
-  }
-  .launcher-panel { width: 100%; }
-  .launcher-view { gap: 13px; }
-  h1 { max-width: 100%; font-size: clamp(38px, 11vw, 56px); line-height: 1.02; overflow-wrap: anywhere; }
-  .launcher-copy { max-width: 38rem; font-size: 15px; line-height: 1.55; }
-  .launcher-copy-compact { font-size: 14px; }
-  .launcher-disclaimer { max-width: 100%; font-size: 9px; }
-  .player-row { width: min(100%, 380px); min-width: 0; }
-  .launcher-footer { grid-template-columns: 1fr; justify-items: center; gap: 8px; text-align: center; }
-  .launcher-footer > :first-child,
-  .launcher-footer > :nth-child(2),
-  .launcher-footer > :last-child { justify-self: center; }
+/* ---- Friends: in-game invite button/panel and the join fold ---- */
+
+.lan-code {
+  display: block;
+  width: 100%;
+  min-height: 4.5em;
+  margin: 8px 0;
+  font: 12px ui-monospace, monospace;
+  word-break: break-all;
+  resize: vertical;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
+  /* (one run only: a looping spinner or shimmer at 1ms would flicker and keep the page repainting) */
+  *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; transition-delay: 0s !important; }
+}
+.world-catalog { display: grid; gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; }
+.world-card { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: calc(10px * var(--sq, 1)); background: var(--well); }
+.world-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; }
+.world-meta { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.world-desc { margin: 0; font-size: 14px; }
+.world-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.world-download { color: var(--muted); font-size: 13px; }
+.world-yours > button { margin-top: 10px; }
+.world-yours > .pack-list { margin-top: 10px; }
+.pack-remove.world-export { color: var(--ok); }
+
+/* ---- Before a game file is loaded ---- */
+/* Each page's *-locked class (its script, or dev.js for Minecraft, lifts it). */
+
+/* Locked until a game file is loaded (dev.js lifts it). */
+.mcweb-locked .mc-steps > section:not(.step-get), .mcweb-locked .mc-steps > details { display: none !important; }
+/* LOAD GAME FILE is the one thing to do, so it's the big green button; after, it stays for updates in blue (PLAY is green then). */
+/* (the launcher's INSTALL / PLAY button on its game page, .lx-game .lx-play: its size, weight, spacing, lip and glow) */
+:is(.mcweb-locked, .amongus-locked, .btd6-locked, .gd-locked, .goi-locked, .horizon-locked, .brotato-locked, .balatro-locked, .landlord-locked, .badpiggies-locked, .guitarhero-locked, .domekeeper-locked, .cookieclicker-locked, .henrystickmin-locked, .fnaf-locked, .ab-locked, .sf-locked, .sv-locked, .tr-locked) #load-game-file {
+  --lip: var(--ls-green-lip); --hi: rgba(255, 255, 255, 0.28); --glow: 0 8px 22px rgba(79, 148, 25, 0.38); --sheen: var(--mc-sheen); min-height: 56px; padding: 12px 24px 12px 19px; border-radius: calc(12px * var(--sq, 1));
+  background: var(--ls-green-face); color: #fff; font-size: 16px; font-weight: 800; letter-spacing: 0.08em; box-shadow: inset 0 1px 0 var(--hi), 0 3px 0 var(--lip), var(--glow); }
+:is(.mcweb-locked, .amongus-locked, .btd6-locked, .gd-locked, .goi-locked, .horizon-locked, .brotato-locked, .balatro-locked, .landlord-locked, .badpiggies-locked, .guitarhero-locked, .domekeeper-locked, .cookieclicker-locked, .henrystickmin-locked, .fnaf-locked, .ab-locked, .sf-locked, .sv-locked, .tr-locked) #load-game-file:active:not(:disabled) {
+  transform: translateY(3px); transition-duration: 0.06s; box-shadow: inset 0 1px 0 var(--hi), 0 0 0 var(--lip), 0 3px 10px rgba(0, 0, 0, 0.3); }
+:is(.mcweb-locked, .amongus-locked, .btd6-locked, .gd-locked, .goi-locked, .horizon-locked, .brotato-locked, .balatro-locked, .landlord-locked, .badpiggies-locked, .guitarhero-locked, .domekeeper-locked, .cookieclicker-locked, .henrystickmin-locked, .fnaf-locked, .ab-locked, .sf-locked, .sv-locked, .tr-locked) #load-game-file:focus-visible {
+  box-shadow: inset 0 1px 0 var(--hi), 0 3px 0 var(--lip), var(--ring); }
+/* While a file unpacks (or the game runs) it can't be pressed: a plain grey key instead of a faded colour one. */
+#load-game-file:disabled, :is(.mcweb-locked, .amongus-locked, .btd6-locked, .gd-locked, .goi-locked, .horizon-locked, .brotato-locked, .balatro-locked, .landlord-locked, .badpiggies-locked, .guitarhero-locked, .domekeeper-locked, .cookieclicker-locked, .henrystickmin-locked, .fnaf-locked, .ab-locked, .sf-locked, .sv-locked, .tr-locked) #load-game-file:disabled {
+  --lip: var(--ls-grey-lip); --hi: var(--mc-grey-hi); background: var(--mc-grey-face); color: var(--muted); opacity: 1; box-shadow: inset 0 1px 0 var(--hi), 0 2px 0 var(--lip); }
+:is(.mcweb-locked, .amongus-locked, .btd6-locked, .gd-locked, .goi-locked, .horizon-locked, .brotato-locked, .balatro-locked, .landlord-locked, .badpiggies-locked, .guitarhero-locked, .domekeeper-locked, .cookieclicker-locked, .henrystickmin-locked, .fnaf-locked, .ab-locked, .sf-locked, .sv-locked, .tr-locked) #load-game-file:disabled { box-shadow: inset 0 1px 0 var(--hi), 0 3px 0 var(--lip); }
+/* "Get the game" is then the only step: a download badge instead of its number. */
+:is(.mcweb-locked, .amongus-locked, .btd6-locked, .gd-locked, .goi-locked, .horizon-locked, .brotato-locked, .balatro-locked, .landlord-locked, .badpiggies-locked, .guitarhero-locked, .domekeeper-locked, .cookieclicker-locked, .henrystickmin-locked, .fnaf-locked, .ab-locked, .sf-locked, .sv-locked, .tr-locked) .step-get .step-n { font-size: 0; }
+:is(.mcweb-locked, .amongus-locked, .btd6-locked, .gd-locked, .goi-locked, .horizon-locked, .brotato-locked, .balatro-locked, .landlord-locked, .badpiggies-locked, .guitarhero-locked, .domekeeper-locked, .cookieclicker-locked, .henrystickmin-locked, .fnaf-locked, .ab-locked, .sf-locked, .sv-locked, .tr-locked) .step-get .step-n::before { content: ""; width: 17px; height: 17px; background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3'/%3E%3C/svg%3E") center / contain no-repeat; }
+
+/* ---- Narrow screens ---- */
+
+/* One column: the action card right under the header art, then the steps; it scrolls with the page. */
+@media (max-width: 979px) {
+  .gp-layout { grid-template-columns: minmax(0, 1fr); }
+  .gp-side { grid-column: 1; grid-row: auto; position: static; }
+}
+/* (a short window can't hold the card in view: it scrolls with the page there too) */
+@media (max-height: 520px) { .gp-side { position: static; } }
+@media (max-width: 640px) {
+  .site-shell { gap: 14px; }
+  .hero { min-height: 212px; }
+  .hero h1 { font-size: 36px; }
+  .hero-logo { height: calc(var(--logo-h, 104px) * 0.7); margin-bottom: 10px; }
+  .hero-text { padding: 20px 20px 18px; }
+  .hero p { font-size: 14.5px; }
+  /* (the line wraps to two or three here and sits higher up the art, so the scrim reaches further) */
+  .hero::after { background: linear-gradient(90deg, rgba(8, 12, 17, 0.55), rgba(8, 12, 17, 0.12) 70%, transparent),
+    linear-gradient(0deg, rgba(8, 12, 17, 0.9), rgba(8, 12, 17, 0.58) 55%, transparent 92%); }
+  .panel { padding: 18px 16px; }
+  .fold-panel { padding-top: 0; padding-bottom: 0; }
+  .fold-panel > summary { margin: 0 -16px; padding: 15px 16px; }
+  .fold-panel[open] { padding-bottom: 18px; }
+  .gp-action { padding: 16px; }
+  /* (the launcher's big button is 52px on a phone) */
+  .mc-button-big, :is(.mcweb-locked, .amongus-locked, .btd6-locked, .gd-locked, .goi-locked, .horizon-locked, .brotato-locked, .balatro-locked, .landlord-locked, .badpiggies-locked, .guitarhero-locked, .domekeeper-locked, .cookieclicker-locked, .henrystickmin-locked, .fnaf-locked, .ab-locked, .sf-locked, .sv-locked, .tr-locked) #load-game-file { min-height: 52px; }
+  html.gp-checking .gp-action::after { left: 16px; right: 16px; bottom: 16px; height: 52px; }
+  .howto > li { padding-left: 36px; }
+  .site-footer { padding-bottom: 92px; }
+}
+
+/* Skin panel */
+.skin-body { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
+.skin-preview { position: relative; display: flex; gap: 14px; padding: 14px 16px 10px; border: 1px solid var(--line); border-radius: calc(10px * var(--sq, 1)); background: repeating-conic-gradient(rgba(255, 255, 255, 0.035) 0 25%, transparent 0 50%) 0 0 / 16px 16px, var(--well); }
+.skin-preview figure { margin: 0; text-align: center; }
+.skin-preview canvas { display: block; width: 96px; height: 192px; image-rendering: pixelated; }
+.skin-preview figcaption { margin-top: 6px; color: var(--muted); font-size: 12px; }
+.skin-none { position: absolute; inset: 0; display: grid; place-items: center; margin: 0 !important; color: var(--muted); font-size: 13px; }
+.skin-controls { flex: 1 1 260px; min-width: 0; }
+.skin-java { margin-top: 14px; }
+.skin-java-row { display: flex; gap: 8px; }
+.skin-java-row .mc-input { flex: 1; min-width: 0; }
+.skin-model { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 14px 0 6px; padding: 0; border: 0; }
+.skin-model legend { padding: 0; }
+.skin-model .check-row { font-size: 14px; }
+#skin-status.is-bad { color: var(--bad); }
+#skin-panel.is-busy .skin-controls { opacity: 0.6; pointer-events: none; }
+
+/* ---- Motion: one feel throughout ----
+   The launcher's timings and curves everywhere: --ls-t1 (0.12s) for small changes, --ls-t2 (0.18s) for hovers,
+   --ls-t3 (0.25s) for things that arrive; --ls-ease-out to arrive, --spring for what you press. Focus rings grow
+   in from nothing (only when the keyboard brings focus; a ring is a small box-shadow, drawn once per change). */
+.mc-back { transition: background var(--ls-fast), color var(--ls-fast), border-color var(--ls-fast), transform var(--ls-t2) var(--spring), box-shadow var(--ls-t1) var(--ls-ease-out); }
+.mc-back svg, .fold summary::before, .pack-toggle::after { transition: transform var(--ls-t2) var(--spring); }
+.mc-brand { transition: opacity var(--ls-fast), box-shadow var(--ls-t1) var(--ls-ease-out); }
+.mc-button { transition: transform var(--ls-t2) var(--spring), box-shadow var(--ls-t1) var(--ls-ease-out); }
+.mc-input { transition: border-color var(--ls-t1), background-color var(--ls-t1), box-shadow var(--ls-t1) var(--ls-ease-out); }
+.check-row input[type="checkbox"] { transition: background-color var(--ls-t2), box-shadow var(--ls-t1) var(--ls-ease-out); }
+.text-button { transition: text-decoration-color var(--ls-fast), box-shadow var(--ls-t1) var(--ls-ease-out); }
+.fold summary { transition: color var(--ls-fast), box-shadow var(--ls-t1) var(--ls-ease-out); }
+.fold-panel > summary { transition: color var(--ls-fast), background var(--ls-fast), box-shadow var(--ls-t1) var(--ls-ease-out); }
+.fold-panel > summary::after { transition: transform var(--ls-t3) var(--spring), margin var(--ls-t3) var(--ls-ease-out); }
+.pack-toggle, .dev-copy, .pack-remove { transition: color var(--ls-fast), text-decoration-color var(--ls-fast), box-shadow var(--ls-t1) var(--ls-ease-out); }
+.update-needed:has(a) { transition: background var(--ls-fast), transform var(--ls-t2) var(--spring), box-shadow var(--ls-t1) var(--ls-ease-out); }
+.fold[open] > :not(summary) { animation: fold-open var(--ls-t3) var(--ls-ease-out) backwards; }
+
+/* Folds open and close smoothly, and the update box grows open when it's offered: the browser eases their
+   height (where it can; elsewhere they open at once, as before). Only on a click or an offer, never on its own. */
+@supports (interpolate-size: allow-keywords) {
+  @media (prefers-reduced-motion: no-preference) {
+    .fold { interpolate-size: allow-keywords; }
+    .fold::details-content { block-size: 0; overflow-y: clip; transition: block-size var(--ls-t3) var(--ls-ease-out), content-visibility var(--ls-t3) allow-discrete; }
+    .fold[open]::details-content { block-size: auto; }
+    .fold-panel { transition: padding-bottom var(--ls-t3) var(--ls-ease-out); }
+    .fold-panel > summary { transition: color var(--ls-fast), background var(--ls-fast), box-shadow var(--ls-t1) var(--ls-ease-out), margin-bottom var(--ls-t3) var(--ls-ease-out); }
+    .gp-action > .update-needed { interpolate-size: allow-keywords; overflow: clip;
+      transition: block-size var(--ls-t3) var(--ls-ease-out), background var(--ls-fast), transform var(--ls-t2) var(--spring), box-shadow var(--ls-t1) var(--ls-ease-out); }
+    @starting-style { .gp-action > .update-needed { block-size: 0; } }
+  }
+}
+
+/* Something went wrong: the status line slides down into place, and the help under it (games/space.js) arrives
+   the same way, in the card's own colours (its script's built-in look is plain white glass, wrong in light mode). */
+.gp-action > .dev-status[data-state="locked"] { animation: gp-alert var(--ls-t3) var(--ls-ease-out); }
+@keyframes gp-alert { from { transform: translateY(-4px); } }
+.gp-action > .space-help { margin: 0; padding: 11px 14px; border: 1px solid var(--ls-line-soft); border-radius: calc(11px * var(--sq, 1)); background: var(--well); color: var(--text);
+  font-size: 13.5px; line-height: 1.5; animation: gp-show var(--ls-t3) var(--ls-ease-out); }
+.gp-action > .space-help b { color: var(--strong); font-weight: 700; }
+/* (the boot error box rises in from the bottom edge) */
+#failure { animation: gp-rise-in var(--ls-t3) var(--ls-ease-out); }
+@keyframes gp-rise-in { from { opacity: 0; transform: translateY(8px); } }
+
+/* The header's logo fades in when it has loaded (games/space.js marks one that's still loading; it's never held
+   back more than a few seconds). */
+.hero-logo { transition: opacity var(--ls-t3) var(--ls-ease-out); }
+.hero-logo.gp-img-wait { opacity: 0; }
+
+/* ---- More life (2026-11-15) ----
+   One-shot arrivals everywhere; hover motion only where there is a real pointer; the scroll reveal, the
+   header's hover zoom and the "online" pings only off a Chromebook or small machine (gp-lite) and only without
+   reduced motion (which, above, cuts every animation to one 1ms run anyway). Transform and opacity only. */
+
+/* The logo settles in from a touch smaller as its line rises. */
+.hero-logo { transform-origin: left bottom; animation: gp-logo-in 0.8s var(--ls-ease-out) 0.12s backwards; transition: opacity var(--ls-t3) var(--ls-ease-out), transform 0.45s var(--ls-ease-out); }
+@keyframes gp-logo-in { from { transform: scale(0.94); } }
+/* A step's badge pops in on its spring once its card has risen; the how-to steps follow one by one. */
+.panel h2 > .step-n { animation: gp-badge 0.5s var(--spring) 0.26s backwards; }
+@keyframes gp-badge { from { opacity: 0; transform: scale(0.5) rotate(-14deg); } }
+.howto > li { animation: gp-show var(--ls-t3) var(--ls-ease-out) 0.2s backwards; }
+.howto > li:nth-child(2) { animation-delay: 0.26s; }
+.howto > li:nth-child(3) { animation-delay: 0.32s; }
+.howto > li:nth-child(n + 4) { animation-delay: 0.38s; }
+/* (Horizon's Sequel tile and other cards under the action card arrive just after it) */
+.gp-side > :not(.gp-action):not(.lx-end-banner):not([hidden]) { animation: site-rise 0.42s var(--ls-ease-out) 0.14s backwards; }
+/* Lists that fill in (worlds, packs, saves, the fastest times): rows slide in one after another. */
+:is(.pack-list, .world-catalog, .goi-board) > li { animation: gp-show var(--ls-t3) var(--ls-ease-out) backwards; }
+:is(.pack-list, .world-catalog, .goi-board) > li:nth-child(2) { animation-delay: 0.04s; }
+:is(.pack-list, .world-catalog, .goi-board) > li:nth-child(3) { animation-delay: 0.08s; }
+:is(.pack-list, .world-catalog, .goi-board) > li:nth-child(4) { animation-delay: 0.12s; }
+:is(.pack-list, .world-catalog, .goi-board) > li:nth-child(n + 5) { animation-delay: 0.16s; }
+/* The resource-pack drawer opens like a fold. */
+.pack-body:not([hidden]) { animation: fold-open var(--ls-t3) var(--ls-ease-out); }
+/* The status line eases in when it starts reading or goes back to plain words (ready and failed have their own). */
+.gp-action > .dev-status:is([data-state="reading"], :not([data-state])) { animation: gp-show var(--ls-t3) var(--ls-ease-out); }
+/* An update on offer: its arrows turn in once. */
+.update-needed::before { animation: gp-turn-in 0.6s var(--ls-ease-out) 0.12s backwards; }
+@keyframes gp-turn-in { from { opacity: 0; transform: rotate(-180deg) scale(0.6); } }
+/* The progress bar's fill starts from its left end when it shows up. */
+.dev-progress:not([hidden]) span { transform-origin: left center; animation: gp-grow 0.4s var(--ls-ease-out) backwards; }
+@keyframes gp-grow { from { transform: scaleX(0); } }
+/* The server line's dot sends out a ring when it comes online (twice, then still). */
+.gp-server-dot { position: relative; }
+.gp-server-dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; corner-shape: round; background: var(--ok); opacity: 0; pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.gp-lite) .gp-server.on .gp-server-dot::after { animation: gp-ping 1.5s var(--ls-ease-out) 0.35s 2; }
+}
+@keyframes gp-ping { from { opacity: 0.55; transform: scale(1); } to { opacity: 0; transform: scale(3.2); } }
+
+/* With a mouse: PLAY's triangle nudges forward, LOAD GAME FILE's arrow lifts, the header art leans in a little and
+   the logo with it. (A touch screen keeps no hover: a tapped button doesn't stay lifted.) */
+.gp-play::before, #load-game-file::before { transition: transform var(--ls-t2) var(--spring); }
+@media (hover: hover) {
+  .gp-play:hover:not(:disabled)::before { transform: translateX(2px); }
+  #load-game-file:hover:not(:disabled)::before { transform: translateY(-2px); }
+  .step:hover > h2 > .step-n { transform: scale(1.06); }
+  .panel h2 > .step-n { transition: transform var(--ls-t2) var(--spring); }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  html:not(.gp-lite) .hero::before { transition: transform 0.9s var(--ls-ease-out); }
+  html:not(.gp-lite) body:not([data-game-active]) .hero:hover::before { transform: scale(1.03); }
+  /* (Stick Fight's and The Escapists 2's art is already zoomed to hide its frame) */
+  html:not(.gp-lite) body:not([data-game-active]) .sf-hero:hover::before { transform: scale(1.08); }
+  html:not(.gp-lite) .hero:hover .hero-logo { transform: translateY(-2px) scale(1.015); }
+}
+@media (hover: none) {
+  .mc-button:hover:not(:disabled):not(:active) { transform: none; }
+  .mc-button:hover:not(:disabled)::after { opacity: 0; }
+  .update-needed:has(a):hover { transform: none; }
+}
+
+/* Scrolling down, each card below the first screen rises into place as it comes into view (on the compositor; the
+   arrival above still plays for what's on screen at load, this only adds to it). */
+@keyframes gp-reveal { from { opacity: 0; transform: translateY(22px) scale(0.985); } }
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    html:not(.gp-lite) :is(.mc-steps > *, .site-footer) {
+      animation-name: site-rise, gp-reveal; animation-duration: 0.42s, auto; animation-timing-function: var(--ls-ease-out), var(--ls-ease-out);
+      animation-fill-mode: backwards, both; animation-iteration-count: 1, 1; animation-delay: 0s, 0s;
+      animation-timeline: auto, view(); animation-range: normal, entry 0% entry 140px; }
+    html:not(.gp-lite) .mc-steps > :nth-child(1) { animation-delay: 0.1s, 0s; }
+    html:not(.gp-lite) .mc-steps > :nth-child(2) { animation-delay: 0.13s, 0s; }
+    html:not(.gp-lite) .mc-steps > :nth-child(3) { animation-delay: 0.16s, 0s; }
+    html:not(.gp-lite) .mc-steps > :nth-child(4) { animation-delay: 0.19s, 0s; }
+    html:not(.gp-lite) .mc-steps > :nth-child(5) { animation-delay: 0.22s, 0s; }
+    html:not(.gp-lite) .mc-steps > :nth-child(n + 6) { animation-delay: 0.25s, 0s; }
+  }
+}
+
+/* ---- Phones and tablets ---- */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+/* Text fields at 16px: a phone doesn't zoom the page when one is tapped. */
+@media (pointer: coarse), (max-width: 640px) {
+  .mc-input, .lan-code { font-size: 16px; }
+}
+/* Fingers: everything you can press is at least 40px tall (the look stays; only the hit area grows). */
+@media (pointer: coarse), (max-width: 640px) {
+  .mc-back, .mc-brand { min-height: 42px; }
+  .mc-button-small { min-height: 40px; padding: 8px 14px; }
+  .text-button, .pack-toggle, .pack-remove { min-height: 40px; }
+  .fold:not(.fold-panel) > summary { min-height: 40px; }
+  .panel .check-row { min-height: 40px; }
+  .dev-copy { min-width: 44px; }
+  .skin-java-row .mc-button-small { min-height: 42px; }
+  /* (the in-game Quit button over each game, and its return dialog's links) */
+  body [class$="-window-quit"] { min-height: 40px; padding: 8px 14px 8px 10px; opacity: 0.8; }
+  body [class$="-return-row"] { gap: 6px 22px; }
+}
+@media (max-width: 640px) {
+  /* (the top bar: the two pills keep to one line on the narrowest phones) */
+  .mc-top { gap: 8px; }
+  .mc-brand { letter-spacing: 0.12em; }
+  /* (buttons in a row share it evenly when they wrap, rather than leaving a ragged last line) */
+  .panel .button-row > .mc-button { flex: 1 1 auto; }
+  .fold-panel > .mc-button, .runtime-diagnostics > .mc-button { width: 100%; }
+  .hero h1 { overflow-wrap: anywhere; }
+  /* (the skin's two sides sit together in the middle of the full-width preview) */
+  .skin-preview { flex: 1 1 100%; justify-content: center; gap: 28px; }
+  .fullscreen-return-panel { padding: 22px 18px 18px; }
+}
+
+/* Apple-style continuous corners (squircles). Apple's continuous corner (Figma's 60% "iOS" smoothing) starts bending 1.6x the radius in from
+   the corner but crosses the 45-degree diagonal where a circle would (0.293r): a superellipse of
+   exponent ~3.43 = superellipse(1.78) at 1.6x the radius does both. Circles and pills set corner-shape: round. Browsers
+   without corner-shape keep plain rounded corners at the original sizes. */
+@supports (corner-shape: squircle) {
+  :root { --sq: 1.6; }
+  *, *::before, *::after { corner-shape: superellipse(1.78); }
 }

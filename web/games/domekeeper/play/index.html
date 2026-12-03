@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<script src="/launcher/frame-shell.js"></script>
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="robots" content="noindex, nofollow, noarchive">
+	<title>Dome Keeper</title>
+	<style>
+		html, body { margin: 0; height: 100%; background: #000; color: #ddd; font: 14px system-ui, sans-serif; overflow: hidden; }
+		#canvas { display: block; width: 100vw !important; height: 100vh !important; object-fit: contain; image-rendering: pixelated; outline: none; background: #000; }
+		#status { position: fixed; left: 12px; bottom: 12px; right: 12px; white-space: pre-wrap; text-shadow: 0 1px 2px #000; pointer-events: none; }
+		#bar { position: fixed; left: 12px; right: 12px; bottom: 40px; height: 4px; border-radius: 2px; background: rgba(255,255,255,.12); overflow: hidden; }
+		#bar > span { display: block; height: 100%; width: 0; background: #e8c96a; transition: width .2s; }
+	</style>
+	<!-- Absolute: the page is also served at play/a/<account>/ (see ../sw.js). -->
+	<script type="module" src="/games/domekeeper/play/main.js"></script>
+</head>
+<body>
+	<!-- The game frame. The game itself comes from the player's own game file
+	     (served by ../sw.js from this browser's storage), never from the site. -->
+	<canvas id="canvas" tabindex="0"></canvas>
+	<div id="bar"><span></span></div>
+	<div id="status">Starting…</div>
+</body>
+</html>

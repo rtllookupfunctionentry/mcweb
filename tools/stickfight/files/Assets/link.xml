@@ -1,0 +1,7 @@
+<!-- InControl makes its controller profiles from their type names
+     (UnityInputDeviceProfileList): keep them all in the browser build. -->
+<linker>
+	<assembly fullname="Assembly-CSharp">
+		<namespace fullname="InControl" preserve="all" />
+	</assembly>
+</linker>

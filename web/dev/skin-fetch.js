@@ -22,11 +22,21 @@ globalThis.mcWebSkinFetch = globalThis.mcWebSkinFetch || (() => {
   let lastError = null;
   let lastHost = null;
   let lastSignatureError = null;
+  let skinResultHandler = null;
+  let lookupStarted = 0;
+  let lookupCompleted = 0;
+  let lookupFailed = 0;
+  let lastLookupError = null;
 
   const report = (marker) => globalThis.mcWebGpu?.reportProgress?.(marker);
 
+  // Launcher skins: same-origin, content-addressed PNGs from the launcher API.
+  const ACCOUNT_SKIN_PATH = /^\/api\/skin\/t\/[0-9a-f]{64}$/;
+  const accountSkinUrl = (url) => url.origin === globalThis.location?.origin && ACCOUNT_SKIN_PATH.test(url.pathname) && !url.search;
+
   function normalizeUrl(raw) {
     const url = new URL(String(raw), globalThis.location?.href);
+    if (accountSkinUrl(url)) return url;
     const protocolAllowed = url.protocol === "http:" || url.protocol === "https:";
     const loopback = url.hostname === "localhost"
       || url.hostname === "127.0.0.1"
@@ -125,8 +135,49 @@ globalThis.mcWebSkinFetch = globalThis.mcWebSkinFetch || (() => {
     }
   }
 
+  /**
+   * Which launcher skin a player wears, by offline-mode UUID. Answers
+   * (id, model, url) with an empty url when they have none; the game then
+   * keeps its default skin. Answers are kept for a minute per player.
+   */
+  const lookups = new Map();
+  async function lookupSkin(id, uuid) {
+    lookupStarted++;
+    const key = String(uuid).replace(/-/g, "").toLowerCase();
+    try {
+      if (!/^[0-9a-f]{32}$/.test(key)) throw new Error("bad uuid");
+      let entry = lookups.get(key);
+      if (!entry || Date.now() - entry.at > 60_000) {
+        entry = { at: Date.now(), answer: (async () => {
+          const response = await fetch(`/api/skin/u/${key}`, { credentials: "same-origin", cache: "no-store" });
+          if (response.status === 404) return { model: "", url: "" };
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const body = await response.json();
+          if (!/^[0-9a-f]{64}$/.test(String(body?.hash))) throw new Error("bad skin answer");
+          return {
+            model: body.model === "slim" ? "slim" : "default",
+            url: new URL(`/api/skin/t/${body.hash}`, globalThis.location.origin).href,
+          };
+        })() };
+        lookups.set(key, entry);
+        entry.answer.catch(() => lookups.delete(key));
+      }
+      const { model, url } = await entry.answer;
+      lookupCompleted++;
+      report(`skin-lookup:ok:${id}:${url ? "custom" : "none"}`);
+      skinResultHandler?.(id, model, url);
+    } catch (error) {
+      lookupFailed++;
+      lastLookupError = String(error?.message ?? error);
+      report(`skin-lookup:failed:${id}:${lastLookupError}`);
+      skinResultHandler?.(id, "", "");
+    }
+  }
+
   return {
     start,
+    lookupSkin,
+    onSkinResult(handler) { skinResultHandler = handler; },
     onResult(handler) { resultHandler = handler; },
     onFailure(handler) { failureHandler = handler; },
     verifyProfileProperty,
@@ -137,6 +188,7 @@ globalThis.mcWebSkinFetch = globalThis.mcWebSkinFetch || (() => {
         started, completed, failed, lastError, lastHost,
         signatureStarted, signatureCompleted, signatureFailed,
         lastSignatureError,
+        lookupStarted, lookupCompleted, lookupFailed, lastLookupError,
       };
     }
   };

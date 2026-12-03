@@ -17,7 +17,7 @@
   };
   const has = (perms, bit) => (perms & bit) === bit;
   // Games with banner art in /launcher/art/ (the same list as the launcher's).
-  const GAME_ART = new Set(["minecraft", "terraria", "gettingoverit", "plague", "btd6", "stickfight", "amongus", "gardendless", "stardew", "brotato", "escapists2"]);
+  const GAME_ART = new Set(["minecraft", "terraria", "gettingoverit", "btd6", "stickfight", "amongus", "gardendless", "stardew", "brotato", "escapists2", "peak"]);
   const ic = (name, size) => S.icon(name, size);
   const emo = S.emoji;
   const STATUS_LABEL = { online: "Online", away: "Away", dnd: "Do Not Disturb", invisible: "Invisible", offline: "Offline" };
@@ -51,6 +51,7 @@
   // notes how far each list inside `root` is scrolled (named by its place:
   // tag and first class, up to `root`) and the returned function puts each
   // one back on the redrawn list in the same place. keep(key) picks which.
+  const scrolledIn = new WeakMap(); // root -> elements inside it seen scrolling
   function keepScrolls(root, keep = () => true) {
     const place = (el) => {
       let key = "";
@@ -63,20 +64,47 @@
       return key;
     };
     const saved = [];
-    for (const el of root.querySelectorAll("*")) if (el.scrollTop > 0 || el.scrollLeft > 0) { const k = place(el); if (keep(k)) saved.push([k, el.scrollTop, el.scrollLeft]); }
+    // Only the elements that have scrolled since `root` was first looked at are checked (scroll
+    // events, caught on the way down), not every element of the page each redraw; the first
+    // time, everything is.
+    let look = scrolledIn.get(root);
+    if (!look) {
+      look = new Set();
+      scrolledIn.set(root, look);
+      root.addEventListener("scroll", (e) => { if (e.target instanceof Element) look.add(e.target); }, { capture: true, passive: true });
+      for (const el of root.querySelectorAll("*")) if (el.scrollTop > 0 || el.scrollLeft > 0) look.add(el);
+    }
+    for (const el of look) {
+      if (!el.isConnected || !root.contains(el)) { look.delete(el); continue; }
+      if (el.scrollTop > 0 || el.scrollLeft > 0) { const k = place(el); if (keep(k)) saved.push([k, el.scrollTop, el.scrollLeft]); }
+      else look.delete(el);
+    }
     if (!saved.length) return () => {};
     return () => {
       const want = new Map(saved.map(([k, t, l]) => [k, [t, l]]));
-      const walk = (el) => {
+      // (every place on the way to a saved list, so the walk only goes down those paths)
+      const paths = new Set();
+      for (const k of want.keys()) for (let i = k.indexOf(">"); i > 0; i = k.indexOf(">", i + 1)) paths.add(k.slice(0, i));
+      // Keys are built going down, a count per name among each element's children: the same names
+      // place() gives, without walking back up and along the siblings for every child (that made
+      // a long chat's redraw slow on a Chromebook).
+      const found = [];
+      const walk = (el, above) => {
+        const seen = new Map();
         for (const kid of el.children) {
-          const k = place(kid);
+          const name = kid.tagName + (kid.classList[0] ? "." + kid.classList[0] : "");
+          const i = seen.get(name) || 0;
+          seen.set(name, i + 1);
+          const k = (above ? above + ">" : "") + name + (i ? ":" + i : "");
           const at = want.get(k);
-          if (at) { kid.scrollTop = at[0]; kid.scrollLeft = at[1]; want.delete(k); }
+          if (at) { found.push([kid, at]); want.delete(k); }
           if (!want.size) return;
-          if ([...want.keys()].some((w) => w.startsWith(k + ">"))) walk(kid);
+          if (paths.has(k)) walk(kid, k);
         }
       };
-      walk(root);
+      walk(root, "");
+      // (all the writes together, after the reads: one layout, not one per list)
+      for (const [kid, [t, l]] of found) { if (kid.scrollTop !== t) kid.scrollTop = t; if (kid.scrollLeft !== l) kid.scrollLeft = l; }
     };
   }
   const btn = (cls, label, onclick, title, extra = {}) => h("button." + cls, { type: "button", title, "aria-label": title || undefined, ...extra, onclick: (e) => { e.stopPropagation(); onclick(e); } }, label);
@@ -108,7 +136,7 @@
       const unmark = () => over?.classList.remove("ls-drop-before", "ls-drop-after", "ls-drop-into");
       const place = () => {
         src.style.transform = "";
-        src.style.transform = `translateY(${Math.round(lastY - grab - src.getBoundingClientRect().top)}px)`;
+        src.style.transform = `translateY(${Math.round((lastY - grab - src.getBoundingClientRect().top) / (src.currentCSSZoom || 1))}px)`;
         unmark();
         over = null;
         where = null;
@@ -313,16 +341,19 @@
   const expires = (el, until) => { if (until) { el._until = until; track(el); } return el; };
 
   // Game icons: the launcher's app icons (/launcher/logos), a letter tile without one.
-  const ICON_ART = new Set([...GAME_ART, "fnaf1", "fnaf2", "fnaf3", "fnaf4", "fnaf4he", "fnafworld", "fnafsl", "fnafucn", "fnafcollection"]);
-  const ICON_V = { fnaf1: 2, fnaf2: 2, fnaf3: 2, fnaf4: 2, fnaf4he: 2, fnafworld: 2, fnafsl: 2, fnafucn: 2, fnafcollection: 2 };
+  const ICON_ART = new Set([...GAME_ART, "fnaf1", "fnaf2", "fnaf3", "fnaf4", "fnaf4he", "fnafworld", "fnafsl", "fnafucn", "fnafcollection", "angrybirds", "angrybirdsspace", "angrybirdsstarwars", "angrybirdsstarwars2", "angrybirdsgo", "angrybirdscollection", "balatro", "landlord", "badpiggies", "guitarhero", "domekeeper", "cookieclicker", "henrystickmin", "blackjack", "holdem", "roulette", "casinocollection"]);
+  // (bumped when a game's icon changes, so browsers drop the old one: keep in step with launcher.js ART_V)
+  const ICON_V = { casinocollection: 2, fnaf1: 2, fnaf2: 2, fnaf3: 2, fnaf4: 2, fnaf4he: 2, fnafworld: 2, fnafsl: 2, fnafucn: 2, fnafcollection: 2, stardew: 3, terraria: 2, brotato: 2, minecraft: 3, balatro: 2 };
+  /** A game art id's icon picture, with its version. */
+  S.iconUrl = (art) => `/launcher/logos/${art}-icon.webp${ICON_V[art] ? "?v=" + ICON_V[art] : ""}`;
   const badIcons = new Set();
   function gameIcon(id, size) {
     const game = core.boot?.games?.find((g) => g.id === id);
     const art = game?.art || "";
     const name = core.gameName(id);
-    const box = h("span.ls-gicon", { style: { width: size + "px", height: size + "px", borderRadius: Math.max(3, Math.round(size * 0.24)) + "px" }, title: name });
+    const box = h("span.ls-gicon", { style: { width: size + "px", height: size + "px", borderRadius: `calc(${Math.max(3, Math.round(size * 0.24))}px * var(--sq, 1))` }, title: name });
     const letter = () => h("span.ls-gicon-letter", { text: (name || "?")[0].toUpperCase(), style: { background: `hsl(${hue(name)} 38% 34%)`, fontSize: Math.round(size * 0.5) + "px" } });
-    const src = ICON_ART.has(art) ? `/launcher/logos/${art}-icon.webp${ICON_V[art] ? "?v=" + ICON_V[art] : ""}` : null;
+    const src = ICON_ART.has(art) ? S.iconUrl(art) : null;
     if (src && !badIcons.has(src)) {
       const img = h("img", { src, alt: "", decoding: "async", draggable: false });
       img.addEventListener("error", () => { badIcons.add(src); img.replaceWith(letter()); }, { once: true });
@@ -443,6 +474,8 @@
     view: { kind: "home", server: null, chat: null, home: "friends" },
     friendsTab: "online",
     showMembers: true,
+    // (narrower than 900px the member list / DM profile is a drawer over the chat, closed until asked for)
+    memberDrawer: false,
     drawer: false,
     error: "",
     statusMenu: false,
@@ -508,7 +541,8 @@
   const displayName = (srv, name) => memberOf(srv, name)?.nick || S.shown(name); // (server nickname, else display name, else username)
 
   // ---- navigation ----
-  ui.openHome = (home = "friends") => { ui.view = { kind: "home", server: null, chat: null, home }; ui.drawer = false; render(); };
+  ui.repaint = () => renderSoon();
+  ui.openHome = (home = "friends") => { ui.view = { kind: "home", server: null, chat: null, home }; ui.drawer = ui.memberDrawer = false; render(); };
   ui.openChat = (c) => {
     // Opened with unread messages: a "New" line goes above the first of them (see paintMessages).
     const unread = c.channel != null ? channelOf(c.channel)?.unread : c.party != null ? core.data?.parties.find((p) => p.id === c.party)?.unread : core.data?.unread?.[c.dm];
@@ -519,7 +553,7 @@
     if (ui.find) { findBox.input.value = ""; ui.find = ""; findBox.input.blur(); }
     ui.view = c.channel != null ? { kind: "server", server: ui.view.server, chat: c } : { kind: "home", server: null, chat: c, home: "dm" };
     replyTo = editing = null;
-    ui.drawer = false;
+    ui.drawer = ui.memberDrawer = false;
     if (ui.mode === "overlay") ui.show(true);
     // On the website's other pages (a toast's Open, a profile's Message), go to Social first;
     // its page calls ui.refresh once it is shown.
@@ -536,7 +570,7 @@
   ui.openDm = (name) => ui.openChat({ dm: name });
   ui.openServer = async (id, channel) => {
     ui.view = { kind: "server", server: id, chat: null };
-    ui.drawer = false;
+    ui.drawer = ui.memberDrawer = false;
     const pickIn = (srv) => (channel ? srv.channels.find((ch) => ch.id === channel)
       : srv.channels.find((ch) => ch.id === ui.lastChannel?.[id]) || orderedChannels(srv).find((ch) => ch.kind === "text"));
     // A server seen before opens its channel at once (no "Pick a channel" flash); the refresh below updates it.
@@ -558,7 +592,7 @@
     try { localStorage.setItem("launcher_last_channel", JSON.stringify(ui.lastChannel)); } catch {}
     if (ch.kind === "voice") {
       ui.view = { kind: "server", server: ui.view.server, chat: null, voice: ch.id };
-      ui.drawer = false;
+      ui.drawer = ui.memberDrawer = false;
       render();
       return;
     }
@@ -713,6 +747,17 @@
     // Everything newer than this was sent after it started (see settlePending).
     p.after = st.msgs.reduce((a, m) => Math.max(a, m.id), st.lastId);
     try {
+      if (p.pictures) {
+        // One at a time (light on a Chromebook); ones already up stay up after a Retry.
+        p.ids ||= [];
+        for (let i = p.ids.length; i < p.pictures.length; i++) {
+          const id = (await core.api("image", { data: p.pictures[i] })).id;
+          p.ids.push(id);
+          localPics.set(id, p.pictures[i]);
+        }
+        const caption = p.caption ? await emo.expand(p.caption) : "";
+        p.body = p.ids.length === 1 && !caption ? "::img::" + p.ids[0] : "::imgs::" + p.ids.join(",") + (caption ? "\n" + caption : "");
+      }
       if (p.picture && !p.imageId) {
         p.imageId = (await core.api("image", { data: p.picture })).id;
         localPics.set(p.imageId, p.picture);
@@ -720,6 +765,8 @@
       }
       p.sent = p.body.startsWith("::") ? p.body : await emo.expand(p.body);
       const out = await core.api("send", { ...sendTarget(p.c), body: p.sent, reply: p.reply?.id });
+      // "Share to profile" was ticked: each picture goes on it once the message is in.
+      if (p.share) for (const id of p.ids || [p.imageId]) core.api("shot_share", { image: id, game: p.share }).catch((e) => toast(e.message, true));
       st.pending = st.pending.filter((x) => x !== p);
       const here = p.key === chatKey(ui.view.chat);
       if (out.message) {
@@ -808,7 +855,7 @@
   }
   let typingSent = 0;
   function sendTyping() {
-    if (Date.now() - typingSent < 3000 || !ui.view.chat) return;
+    if (Date.now() - typingSent < 6000 || !ui.view.chat) return;
     typingSent = Date.now();
     core.api("typing", target(ui.view.chat)).catch(() => {});
   }
@@ -823,22 +870,47 @@
     ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
     return { canvas, ctx, url: canvas.toDataURL("image/jpeg", quality) };
   }
+  // Picked, pasted, dropped and screenshotted pictures wait above the message box
+  // (up to 10) and go with the next message. Kept per chat, like the typed draft.
+  const TRAY_MAX = 10;
+  const trays = new Map(); // chat key -> { items: [dataURL], share: bool }
+  const trayOf = (key) => { let t = trays.get(key); if (!t) trays.set(key, t = { items: [], share: false }); return t; };
   async function sendPicture(source, w, hgt) {
     let { url } = shrink(source, w, hgt, 1280, 0.8);
     if (url.length > 690_000) url = shrink(source, w, hgt, 960, 0.6).url;
-    // Shown at once from this copy; the upload happens as it's sent.
-    send("::img::", { picture: url });
+    if (!composer.key) return;
+    const tray = trayOf(composer.key);
+    if (tray.items.length >= TRAY_MAX) { toast(`Up to ${TRAY_MAX} pictures go in one message.`, true); return; }
+    tray.items.push(url);
+    paintTray();
+    composer.input?.focus({ preventScroll: true });
   }
+  function paintTray() {
+    const el = composer.tray;
+    if (!el) return;
+    const tray = trays.get(composer.key);
+    el.hidden = !tray?.items.length;
+    composer.box?.classList.toggle("has-text", !!tray?.items.length || !!composer.input?.value.trim());
+    if (el.hidden) { el.replaceChildren(); return; }
+    const share = h("input", { type: "checkbox", checked: tray.share, onchange: (e) => { tray.share = e.target.checked; } });
+    el.replaceChildren(...tray.items.map((url, i) => h("div.ls-tray-item", null, h("img", { src: url, alt: `Picture ${i + 1}` }),
+      btn("", ic("x", 14), () => { tray.items.splice(i, 1); paintTray(); composer.input?.focus(); }, "Remove picture"))),
+      h("label.ls-tray-share", null, share, "Share to profile too"));
+  }
+  const addFiles = async (files) => {
+    for (const file of files) {
+      if (!file.type.startsWith("image/")) { toast("Only pictures can be attached.", true); continue; }
+      try { const bmp = await createImageBitmap(file); await sendPicture(bmp, bmp.width, bmp.height); } catch { toast("That picture couldn't be read.", true); }
+    }
+  };
   ui.sendPicture = sendPicture;
   ui.shrink = shrink;
-  function pickFile(accept, then) {
-    const input = h("input", { type: "file", accept });
-    input.onchange = () => { const f = input.files?.[0]; if (f) then(f); };
+  function pickFile(accept, then, multiple) {
+    const input = h("input", { type: "file", accept, multiple: !!multiple });
+    input.onchange = () => { const files = [...(input.files || [])]; if (files.length) then(multiple ? files : files[0]); };
     input.click();
   }
-  const attachPicture = () => pickFile("image/*", async (file) => {
-    try { const bmp = await createImageBitmap(file); await sendPicture(bmp, bmp.width, bmp.height); } catch { toast("That picture couldn't be read.", true); }
-  });
+  const attachPicture = () => pickFile("image/*", addFiles, true);
   ui.pickFile = pickFile;
 
   // ---- worlds (game adapters) ----
@@ -847,14 +919,19 @@
     if (core.game?.id === game && core.game.join) {
       core.game.join(name, code);
       if (ui.mode === "overlay") ui.show(false);
+      S.extras?.afterJoin(name, true);
       return;
     }
     const g = core.boot?.games?.find((x) => x.id === game);
     if (!g?.path) { toast(g ? `You don't have access to ${g.name}.` : "That game isn't in your library.", true); return; }
+    S.extras?.afterJoin(name, false);
     const frag = new URLSearchParams({ join: name, ...(code ? { code } : {}) });
     location.href = `${g.path}#${frag}`;
   };
   const inviteCode = () => core.game?.inviteCode?.() || null;
+  // "::invite::<code>::<game id>" (older invites are "::invite::<code>" and mean Minecraft).
+  const inviteBody = (code) => "::invite::" + code + (core.game?.id && core.game.id !== "minecraft" ? "::" + core.game.id : "");
+  const gameName = (id) => core.boot?.games?.find((x) => x.id === id)?.name || "a game";
 
   // ---- toasts ----
   // Up to four at once (the oldest goes); each slides away when it's done.
@@ -908,10 +985,12 @@
     if (here) {
       // Show it straight from the event when nothing came in between (`prev` is the chat's
       // newest id before it); the delayed load then marks it seen and catches reactions.
-      if (!own && ev.message && st?.loaded && ev.prev != null && st.lastId >= ev.prev && !st.msgs.some((m) => m.id === ev.id)) {
+      // lastId stays put: the catch-up load must fetch this message too, because that fetch is what
+      // marks a channel / group chat read on the server (otherwise it comes back unread later).
+      if (!own && ev.message && st?.loaded && ev.prev != null && Math.max(st.lastId, st.shownId || 0) >= ev.prev && !st.msgs.some((m) => m.id === ev.id)) {
         st.msgs.push({ ...ev.message, mine: ev.message.from === meName() });
         st.msgs.sort((a, b) => a.id - b.id);
-        st.lastId = Math.max(st.lastId, ev.id);
+        st.shownId = Math.max(st.shownId || 0, ev.id);
         settlePending(st);
         clearUnread(ui.view.chat);
         paintChat("new");
@@ -944,7 +1023,7 @@
   core.on("ev:typing", (ev) => {
     const key = evKey(ev);
     if (!typing.has(key)) typing.set(key, new Map());
-    typing.get(key).set(ev.from, Date.now() + 5000);
+    typing.get(key).set(ev.from, Date.now() + 8000);
     paintTyping();
   });
   core.on("ev:server", (ev) => { if (servers.has(ev.server) || ev.server === ui.view.server) refreshServerSoon(ev.server); core.syncSoon(500); });
@@ -997,7 +1076,6 @@
   let lastSideKey = "";
   let viewChangedAt = -1e9;
   let sideChangedAt = -1e9;
-  let membersAt = -1e9;
   // Every redraw builds new elements, which would play their arrival again: the fade goes on
   // only within its first moments, picked up where it was (a negative delay), so it never restarts.
   const VIEW_FADE = 200;
@@ -1006,6 +1084,128 @@
     if (!el || t >= VIEW_FADE) return;
     el.classList.add("ls-view-in");
     if (t > 0) el.style.animationDelay = -Math.round(t) + "ms";
+  }
+  // The same for any one-off motion that has to live through redraws: the class's animation,
+  // from when it started (since) and for dur ms, carried on where it was. Returns whether it's playing.
+  function carry(el, cls, since, dur) {
+    const t = performance.now() - since;
+    if (!el || t < 0 || t >= dur) return false;
+    el.classList.add(cls);
+    if (t > 0) el.style.animationDelay = -Math.round(t) + "ms";
+    // (and for its rows, if they come in one after another: .ls-stagger)
+    el.style.setProperty("--ls-carry", -Math.round(t) + "ms");
+    return true;
+  }
+  // Rows coming in one after another (a server's channels, the member list sliding in), for
+  // the first moments only and carried through redraws like the rest.
+  const STAGGER = 460;
+  const stagger = (el, since) => carry(el, "ls-stagger", since, STAGGER);
+
+  // ---- the side panels: the member list (a DM's profile) and the phone's drawers ----
+  // Wide screens: the member list is the grid's 4th column. Its button slides it in from the
+  // right while the chat's column eases narrower (the root's grid-template-columns
+  // transitions, .ls-mslide, the root being the one element a redraw keeps); closing, the
+  // old column is kept, inert (the ghost), while the column eases back to nothing. Another
+  // page just shows or hides it (no slide on top of the page's own fade).
+  // Narrower than 900px it's a drawer over the chat (ui.memberDrawer, closed until asked
+  // for), and under 640px the server rail and lists are a drawer from the left (ui.drawer).
+  // Both dim the chat behind (.ls-scrim): a tap there, a swipe back or Esc closes them.
+  const NARROW = matchMedia("(max-width: 900px)");
+  const PHONE = matchMedia("(max-width: 640px)");
+  const TOUCH = matchMedia("(hover: none)");
+  const SLIDE = 260;
+  const membersOpen = () => (NARROW.matches ? ui.memberDrawer : ui.showMembers);
+  let membersToggled = false; // its button was pressed (the next redraw slides it)
+  let leftAt = -1e9, rightAt = -1e9, scrimAt = -1e9;
+  let lastLeft = false, lastRight = false, lastScrim = false;
+  let ghost = null; // {el, at, scroll}: the panel sliding out
+  let mslideTimer = 0;
+  function toggleMembers() {
+    // (search showing in the column: the button brings the member list back)
+    if (ui.search && searchHere()) {
+      ui.search = null;
+      if (searchBox) searchBox.input.value = "";
+      if (!NARROW.matches) ui.showMembers = true;
+      render();
+      return;
+    }
+    if (NARROW.matches) { ui.memberDrawer = !ui.memberDrawer; ui.drawer = false; } else ui.showMembers = !ui.showMembers;
+    membersToggled = true;
+    render();
+  }
+  ui.toggleMembers = toggleMembers;
+  function closeDrawers() {
+    if (!ui.drawer && !ui.memberDrawer) return false;
+    ui.drawer = ui.memberDrawer = false;
+    render();
+    return true;
+  }
+  ui.closeDrawers = closeDrawers;
+  // (crossing a size: a drawer that was open doesn't come back as a column, or the other way round)
+  NARROW.addEventListener?.("change", () => { ui.memberDrawer = false; ghost = null; render(); });
+  PHONE.addEventListener?.("change", () => { ui.drawer = false; render(); });
+  const membersBtn = (icon, label) => btn("ls-icon.ls-members-btn" + (membersOpen() ? ".on" : ""), ic(icon, 19), toggleMembers, label, { "aria-expanded": String(membersOpen()) });
+  // Before the redraw: note what opened or closed, and keep a panel that's closing.
+  function panelsBefore(members, sameView) {
+    const now = performance.now();
+    if (ui.drawer !== lastLeft) { lastLeft = ui.drawer; leftAt = now; }
+    const open = !!members;
+    const prev = ui.root.querySelector(":scope > .ls-members:not(.ls-ghost)");
+    // a drawer always slides; the column only when its button was pressed on this page
+    const slide = NARROW.matches ? open !== lastRight : membersToggled && sameView && open !== lastRight;
+    membersToggled = false;
+    lastRight = open;
+    if (open) ghost = null;
+    if (slide) {
+      rightAt = now;
+      if (!open && prev && !still()) {
+        prev.classList.add("ls-ghost");
+        prev.classList.remove("ls-m-in", "ls-view-in", "ls-stagger");
+        prev.style.animationDelay = "";
+        prev.inert = true;
+        prev.setAttribute("aria-hidden", "true");
+        const g = ghost = { el: prev, at: now, scroll: prev.scrollTop };
+        setTimeout(() => { if (ghost === g) ghost = null; g.el.remove(); }, SLIDE + 40);
+      }
+      if (!NARROW.matches) {
+        ui.root.classList.add("ls-mslide");
+        clearTimeout(mslideTimer);
+        mslideTimer = setTimeout(() => ui.root.classList.remove("ls-mslide"), SLIDE + 60);
+      }
+    }
+    const scrim = (PHONE.matches && ui.drawer) || (NARROW.matches && open);
+    if (scrim !== lastScrim) { lastScrim = scrim; scrimAt = now; }
+    return scrim;
+  }
+  // After it: the slides, carried on where they were.
+  function panelsAfter(members, scrimEl, scrimOn) {
+    if (PHONE.matches) for (const el of ui.root.querySelectorAll(":scope > :is(.ls-rail, .ls-side)")) carry(el, ui.drawer ? "ls-dw-in" : "ls-dw-out", leftAt, SLIDE);
+    if (members && carry(members, "ls-m-in", rightAt, SLIDE)) stagger(members, rightAt);
+    if (ghost?.el.isConnected) {
+      ghost.el.scrollTop = ghost.scroll;
+      carry(ghost.el, "ls-m-out", ghost.at, SLIDE);
+    }
+    if (scrimOn) scrimEl.classList.add("on");
+    carry(scrimEl, scrimOn ? "ls-scrim-in" : "ls-scrim-out", scrimAt, SLIDE);
+  }
+  // A swipe toward its edge closes a drawer; on a phone, one in from the left edge opens the lists.
+  function drawerGestures(root) {
+    let start = null;
+    root.addEventListener("touchstart", (e) => {
+      const t = e.touches[0];
+      start = e.touches.length === 1 && NARROW.matches ? { x: t.clientX, y: t.clientY, edge: t.clientX - root.getBoundingClientRect().left < 28 } : null;
+    }, { passive: true });
+    root.addEventListener("touchend", (e) => {
+      if (!start) return;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - start.x, dy = t.clientY - start.y;
+      const edge = start.edge;
+      start = null;
+      if (Math.abs(dx) < 56 || Math.abs(dy) > Math.abs(dx) * 0.7) return;
+      if ((ui.drawer && dx < 0) || (ui.memberDrawer && dx > 0)) closeDrawers();
+      else if (dx > 0 && edge && PHONE.matches && !ui.drawer && !ui.memberDrawer && !document.querySelector(".ls-modal-back, .ls-pop")) { ui.drawer = true; render(); }
+    }, { passive: true });
+    root.addEventListener("keydown", (e) => { if (e.key === "Escape" && closeDrawers()) e.stopPropagation(); });
   }
 
   // ---- motion through redraws (transform and opacity only; none of it with reduced motion) ----
@@ -1018,7 +1218,9 @@
   const FLIP_ROWS = ".ls-side-list .ls-side-row[data-fk], .ls-side-list .ls-sect.ls-cat[data-fk], .ls-friend-list > [data-key], .ls-members .ls-member[data-fk]";
   const rowId = (el) => el.dataset.key || el.dataset.fk;
   function snapshot() {
-    if (still()) return null;
+    // (a Chromebook, html.lx-low: no glides, since noting every row's place before and after
+    // costs the whole page's layout twice on every redraw)
+    if (still() || document.documentElement.classList.contains("lx-low")) return null;
     const rows = new Map();
     for (const el of ui.root.querySelectorAll(FLIP_ROWS)) rows.set(rowId(el), el.getBoundingClientRect().top);
     const tiles = [...ui.root.querySelectorAll(".ls-tile[data-tk]")].map((el) => [el.dataset.tk, el, el.getBoundingClientRect()]);
@@ -1122,6 +1324,7 @@
     const active = document.activeElement;
     const keepComposer = active && active.classList?.contains("ls-composer-input");
     const keepFind = !!findBox && active === findBox.input;
+    const keepSearch = !!searchBox && active === searchBox.input;
     // A focused row (keyboard) is focused again after the redraw replaces it.
     const focusKey = ui.root.contains(active) ? active.dataset?.fk : null;
     ui.root.classList.toggle("drawer-open", ui.drawer);
@@ -1140,13 +1343,29 @@
     const putBack = keepScrolls(ui.root, (k) => sameView || k.startsWith("NAV.ls-rail"));
     const before = sameView ? snapshot() : null;
     const members = renderMembers();
-    // (the member list opening on the same page fades in rather than snapping in)
-    if (members && sameView && ui.root.classList.contains("no-members")) membersAt = performance.now();
+    const scrimOn = panelsBefore(members, sameView);
     ui.root.classList.toggle("no-members", !members);
-    ui.root.replaceChildren(renderRail(), renderSide(), renderMain(), members || "");
-    if (members) fadeIn(members, membersAt);
+    ui.root.classList.toggle("searching", !!members?.classList.contains("ls-search-col"));
+    const scrim = h("div.ls-scrim", { "aria-hidden": "true", onclick: closeDrawers });
+    // (the same page again: the shown chat column is kept and only what changed around its list,
+    // typing line and composer is swapped; see inPlace)
+    const shownMain = sameView ? ui.root.querySelector(":scope > main.ls-main") : null;
+    const rail = renderRail(), side = renderSide();
+    keepMain = shownMain;
+    let main;
+    try { main = renderMain(); } finally { keepMain = null; }
+    if (shownMain && [...main.childNodes].some((n) => n.kept)) {
+      shownMain.inert = main.inert;
+      placeKids(shownMain, [...main.childNodes].map((n) => n.kept || n));
+      main = shownMain;
+    }
+    placeKids(ui.root, [rail, side, main, members || ghost?.el, scrim]);
+    panelsAfter(members, scrim, scrimOn);
+    // (another page's member list or profile fades in with the page; the column itself stays)
+    if (members && !members.classList.contains("ls-m-in")) fadeIn(members, viewChangedAt);
     fadeIn(ui.root.querySelector(":scope > .ls-main"), viewChangedAt);
     for (const el of ui.root.querySelectorAll(":scope > .ls-side > :is(.ls-side-head, .ls-side-list)")) fadeIn(el, sideChangedAt);
+    if (!still()) stagger(ui.root.querySelector(":scope > .ls-side > .ls-side-list"), sideChangedAt);
     putBack();
     // A rail tooltip stays on the redrawn icon (or goes with it).
     if (tipAnchor && !tipAnchor.isConnected) {
@@ -1161,6 +1380,7 @@
     }
     if (keepComposer && composer.input.isConnected) composer.input.focus({ preventScroll: true });
     else if (keepFind && findBox.isConnected) findBox.input.focus({ preventScroll: true });
+    else if (keepSearch && searchBox.isConnected) searchBox.input.focus({ preventScroll: true });
     else if (focusKey) ui.root.querySelector(`[data-fk="${CSS.escape(focusKey)}"]`)?.focus({ preventScroll: true });
     // On a phone the Friends tabs scroll sideways; the redraw starts them at the left,
     // so bring the open tab into view (clear of the faded right edge).
@@ -1241,8 +1461,10 @@
     const head = h("div.ls-side-head.ls-find-head", null, findField());
     const list = h("div.ls-side-list");
     const pending = d.incoming.length;
-    list.append(h("div.ls-side-row" + (ui.view.kind === "home" && !ui.view.chat ? ".on" : ""), { ...rowKeys("friends"), onclick: () => ui.openHome() },
+    list.append(h("div.ls-side-row" + (ui.view.kind === "home" && !ui.view.chat && ui.view.home !== "lfg" ? ".on" : ""), { ...rowKeys("friends"), onclick: () => ui.openHome() },
       h("span.ls-side-icon", null, ic("users", 20)), h("span.ls-grow", { text: "Friends" }), pending ? pill(pending, ".inline") : null));
+    list.append(h("div.ls-side-row" + (ui.view.kind === "home" && !ui.view.chat && ui.view.home === "lfg" ? ".on" : ""), { ...rowKeys("lfg"), onclick: () => { S.extras?.refreshLfg(); ui.openHome("lfg"); } },
+      h("span.ls-side-icon", null, ic("userPlus", 20)), h("span.ls-grow", { text: "Looking for group" })));
     if (d.serverInvites?.length) {
       list.append(h("div.ls-side-row", { ...rowKeys("invites"), onclick: () => S.manage.addServer() },
         h("span.ls-side-icon", null, ic("inbox", 20)), h("span.ls-grow", { text: "Server invites" }), pill(d.serverInvites.length, ".inline")));
@@ -1280,10 +1502,10 @@
         const u = r.u;
         const on = ui.view.chat?.dm === u.name;
         const n = d.unread[u.name];
-        list.append(h("div.ls-side-row.ls-dm" + (on ? ".on" : "") + (n ? ".unread" : ""), { ...rowKeys("u" + u.name), onclick: () => ui.openDm(u.name) },
+        list.append(hovered(h("div.ls-side-row.ls-dm" + (on ? ".on" : "") + (n ? ".unread" : ""), { ...rowKeys("u" + u.name), onclick: () => ui.openDm(u.name) },
           avatar(u, 32, u.status), h("div.ls-grow.ls-ell", null, h("div.ls-ell", null, S.shownEl(u.name), ...S.nametags(u.name, { max: 6 })),
             presenceLine(u, { quiet: true })),
-          n ? pill(n, ".inline") : null));
+          n ? pill(n, ".inline") : null), d.friends.find((f) => f.name === u.name) || u));
       }
     }
     return [head, list];
@@ -1424,9 +1646,21 @@
       arriving(menu, changedLately("statusmenu", ui.statusMenu, 160), "ls-menu-in");
       panel.append(menu);
     }
+    // Closed: a copy sinks away (inert) before it goes, rather than blinking out.
+    const now = performance.now();
+    if (statusWas && !ui.statusMenu && !still()) { statusOutAt = now; setTimeout(renderSoon, 140); }
+    statusWas = ui.statusMenu;
+    if (!ui.statusMenu && now - statusOutAt < 130) {
+      const out = arriving(statusPicker(() => {}), Math.max(0, now - statusOutAt), "ls-menu-out");
+      out.inert = true;
+      out.setAttribute("aria-hidden", "true");
+      panel.append(out);
+    }
     return panel;
   }
   let statusMenuSeq = 0;
+  let statusWas = 0;
+  let statusOutAt = -1e9;
   /**
    * The status picker: the custom status on top (set, change or clear it), then the four
    * statuses with their shapes and what each does, the current one marked. close() runs
@@ -1541,9 +1775,9 @@
   // ---- main area ----
   function renderMain() {
     const main = h("main.ls-main");
-    // Phones: with the drawer open the chat is dimmed, and a tap on it closes the drawer.
-    if (ui.drawer) main.addEventListener("click", (e) => { e.stopPropagation(); e.preventDefault(); ui.drawer = false; render(); }, { capture: true });
-    const menuBtn = btn("ls-icon.ls-drawer-btn", ic("menu", 20), () => { ui.drawer = !ui.drawer; render(); }, "Menu");
+    // Phones: the menu button opens the lists as a drawer; the chat dims behind it (.ls-scrim, a tap there closes it).
+    if (ui.drawer && PHONE.matches) main.inert = true;
+    const menuBtn = btn("ls-icon.ls-drawer-btn", ic("menu", 20), () => { ui.drawer = !ui.drawer; ui.memberDrawer = false; render(); }, "Menu", { "aria-expanded": String(!!ui.drawer) });
     if (ui.view.kind === "server" && ui.view.voice) main.append(...voiceChannelView(menuBtn));
     else if (ui.view.chat) main.append(...chatView(menuBtn));
     // A server still loading: a channel's shape (header, messages, composer), so nothing jumps when it arrives.
@@ -1551,6 +1785,7 @@
       main.append(h("div.ls-main-head", { "aria-label": "Loading" }, menuBtn, h("span.ls-side-icon", null, ic("hash", 20)), h("i.ls-skel-line.ls-head-skel")),
         h("div.ls-msgs", null, msgSkeleton()), h("div.ls-composer", null, h("div.ls-composer-box.ls-composer-skel")));
     } else if (ui.view.kind === "server") main.append(h("div.ls-main-head", null, menuBtn, h("b", { text: currentServer()?.server.name || "" })), emptyState("hash", "Pick a channel", "Choose a text channel to read and chat, or a voice channel to hang out."));
+    else if (ui.view.home === "lfg" && S.extras) main.append(...S.extras.lfgView(menuBtn));
     else main.append(...friendsView(menuBtn));
     if (ui.error) main.append(h("div.ls-err", { role: "alert" }, h("span.ls-err-ic", null, ic("alert", 15)), h("span.ls-grow", { text: ui.error }), btn("ls-x", ic("x", 16), () => { ui.error = ""; render(); }, "Dismiss")));
     return main;
@@ -1664,6 +1899,7 @@
     return [head, body];
   }
 
+  const hovered = (row, f) => (S.extras ? S.extras.hover(row, f) : row);
   function friendRow(f, extra) {
     const row = h("div.ls-friend-row.ls-click", { onclick: () => ui.openDm(f.name), "data-key": (extra ? "w:" : "f:") + f.name },
       avatar(f, 36, f.status), h("div.ls-grow.ls-ell", null, h("div.ls-name", null, S.shownEl(f.name), ...S.nametags(f.name, { max: 6 })), presenceLine(f)));
@@ -1681,7 +1917,7 @@
     }
     const unread = core.data.unread[f.name];
     if (unread) row.append(pill(unread, ".inline"));
-    return row;
+    return hovered(row, f);
   }
 
   // ---- chat view ----
@@ -1690,6 +1926,7 @@
   let typingEl = null;
   let replyBar = null;
 
+  const inboxBtn = () => btn("ls-icon", ic("inbox", 19), (e) => openInbox(e.currentTarget), "Inbox: your mentions");
   function chatHeader(c, menuBtn) {
     const head = h("div.ls-main-head", null, menuBtn);
     const d = core.data;
@@ -1698,26 +1935,27 @@
       head.append(h("span.ls-side-icon", null, ic("hash", 20)), h("b.ls-ell.ls-head-name", { text: ch?.name || "" }));
       if (ch?.topic) head.append(h("span.ls-head-sep"), h("span.ls-sub.ls-ell.ls-grow", { text: ch.topic, title: ch.topic }));
       else head.append(h("span.ls-grow"));
+      if (inviteCode()) head.append(btn("ls-btn.small", "Invite to game", () => send(inviteBody(inviteCode())), "Invite everyone in this channel to your game"));
       head.append(btn("ls-icon", ic("pin", 19), (e) => S.manage.pins(c.channel, e.currentTarget), "Pinned messages"),
-        btn("ls-icon" + (ui.showMembers ? ".on" : ""), ic("users", 19), () => { ui.showMembers = !ui.showMembers; render(); }, "Member list"));
+        membersBtn("users", "Member list"), searchField(), inboxBtn());
     } else if (c.party != null) {
       const p = d.parties.find((x) => x.id === c.party);
       if (!p) return head;
       head.append(groupAvatar(p, 28), h("b.ls-ell.ls-head-name", { text: p.name }), h("span.ls-sub.ls-head-sub", { text: `${p.members.length + 1} members` }), h("span.ls-grow"));
-      if (inviteCode()) head.append(btn("ls-btn.small", "Invite to world", () => send("::invite::" + inviteCode()), "Invite everyone here to your world"));
+      if (inviteCode()) head.append(btn("ls-btn.small", "Invite to game", () => send(inviteBody(inviteCode())), "Invite everyone here to your game"));
       head.append(btn("ls-icon", ic("phone", 19), () => voice.join({ party: p.id }, p.name), "Start a voice call"),
         btn("ls-icon", ic("edit", 18), () => S.manage.renameGroup(p), "Rename group"),
-        btn("ls-icon" + (ui.showMembers ? ".on" : ""), ic("users", 19), () => { ui.showMembers = !ui.showMembers; render(); }, "Members"));
+        membersBtn("users", "Members"), searchField(), inboxBtn());
     } else {
       const f = d.friends.find((x) => x.name === c.dm) || d.dms.find((x) => x.name === c.dm) || { name: c.dm, status: "offline" };
       head.append(avatar(f, 28, f.status), h("div.ls-head-tagged", null, h("b.ls-click.ls-ell.ls-head-name", { text: S.shownEl(f.name), onclick: (e) => S.manage.profile(f.name, e.currentTarget, null) }),
         ...S.nametags(f.name, { max: 6 })),
         h("span.ls-grow.ls-ell.ls-head-pres", null, presenceLine(f)));
       if (f.worldCode && f.playingWith !== meName()) head.append(btn("ls-btn.green.small", "Join world", () => ui.joinWorld(f.name, f.worldCode, f.game || "minecraft")));
-      else if (inviteCode()) head.append(btn("ls-btn.small", "Invite to world", () => send("::invite::" + inviteCode()), "Invite them to your world"));
+      else if (inviteCode()) head.append(btn("ls-btn.small", "Invite to game", () => send(inviteBody(inviteCode())), "Invite them to your game"));
       else if (core.game?.join && f.status === "online" && f.game === core.game.id) head.append(btn("ls-btn.small.grey", "Ask to join", () => send("::ask::")));
       head.append(btn("ls-icon", ic("phone", 19), () => voice.join({ with: f.name }, f.name), "Start a voice call"),
-        btn("ls-icon" + (ui.showMembers ? ".on" : ""), ic("user", 19), () => { ui.showMembers = !ui.showMembers; render(); }, "Profile"));
+        membersBtn("user", "Profile"), searchField(), inboxBtn());
     }
     return head;
   }
@@ -1740,6 +1978,25 @@
         },
         // The list is kept and put back on every redraw, and putting an element back plays its
         // animation again: once a row has arrived, its arrival is taken off.
+        // Touch screens have no hover: a tap on a message shows its tools (react, reply...), another hides them.
+        onclick: (e) => {
+          if (!TOUCH.matches) return;
+          const row = e.target.closest(".ls-msg");
+          if (!row || e.target.closest("button, a, input, textarea, img, video, .ls-click, .ls-chip, .ls-tools, .ls-reply-ref")) return;
+          const was = row.classList.contains("ls-tapped");
+          for (const r of list.querySelectorAll(".ls-msg.ls-tapped")) r.classList.remove("ls-tapped");
+          if (!was) row.classList.add("ls-tapped");
+        },
+        // Right-click a message: Discord's message menu (links, pictures and the edit box keep the browser's own).
+        oncontextmenu: (e) => {
+          if (e.target.closest("a, img, video, input, textarea, .ls-chip") || getSelection()?.toString()) return;
+          const row = e.target.closest(".ls-msg[data-id]");
+          const cur = chats.get(key);
+          const m = row && cur?.msgs.find((x) => x.id === Number(row.dataset.id));
+          if (!m || editing === m.id) return;
+          e.preventDefault();
+          messageMenu(m, currentServer(), cur, { x: e.clientX, y: e.clientY });
+        },
         onanimationend: (e) => {
           const t = e.target;
           if (t.classList.contains("ls-msg-in")) t.classList.remove("ls-msg-in", "ls-msg-sent");
@@ -1753,7 +2010,29 @@
     typingEl ||= h("div.ls-typing", { "aria-live": "polite", onanimationend: (e) => { if (e.target.parentElement === typingEl) e.target.classList.add("ls-anim-done"); } });
     paintTyping();
     const stage = chatCall(c);
-    return [head, stage, msgsEl, typingEl, composerFor(c, st)].filter(Boolean);
+    return [head, stage, inPlace(msgsEl), inPlace(typingEl), inPlace(composerFor(c, st))].filter(Boolean);
+  }
+  // The chat's own parts (the message list, the typing line, the composer) stay where they are on a
+  // redraw of the same page instead of being taken out and put back: putting a long list back made
+  // the browser work out every message's styles and layout again, the slowest part of a redraw.
+  // While the shown column is kept (render(), keepMain), they're stood in for by a marker.
+  let keepMain = null;
+  function inPlace(el) {
+    if (!el || !keepMain || el.parentElement !== keepMain) return el;
+    const mark = document.createComment("kept");
+    mark.kept = el;
+    return mark;
+  }
+  // parent's children become kids, leaving the ones it already has (in order) where they are.
+  function placeKids(parent, kids) {
+    kids = kids.filter((k) => k instanceof Node);
+    const want = new Set(kids);
+    for (const n of [...parent.childNodes]) if (!want.has(n)) n.remove();
+    let cur = parent.firstChild;
+    for (const k of kids) {
+      if (k === cur) { cur = cur.nextSibling; continue; }
+      parent.insertBefore(k, cur);
+    }
   }
 
   // Where the message list is scrolled to, kept while it's on screen. The
@@ -1817,7 +2096,7 @@
     const me = core.data.me;
     // Anything every row is drawn with: when it changes, every row is rebuilt.
     const epoch = JSON.stringify([srv && [srv.roles.map((r) => [r.id, r.color, r.name, r.position]), srv.members.map((m) => [m.name, m.nick, m.roles])],
-      core.data.blocked, me.name, me.avatar || "", emo.ready, st.perms, emo.quick(3)]);
+      core.data.blocked, core.pref("muted"), me.name, me.avatar || "", emo.ready, st.perms, emo.quick(3)]);
     const live = list._rows && list._epoch === epoch;
     const old = live ? list._rows : new Map();
     const rows = new Map();
@@ -1868,12 +2147,21 @@
         prev = null;
         continue;
       }
+      if (srv && !m.mine && S.extras?.isHidden(m.from)) {
+        keep("h" + m.id, "", () => h("div.ls-hidden-msg", null, "Message from someone you hid. ", btn("ls-link", "Show their messages", () => S.extras.toggleHidden(m.from))));
+        prev = null;
+        continue;
+      }
       const cont = !!prev && prev.from === m.from && m.created - prev.created < 5 * 60_000 && !m.reply && editing !== m.id;
       const key = m.local || "m" + m.id;
-      const sig = JSON.stringify([m.body, m.edited, m.pinned, m.reactions, m.reply, m.state, m.error, m.avatar, m.from, cont, editing === m.id]);
+      const sig = JSON.stringify([m.body, m.edited, m.pinned, m.reactions, m.reply, m.state, m.error, m.avatar, m.from, cont, editing === m.id,
+        m.body.startsWith("::room::") && S.extras ? S.extras.roomState(m.body, srv) : 0]);
       const isNew = m.local ? !old.has(key) && "sent" : m.id > shownMax && !old.has(key) && (settled.delete(m.id) ? "settle" : true);
       keep(key, sig, () => messageRow(m, cont, srv, st), isNew);
       prev = m;
+    }
+    if (c.dm && S.extras) {
+      for (const inv of (core.data.serverInvites || []).filter((i) => i.by === c.dm)) keep("sinv" + inv.id, String(inv.created), () => h("div.ls-msg", null, S.extras.directInviteCard(inv)), true);
     }
     const last = st.msgs[st.msgs.length - 1];
     // Seen (DMs only: the site knows how far they've read your messages, seenUpTo): their tiny
@@ -1955,7 +2243,7 @@
     if (!m.local) row.dataset.id = m.id;
     const full = new Date(m.created).toLocaleString([], { weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" });
     if (m.reply) {
-      row.append(h("div.ls-reply-ref", { onclick: () => jumpTo(m.reply.id) }, h("span.ls-reply-curve"),
+      row.append(h("div.ls-reply-ref", { onclick: () => { if (!m.reply.deleted) jumpToMessage(m.reply.id); } }, h("span.ls-reply-curve"),
         h("b", null, m.reply.from ? ["@", S.nameEl(displayName(srv, m.reply.from))] : ""), " ",
         h("span.ls-ell", { text: m.reply.deleted ? "Original message was deleted" : previewText(m.reply.body) })));
     }
@@ -1977,14 +2265,34 @@
         btn("ls-fail-btn", [ic("refresh", 13), "Retry"], () => retrySend(m), "Send it again"), btn("ls-fail-btn.del", [ic("trash", 13), "Delete"], () => discardSend(m), "Throw it away")));
     }
     row.append(h("div.ls-msg-line", null, left, content));
-    if (!m.local) row.append(messageTools(m, srv, st));
+    if (!m.local) lazyTools(row, () => messageTools(m, srv, st), m.id);
     return row;
   }
-  const previewText = (body) => body.startsWith("::img::") ? "Picture" : body.startsWith("::gif::") ? "GIF" : body.startsWith("::invite::") ? "World invite" : body.startsWith("::ask::") ? "Asked to join" : body;
+  // A message's hover toolbar (reactions, reply, edit, pin, delete, more) is about 15 elements; on
+  // every message of a long chat that was most of the chat, rebuilt on every redraw, which a
+  // Chromebook felt on each keystroke and scroll. It's built the first time the pointer, a tap or
+  // the keyboard reaches its message, and straight away for the one last reached (so a redraw
+  // under a resting pointer keeps it).
+  let toolsAt = null;
+  function lazyTools(row, make, id) {
+    const add = () => {
+      if (row.cxTools) return;
+      row.cxTools = true;
+      toolsAt = id;
+      row.append(make());
+    };
+    if (id === toolsAt) { add(); return; }
+    row.addEventListener("pointerenter", add, { once: true });
+    row.addEventListener("focusin", add, { once: true });
+  }
+  const previewText = (body) => body.startsWith("::img::") ? "Picture" : body.startsWith("::imgs::") ? (body.includes("\n") ? body.slice(body.indexOf("\n") + 1) : "Pictures") : body.startsWith("::room::") ? "Game room" : body.startsWith("::gif::") ? "GIF" : body.startsWith("::invite::") ? "Game invite" : body.startsWith("::ask::") ? "Asked to join" : body;
   function jumpTo(id) {
     const el = msgsEl?.querySelector(`[data-id="${id}"]`);
     if (!el) return;
-    el.scrollIntoView({ block: "center", behavior: still() ? "auto" : "smooth" });
+    // (far away: straight there, like Discord; close by: a short glide)
+    const box = msgsEl.getBoundingClientRect(), r = el.getBoundingClientRect();
+    const far = Math.abs(r.top - box.top - box.height / 2) > box.height * 2;
+    el.scrollIntoView({ block: "center", behavior: still() || far ? "auto" : "smooth" });
     // (a soft accent wash that swells and fades on the row: a layer's opacity, see .ls-msg.flash)
     el.classList.remove("flash");
     void el.offsetWidth;
@@ -1994,25 +2302,17 @@
 
   function messageTools(m, srv, st) {
     const tools = h("div.ls-tools");
-    const perms = st.perms;
-    const inChannel = ui.view.chat.channel != null;
     if (canReact(st)) {
       for (const e of emo.quick(3)) tools.append(btn("ls-tool-emoji", emo.img(e), () => { emo.remember(e); react(m.id, e); }, emo.nameOf(e) ? `React with :${emo.nameOf(e)}:` : "React"));
       tools.append(h("span.ls-tool-sep"));
-      tools.append(btn("", ic("smilePlus", 18), (e) => emo.picker(e.currentTarget, (u) => react(m.id, u)), "Add reaction"));
+      tools.append(btn("", ic("smilePlus", 18), (e) => emo.picker(e.currentTarget, (u) => react(m.id, u), { games: true }), "Add reaction"));
     }
-    if (!inChannel || has(perms, P.SEND_MESSAGES)) tools.append(btn("", ic("reply", 18), () => { replyTo = { id: m.id, from: m.from, body: m.body }; paintReply(); composer.input?.focus(); }, "Reply"));
+    if (canReply(st)) tools.append(btn("", ic("reply", 18), () => startReply(m), "Reply"));
     if (m.mine && !m.body.startsWith("::")) tools.append(btn("", ic("edit", 17), () => { editing = m.id; paintChat(); }, "Edit"));
-    if (inChannel && has(perms, P.MANAGE_MESSAGES)) {
-      tools.append(btn("", ic(m.pinned ? "pinOff" : "pin", 17), () => core.api("pin", { id: m.id, pinned: !m.pinned }).then(() => loadChat()).catch((e) => toast(e.message, true)), m.pinned ? "Unpin" : "Pin"));
-    }
-    if (m.mine || (inChannel && has(perms, P.MANAGE_MESSAGES))) {
-      tools.append(btn("ls-tool-danger", ic("trash", 17), async (e) => {
-        if (!e.shiftKey && !(await S.manage.confirm("Delete message", "Are you sure you want to delete this message?", { ok: "Delete", danger: true, preview: messagePreview(m, srv, st) }))) return;
-        const undo = patchLocal(m.id, () => null);
-        core.api("delete", { id: m.id }).then(() => loadChat()).catch((err) => { undo(); toast(err.message, true); });
-      }, "Delete (Shift-click skips the question)"));
-    }
+    if (canPin(st)) tools.append(btn("", ic(m.pinned ? "pinOff" : "pin", 17), () => togglePin(m), m.pinned ? "Unpin" : "Pin"));
+    // (Shift held over a message: Discord's quick delete, no question)
+    if (canDelete(m, st)) tools.append(btn("ls-tool-danger", ic("trash", 17), (e) => deleteMessage(m, srv, st, e.shiftKey), "Delete (Shift-click skips the question)"));
+    tools.append(btn("", ic("more", 18), (e) => messageMenu(m, currentServer(), chats.get(chatKey(ui.view.chat)) || st, e.currentTarget), "More"));
     return tools;
   }
   // The message as the delete dialog shows it.
@@ -2028,11 +2328,14 @@
   // A floating tooltip (who reacted; a server's name beside the rail with side = "right").
   let tipEl = null;
   let tipAnchor = null;
-  function showTip(anchor, content, side) {
+  // how: "hover" (closes when the mouse leaves), "focus", or "hold" (long-press / right-click: stays till it goes away)
+  function showTip(anchor, content, side, how = "hover") {
     hideTip();
+    tipByHover = how === "hover"; tipHeld = how === "hold";
     tipEl = h("div.ls-tip.ls-theme" + (side ? ".side" : ""), { role: "tooltip" }, content);
     tipAnchor = anchor;
     document.body.append(tipEl);
+    watchTip();
     const r = anchor.getBoundingClientRect();
     const w = tipEl.offsetWidth;
     if (side) {
@@ -2044,7 +2347,20 @@
     const top = r.top - tipEl.offsetHeight - 8;
     tipEl.style.top = (top < 8 ? r.bottom + 8 : top) + "px";
   }
-  function hideTip() { tipEl?.remove(); tipEl = tipAnchor = null; }
+  function hideTip() { tipEl?.remove(); tipEl = tipAnchor = null; clearInterval(tipWatch); tipWatch = 0; }
+  // pointerleave never fires when the icon goes away under a still mouse (social closed, view
+  // changed, the tab lost focus), so while a tip is up it checks its icon is still there and hovered.
+  let tipWatch = 0, tipByHover = false, tipHeld = false;
+  const tipGone = () => {
+    const a = tipAnchor;
+    return !a || !a.isConnected || !a.getClientRects().length
+      || (tipByHover ? !a.matches(":hover") : !a.matches(":hover") && document.activeElement !== a && !tipHeld)
+      || (a.checkVisibility && !a.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+  };
+  const watchTip = () => { clearInterval(tipWatch); tipWatch = setInterval(() => { if (tipGone()) hideTip(); }, 150); };
+  addEventListener("blur", () => hideTip());
+  document.addEventListener("visibilitychange", () => { if (document.hidden) hideTip(); });
+  document.addEventListener("keydown", () => { if (tipEl) queueMicrotask(() => { if (tipGone()) hideTip(); }); }, true);
   // Rail icons name themselves on hover, to the right like Discord's (mouse only: a tap just opens it).
   const railTip = (label) => ({
     onpointerenter: (e) => { if (e.pointerType === "mouse" && !ui.dragging) showTip(e.currentTarget, h("b", { text: label }), "right"); },
@@ -2080,33 +2396,88 @@
     return core.api("react", { id, emoji }).then(() => loadChat()).catch((e) => { undo(); toast(e.message, true); });
   }
 
-  // Light markdown: **bold**, *italic*, __underline__, ~~strike~~, `code`,
-  // ```code blocks```, links and mentions. Everything is built as DOM text.
+  // Discord's markdown: **bold**, *italic* / _italic_, ***both***, __underline__, ~~strike~~,
+  // ||spoilers||, `code`, ```code blocks```, [masked](https://links), links and mentions, and
+  // whole lines: > quotes (>>> quotes the rest), # / ## / ### headers, -# small text, - and 1. lists.
+  // Everything is built as DOM text.
   function richText(text, srv) {
     const box = h("div.ls-msg-text");
     const parts = text.split(/(```[\s\S]*?```)/);
     for (const part of parts) {
-      if (/^```[\s\S]*```$/.test(part)) { box.append(h("pre.ls-code", { text: part.slice(3, -3).replace(/^\w*\n/, "") })); continue; }
-      inline(part, box, srv);
+      if (/^```[\s\S]*```$/.test(part)) { box.append(h("pre.ls-code", { text: part.slice(3, -3).replace(/^\w*\n/, "").replace(/\n$/, "") })); continue; }
+      blocks(part, box, srv, false);
     }
     return box;
   }
+  function blocks(text, into, srv, quoted) {
+    const lines = text.split("\n");
+    let buf = [];
+    const flush = () => { if (buf.length) { inline(buf.join("\n"), into, srv); buf = []; } };
+    for (let i = 0; i < lines.length; i++) {
+      const ln = lines[i];
+      let m;
+      if (!quoted && /^>>> /.test(ln)) {
+        flush();
+        blocks([ln.slice(4), ...lines.slice(i + 1)].join("\n"), into.appendChild(h("blockquote.ls-md-quote")), srv, true);
+        return;
+      }
+      if (!quoted && /^> /.test(ln)) {
+        flush();
+        const got = [];
+        while (i < lines.length && /^> /.test(lines[i])) got.push(lines[i++].slice(2));
+        i--;
+        blocks(got.join("\n"), into.appendChild(h("blockquote.ls-md-quote")), srv, true);
+        continue;
+      }
+      if ((m = /^(#{1,3}) (.*\S.*)$/.exec(ln))) { flush(); inline(m[2], into.appendChild(h("div.ls-md-h" + m[1].length)), srv); continue; }
+      if ((m = /^-# (.*\S.*)$/.exec(ln))) { flush(); inline(m[1], into.appendChild(h("div.ls-md-sub")), srv); continue; }
+      if (/^\s*[-*] \S/.test(ln)) {
+        flush();
+        const ul = into.appendChild(h("ul.ls-md-list"));
+        while (i < lines.length && /^\s*[-*] \S/.test(lines[i])) {
+          const li = ul.appendChild(h("li" + (/^\s{2,}/.test(lines[i]) ? ".sub" : "")));
+          inline(lines[i++].replace(/^\s*[-*] /, ""), li, srv);
+        }
+        i--;
+        continue;
+      }
+      if ((m = /^(\d{1,4})\. \S/.exec(ln))) {
+        flush();
+        const ol = into.appendChild(h("ol.ls-md-list", { start: Number(m[1]) }));
+        while (i < lines.length && /^\d{1,4}\. \S/.test(lines[i])) inline(lines[i++].replace(/^\d{1,4}\. /, ""), ol.appendChild(h("li")), srv);
+        i--;
+        continue;
+      }
+      buf.push(ln);
+    }
+    flush();
+  }
+  const INLINE_RE = /(\[[^\]\n]{1,200}\]\(https?:\/\/[^\s)<>"]+\))|(https?:\/\/[^\s<>"]+)|(`[^`\n]+`)|(\|\|[^|\n]+?\|\|)|(\*\*\*[^*\n]+\*\*\*)|(\*\*[^*\n]+\*\*)|(__[^_\n]+__)|(~~[^~\n]+~~)|(\*[^*\n]+\*)|((?<![A-Za-z0-9_])_[^_\n]+_(?![A-Za-z0-9_]))|(<@&\d+>)|(@(?:everyone|here)\b)/g;
   function inline(text, into, srv) {
-    const re = /(https?:\/\/[^\s<>"]+)|(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(__[^_\n]+__)|(~~[^~\n]+~~)|(\*[^*\n]+\*)|(<@&\d+>)|(@(?:everyone|here)\b)/g;
     let at = 0;
-    for (const m of text.matchAll(re)) {
+    for (const m of text.matchAll(INLINE_RE)) {
       if (m.index > at) withMentions(text.slice(at, m.index), into, srv);
       const t = m[0];
-      if (m[1]) into.append(h("a", { href: t, target: "_blank", rel: "noopener noreferrer", text: t }));
-      else if (m[2]) into.append(h("code", { text: t.slice(1, -1) }));
-      else if (m[3]) inline(t.slice(2, -2), into.appendChild(h("strong")), srv);
-      else if (m[4]) inline(t.slice(2, -2), into.appendChild(h("u")), srv);
-      else if (m[5]) inline(t.slice(2, -2), into.appendChild(h("s")), srv);
-      else if (m[6]) inline(t.slice(1, -1), into.appendChild(h("em")), srv);
-      else if (m[7]) {
+      if (m[1]) {
+        const [, label, url] = /^\[([^\]]+)\]\((.+)\)$/.exec(t);
+        inline(label, into.appendChild(h("a", { href: url, target: "_blank", rel: "noopener noreferrer", title: url })), srv);
+      } else if (m[2]) into.append(h("a", { href: t, target: "_blank", rel: "noopener noreferrer", text: t }));
+      else if (m[3]) into.append(h("code", { text: t.slice(1, -1) }));
+      else if (m[4]) {
+        // (a spoiler: hidden until it's clicked, like Discord's)
+        const sp = h("span.ls-spoiler", { role: "button", tabIndex: 0, title: "Spoiler", "aria-label": "Spoiler, click to show",
+          onclick: (e) => { if (sp.classList.contains("shown")) return; e.preventDefault(); e.stopPropagation(); sp.classList.add("shown"); for (const a of ["role", "title", "aria-label", "tabindex"]) sp.removeAttribute(a); },
+          onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") sp.click(); } });
+        inline(t.slice(2, -2), into.appendChild(sp), srv);
+      } else if (m[5]) inline(t.slice(3, -3), into.appendChild(h("strong")).appendChild(h("em")), srv);
+      else if (m[6]) inline(t.slice(2, -2), into.appendChild(h("strong")), srv);
+      else if (m[7]) inline(t.slice(2, -2), into.appendChild(h("u")), srv);
+      else if (m[8]) inline(t.slice(2, -2), into.appendChild(h("s")), srv);
+      else if (m[9] || m[10]) inline(t.slice(1, -1), into.appendChild(h("em")), srv);
+      else if (m[11]) {
         const role = srv?.roles.find((r) => r.id === Number(t.slice(3, -1)));
         into.append(h("span.ls-mention", { text: "@" + (role?.name || "deleted-role"), style: role?.color ? { color: role.color } : null }));
-      } else if (m[8]) into.append(h("span.ls-mention", { text: t }));
+      } else if (m[12]) into.append(h("span.ls-mention", { text: t }));
       at = m.index + t.length;
     }
     if (at < text.length) withMentions(text.slice(at), into, srv);
@@ -2121,6 +2492,491 @@
     }
     if (at < text.length) emo.render(text.slice(at), into);
   }
+
+  // ---- jumping to a message that may not be loaded yet (search, inbox, replies) ----
+  const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Waits for the chat `key` to open and load, then pages back through older messages
+  // (60 at a time, as far as 40 pages) until the message is there, and flashes it.
+  async function jumpToMessage(id, key = chatKey(ui.view.chat)) {
+    for (let tries = 0; tries < 120; tries++) {
+      if (chatKey(ui.view.chat) !== key) { await nap(100); continue; }
+      const st = chats.get(key);
+      if (!st?.loaded || st.loading) { await nap(100); continue; }
+      if (st.msgs.some((m) => m.id === id)) {
+        stickToBottom = false;
+        await nap(30);
+        jumpTo(id);
+        // (a redraw right after paging back can put the old place back: check, and go again)
+        await nap(450);
+        const el = msgsEl?.querySelector(`[data-id="${id}"]`);
+        const box = msgsEl?.getBoundingClientRect();
+        const r = el?.getBoundingClientRect();
+        if (el && box && (r.bottom < box.top || r.top > box.bottom)) { stickToBottom = false; el.scrollIntoView({ block: "center" }); }
+        return true;
+      }
+      if (!st.more) break;
+      await loadChat(true);
+    }
+    toast("That message couldn't be found. It may have been deleted.", true);
+    return false;
+  }
+
+  // ---- search (the box at the top right of a chat, results in the right-hand column) ----
+  // Filters like Discord's: from:, mentions:, has:, in: (a server's channel), pinned:, before:, during:, after:.
+  const SEARCH_FILTERS = [
+    { key: "from", ex: "user", what: "Messages someone sent" },
+    { key: "mentions", ex: "user", what: "Messages that @mention someone" },
+    { key: "has", ex: "link, embed, image, gif or video", what: "" },
+    { key: "in", ex: "channel", what: "", server: true },
+    { key: "pinned", ex: "true", what: "Only pinned messages", server: true },
+    { key: "before", ex: "date", what: "" },
+    { key: "during", ex: "date", what: "" },
+    { key: "after", ex: "date", what: "" },
+  ];
+  const HAS_KINDS = ["link", "embed", "image", "gif", "video"];
+  ui.search = null; // {key, text, q, page, sort, loading, out, error}
+  const searchScope = () => {
+    const c = ui.view.chat;
+    if (!c) return null;
+    if (c.channel != null) return { key: "s:" + ui.view.server, body: { server: ui.view.server }, server: true, name: currentServer()?.server?.name || "this server" };
+    if (c.party != null) return { key: "p:" + c.party, body: { party: c.party }, name: chatTitle(c) };
+    return { key: "u:" + c.dm, body: { with: c.dm }, name: c.dm };
+  };
+  // A typed date: 2026-11-27, 11/27/2026, today, yesterday. The page's own midnight, in ms.
+  function dayOf(v) {
+    const t = String(v).toLowerCase();
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    if (t === "today") return d.getTime();
+    if (t === "yesterday") { d.setDate(d.getDate() - 1); return d.getTime(); }
+    let m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(t);
+    if (m) return new Date(+m[1], +m[2] - 1, +m[3]).getTime();
+    m = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/.exec(t);
+    if (m) return new Date(m[3].length === 2 ? 2000 + +m[3] : +m[3], +m[1] - 1, +m[2]).getTime();
+    return null;
+  }
+  function parseSearch(text) {
+    const q = { words: [], has: [] };
+    for (const m of String(text).matchAll(/([a-z]+):(?:"([^"]*)"|(\S*))|"([^"]+)"|(\S+)/gi)) {
+      if (m[1]) {
+        const k = m[1].toLowerCase();
+        const v = (m[2] ?? m[3] ?? "").trim();
+        if (!v) continue;
+        if (k === "from" || k === "mentions") q[k] = v.replace(/^@/, "");
+        else if (k === "has") q.has.push(...v.toLowerCase().split(",").filter((x) => HAS_KINDS.includes(x)));
+        else if (k === "in") q.in = v.replace(/^#/, "").toLowerCase();
+        else if (k === "pinned") q.pinned = /^(true|yes|1)$/i.test(v);
+        else if (k === "before" || k === "after" || k === "during" || k === "on") { const at = dayOf(v); if (at != null) q[k === "on" ? "during" : k] = at; }
+        else q.words.push(m[0]);
+      } else q.words.push(m[4] ?? m[5]);
+    }
+    return q;
+  }
+  async function runSearch(text, page = 0, sort = ui.search?.sort || "new") {
+    const scope = searchScope();
+    if (!scope) return;
+    const q = parseSearch(text);
+    const body = { ...scope.body, q: q.words.join(" "), page, sort };
+    for (const k of ["from", "mentions", "before", "after", "during"]) if (q[k] != null) body[k] = q[k];
+    if (q.has.length) body.has = q.has;
+    if (q.pinned) body.pinned = true;
+    if (q.in && scope.server) {
+      const ch = currentServer()?.channels.find((x) => x.kind === "text" && x.name.toLowerCase() === q.in);
+      if (!ch) { ui.search = { key: scope.key, text, q, page, sort, out: { total: 0, results: [], pages: 0 } }; openSearchPanel(); return; }
+      body.channel = ch.id;
+    }
+    const mine = ui.search = { key: scope.key, text, q, page, sort, loading: true, out: ui.search?.key === scope.key ? ui.search.out : null };
+    openSearchPanel();
+    try {
+      const out = await core.api("search", body);
+      if (ui.search !== mine) return;
+      mine.out = out;
+      mine.error = "";
+    } catch (e) {
+      if (ui.search !== mine) return;
+      mine.error = e.message;
+    }
+    mine.loading = false;
+    render();
+    ui.root?.querySelector(".ls-search-list")?.scrollTo(0, 0);
+  }
+  function openSearchPanel() {
+    if (NARROW.matches) { ui.memberDrawer = true; ui.drawer = false; }
+    render();
+  }
+  function closeSearch() {
+    ui.search = null;
+    if (searchBox) searchBox.input.value = "";
+    if (NARROW.matches) ui.memberDrawer = false;
+    render();
+  }
+  // The search box is kept across redraws (like the find box), so typing never loses its place.
+  let searchBox = null;
+  function searchField() {
+    const scope = searchScope();
+    if (!searchBox) {
+      const input = h("input.ls-search-input", { type: "search", placeholder: "Search", spellcheck: false, autocomplete: "off", "aria-label": "Search messages" });
+      const clear = btn("ls-search-x", ic("x", 14), () => { closeSearch(); input.focus(); }, "Clear search");
+      searchBox = h("label.ls-search", null, input, h("span.ls-search-ic", null, ic("search", 15)), clear);
+      searchBox.input = input;
+      const sug = { el: null, items: [], index: -1 };
+      searchBox.sug = sug;
+      const hideSug = () => { sug.el?.remove(); sug.el = null; sug.items = []; sug.index = -1; };
+      const paint = () => {
+        const sc = searchScope();
+        if (!sc || sug.quiet || document.activeElement !== input) return hideSug();
+        const upto = input.value.slice(0, input.selectionStart);
+        const tok = /(?:^|\s)([a-z]+):("?)([^"\s]*)$/i.exec(upto);
+        let title = "";
+        let items = [];
+        if (tok) {
+          const k = tok[1].toLowerCase();
+          const q = tok[3].toLowerCase();
+          const from = upto.length - tok[0].trimStart().length;
+          const put = (value) => ({ from, insert: `${k}:${/\s/.test(value) ? `"${value}"` : value} ` });
+          if (k === "from" || k === "mentions") {
+            title = k === "from" ? "From user" : "Mentions user";
+            const srv = sc.server ? currentServer() : null;
+            const people = srv ? srv.members.map((m) => ({ name: m.name, shown: m.nick || S.shown(m.name), av: m }))
+              : [...new Set([meName(), ...(core.data.parties.find((p) => "p:" + p.id === sc.key)?.members || []).map((m) => m.name), ...(sc.body.with ? [sc.body.with] : [])])].map((n) => ({ name: n, shown: S.shown(n), av: n === meName() ? core.data.me : { name: n } }));
+            items = people.filter((p) => !q || p.name.toLowerCase().includes(q) || String(p.shown).toLowerCase().includes(q)).slice(0, 8)
+              .map((p) => ({ ...put(p.name), icon: avatar(p.av, 20), label: p.shown, sub: p.shown !== p.name ? p.name : "" }));
+          } else if (k === "has") {
+            title = "Message contains";
+            items = HAS_KINDS.filter((x) => x.startsWith(q)).map((x) => ({ ...put(x), icon: ic(x === "link" || x === "embed" ? "globe" : x === "video" ? "video" : "image", 16), label: x }));
+          } else if (k === "in" && sc.server) {
+            title = "In channel";
+            items = (currentServer()?.channels || []).filter((ch) => ch.kind === "text" && ch.name.toLowerCase().includes(q)).slice(0, 8).map((ch) => ({ ...put(ch.name), icon: ic("hash", 16), label: ch.name }));
+          } else if (k === "pinned" && sc.server) {
+            title = "Pinned";
+            items = ["true", "false"].filter((x) => x.startsWith(q)).map((x) => ({ ...put(x), icon: ic("pin", 16), label: x }));
+          } else if (["before", "after", "during", "on"].includes(k)) {
+            title = "Date";
+            const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+            const today = new Date();
+            const yesterday = new Date(Date.now() - 86_400_000);
+            items = [["today", iso(today)], ["yesterday", iso(yesterday)]].filter(([w]) => w.startsWith(q)).map(([w, d]) => ({ ...put(w), icon: ic("clock", 16), label: w, sub: d }));
+            if (!items.length && q) items = [{ none: true, label: "Type a date like 2026-11-27" }];
+          }
+        } else if (!/\S$/.test(upto)) {
+          title = "Search options";
+          items = SEARCH_FILTERS.filter((f) => !f.server || sc.server).map((f) => ({ from: upto.length, insert: f.key + ":", filter: f }));
+        }
+        if (!items.length) return hideSug();
+        sug.items = items;
+        if (sug.index >= items.length) sug.index = items.length - 1;
+        sug.el?.remove();
+        const box = sug.el = h("div.ls-search-pop.ls-theme", { role: "listbox", onmousedown: (e) => e.preventDefault() }, h("div.ls-ac-title", { text: title }));
+        items.forEach((it, i) => {
+          if (it.none) { box.append(h("div.ls-sub.ls-search-none", { text: it.label })); return; }
+          box.append(h("div.ls-search-opt" + (i === sug.index ? ".on" : ""), { role: "option", onmousedown: (e) => { e.preventDefault(); pick(i); } },
+            it.filter ? [h("b", { text: it.filter.key + ":" }), h("span.ls-sub", { text: " " + it.filter.ex })] : [it.icon || null, h("span.ls-ell", { text: it.label }), it.sub ? h("span.ls-sub.ls-ell", { text: it.sub }) : null]));
+        });
+        document.body.append(box);
+        const r = input.getBoundingClientRect();
+        const w = Math.max(260, r.width);
+        Object.assign(box.style, { left: Math.max(8, Math.min(innerWidth - w - 8, r.right - w)) + "px", top: r.bottom + 6 + "px", width: w + "px" });
+      };
+      const pick = (i) => {
+        const it = sug.items[i];
+        if (!it || it.none) return;
+        const end = input.selectionStart;
+        input.value = input.value.slice(0, it.from) + it.insert + input.value.slice(end);
+        input.selectionStart = input.selectionEnd = it.from + it.insert.length;
+        sug.index = -1;
+        paint();
+      };
+      input.addEventListener("input", () => { sug.index = -1; sug.quiet = false; searchBox.classList.toggle("has-text", !!input.value); paint(); });
+      input.addEventListener("focus", paint);
+      input.addEventListener("click", () => { sug.quiet = false; paint(); });
+      input.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== input) hideSug(); }, 0));
+      input.addEventListener("keydown", (e) => {
+        if ((e.key === "ArrowDown" || e.key === "ArrowUp") && sug.items.length) {
+          e.preventDefault();
+          const n = sug.items.length;
+          sug.index = e.key === "ArrowDown" ? (sug.index + 1) % n : (sug.index - 1 + n) % n;
+          paint();
+          return;
+        }
+        if (e.key === "Tab" && sug.items.length) { e.preventDefault(); pick(Math.max(0, sug.index)); return; }
+        if (e.key === "Enter") {
+          e.preventDefault();
+          e.stopPropagation();
+          if (sug.index >= 0) { pick(sug.index); return; }
+          // (the options stay away until the box is typed in or clicked again)
+          sug.quiet = true;
+          hideSug();
+          if (input.value.trim()) runSearch(input.value.trim());
+          return;
+        }
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          if (sug.el) hideSug();
+          else if (input.value) closeSearch();
+          else input.blur();
+        }
+      });
+    }
+    // (another chat: the box shows that chat's search, or nothing)
+    const want = ui.search && scope && ui.search.key === scope.key ? ui.search.text : (searchBox.key === scope?.key ? searchBox.input.value : "");
+    if (searchBox.key !== scope?.key || (ui.search && ui.search.key === scope?.key)) searchBox.input.value = want;
+    searchBox.key = scope?.key;
+    searchBox.input.placeholder = scope?.server ? `Search ${scope.name}` : "Search";
+    searchBox.classList.toggle("has-text", !!searchBox.input.value);
+    return searchBox;
+  }
+  // Words found in a result, marked.
+  function markWords(root, words) {
+    const list = words.map((w) => w.replace(/^"|"$/g, "")).filter((w) => w.length > 0).map((w) => w.toLowerCase());
+    if (!list.length) return root;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n);
+    for (const node of nodes) {
+      const text = node.nodeValue;
+      const low = text.toLowerCase();
+      const hits = [];
+      for (const w of list) for (let i = low.indexOf(w); i >= 0; i = low.indexOf(w, i + w.length)) hits.push([i, i + w.length]);
+      if (!hits.length) continue;
+      hits.sort((a, b) => a[0] - b[0]);
+      const frag = document.createDocumentFragment();
+      let at = 0;
+      for (const [a, b] of hits) {
+        if (a < at) continue;
+        if (a > at) frag.append(text.slice(at, a));
+        frag.append(h("mark.ls-hit-mark", { text: text.slice(a, b) }));
+        at = b;
+      }
+      if (at < text.length) frag.append(text.slice(at));
+      node.replaceWith(frag);
+    }
+    return root;
+  }
+  // A found message, as the search column and the inbox show it.
+  function foundBody(body, srv) {
+    if (body.startsWith("::imgs::")) return h("div", { text: previewText(body) });
+    if (body.startsWith("::img::")) return h("img.ls-img.small", { src: "/api/img/" + body.slice(7).replace(/[^0-9a-f]/g, ""), alt: "picture", loading: "lazy" });
+    if (body.startsWith("::gif::")) { const g = S.gifs?.parse(body); return g ? h("img.ls-img.small", { src: g.url, alt: "GIF", loading: "lazy" }) : h("div.ls-sub", { text: "GIF" }); }
+    if (/^::(invite|ask)::/.test(body)) return h("div.ls-sub", { text: previewText(body) });
+    return richText(body, srv);
+  }
+  function foundRow(r, srv, onJump, words) {
+    const blockedName = core.data.blocked?.includes(r.from);
+    const row = h("div.ls-hit", { role: "button", tabIndex: 0, onclick: onJump, "aria-label": `Message from ${r.from}` },
+      h("div.ls-msg-av", null, avatar(r.from === meName() ? core.data.me : { name: r.from, avatar: r.avatar }, 36)),
+      h("div.ls-grow.ls-hit-main", null,
+        h("div.ls-msg-head", null, h("b", { text: S.nameEl(displayName(srv, r.from)), style: topColor(srv, memberOf(srv, r.from)) ? { color: topColor(srv, memberOf(srv, r.from)) } : null }),
+          h("time.ls-sub.ls-msg-stamp", { text: `${new Date(r.created).toLocaleDateString()} ${clock(r.created)}`, title: new Date(r.created).toLocaleString() }),
+          r.pinned ? h("span.ls-sub.ls-pinned-ic", { title: "Pinned" }, ic("pin", 13)) : null),
+        blockedName ? h("div.ls-sub", { text: "Message from someone you blocked." }) : markWords(foundBody(r.body, srv), words || [])),
+      h("span.ls-hit-jump", { text: "Jump" }));
+    return row;
+  }
+  function searchPanel() {
+    const s = ui.search;
+    const srv = s.key.startsWith("s:") ? currentServer() : null;
+    const out = s.out;
+    const col = h("aside.ls-members.ls-search-col", { "aria-label": "Search results" });
+    const sortBtn = (k, label) => btn("ls-seg-btn" + (s.sort === k ? ".on" : ""), label, () => { if (s.sort !== k) runSearch(s.text, 0, k); });
+    col.append(h("div.ls-search-head", null,
+      h("b.ls-grow", { text: s.loading && !out ? "Searching…" : `${(out?.total || 0).toLocaleString()} result${out?.total === 1 ? "" : "s"}` }),
+      h("div.ls-seg.small", null, sortBtn("new", "Newest"), sortBtn("old", "Oldest")),
+      btn("ls-x", ic("x", 18), closeSearch, "Close search")));
+    const list = h("div.ls-search-list" + (s.loading ? ".loading" : ""));
+    col.append(list);
+    if (s.error) list.append(h("div.ls-empty-state.ls-fail", { role: "alert" }, h("div.ls-empty-art", null, ic("wifiOff", 26)), h("b", { text: "Search didn't work" }), h("div.ls-sub", { text: s.error }),
+      btn("ls-btn.small.grey", [ic("refresh", 14), "Try again"], () => runSearch(s.text, s.page, s.sort))));
+    else if (!out) list.append(h("div.ls-search-wait", null, h("span.ls-spin"), "Searching…"));
+    else if (!out.results.length) list.append(emptyState("search", "No results", "Try fewer words, or other filters like from: or has:."));
+    else {
+      let lastCh = null;
+      for (const r of out.results) {
+        if (srv && r.channel !== lastCh) {
+          lastCh = r.channel;
+          list.append(h("div.ls-hit-ch", null, ic("hash", 14), h("span.ls-ell", { text: r.channelName || "channel" })));
+        }
+        list.append(foundRow(r, srv, () => openFound(r), s.q.words));
+      }
+      if (out.pages > 1) {
+        list.append(h("div.ls-search-pages", null,
+          btn("ls-btn.small.grey", [ic("chevronLeft", 14), "Back"], () => runSearch(s.text, s.page - 1, s.sort), "Previous page", { disabled: s.page <= 0 }),
+          h("span.ls-sub", { text: `Page ${s.page + 1} of ${out.pages}` }),
+          btn("ls-btn.small.grey", ["Next", ic("chevronRight", 14)], () => runSearch(s.text, s.page + 1, s.sort), "Next page", { disabled: s.page + 1 >= out.pages })));
+      }
+    }
+    return col;
+  }
+  async function openFound(r) {
+    if (NARROW.matches) ui.memberDrawer = false;
+    if (r.channel != null) {
+      if (ui.view.chat?.channel !== r.channel) {
+        const ch = currentServer()?.channels.find((x) => x.id === r.channel);
+        if (ch) selectChannel(ch);
+        else await ui.openServer(ui.view.server, r.channel);
+      } else render();
+      jumpToMessage(r.id, "c:" + r.channel);
+      return;
+    }
+    render();
+    jumpToMessage(r.id);
+  }
+  const searchHere = () => !!ui.search && ui.search.key === searchScope()?.key && (!NARROW.matches || ui.memberDrawer);
+
+  // ---- inbox: recent @mentions of you ----
+  async function openInbox(anchor) {
+    const box = h("div.ls-pins.ls-inbox", null, h("div.ls-pins-head", null, ic("inbox", 16), h("b.ls-grow", { text: "Mentions" })), h("div.ls-pins-note.ls-sub", { text: "Loading…" }));
+    const pop = S.manage.popover(anchor, box, { below: "end" });
+    const fill = async (before) => {
+      try {
+        const out = await core.api("inbox", before ? { before } : {});
+        box.querySelector(".ls-pins-note")?.remove();
+        box.querySelector(".ls-inbox-more")?.remove();
+        if (!out.mentions.length && !before) {
+          box.append(h("div.ls-pins-empty", null, h("div.ls-empty-art", null, ic("inbox", 26)), h("b", { text: "Nothing here yet" }),
+            h("div.ls-sub", { text: "When someone @mentions you in a server, it shows up here." })));
+        }
+        let last = "";
+        for (const r of out.mentions) {
+          const where = r.serverName + " · #" + r.channelName;
+          if (where !== last) {
+            last = where;
+            box.append(h("div.ls-inbox-where", null, ic("hash", 13), h("b.ls-ell", { text: r.channelName }), h("span.ls-sub.ls-ell", { text: r.serverName })));
+          }
+          const srv = servers.get(r.server) || null;
+          const row = foundRow(r, srv, () => { pop.remove(); ui.openServer(r.server, r.channel); jumpToMessage(r.id, "c:" + r.channel); }, []);
+          if (r.unread) row.classList.add("unread");
+          box.append(row);
+        }
+        if (out.more) box.append(btn("ls-btn.small.grey.ls-inbox-more", "Load more", () => fill(out.next)));
+      } catch (e) {
+        const note = box.querySelector(".ls-pins-note");
+        if (note) note.textContent = e.message;
+        else toast(e.message, true);
+      }
+    };
+    fill(0);
+  }
+
+  // ---- the message menu (right-click a message, or its "…" button) ----
+  async function deleteMessage(m, srv, st, skipAsk) {
+    if (!skipAsk && !(await S.manage.confirm("Delete message", "Are you sure you want to delete this message?", { ok: "Delete", danger: true, preview: messagePreview(m, srv, st) }))) return;
+    const undo = patchLocal(m.id, () => null);
+    core.api("delete", { id: m.id }).then(() => loadChat()).catch((err) => { undo(); toast(err.message, true); });
+  }
+  const canPin = (st) => ui.view.chat?.channel != null && has(st?.perms ?? 0, P.MANAGE_MESSAGES);
+  const canDelete = (m, st) => m.mine || canPin(st);
+  const canReply = (st) => ui.view.chat?.channel == null || has(st?.perms ?? 0, P.SEND_MESSAGES);
+  function togglePin(m) {
+    core.api("pin", { id: m.id, pinned: !m.pinned }).then(() => { toast(m.pinned ? "Unpinned." : "Pinned to this channel."); loadChat(); }).catch((e) => toast(e.message, true));
+  }
+  function startReply(m) { replyTo = { id: m.id, from: m.from, body: m.body }; paintReply(); composer.input?.focus(); }
+  function messageMenu(m, srv, st, where) {
+    const anchor = where instanceof Element ? where : { getBoundingClientRect: () => ({ left: where.x, right: where.x, top: where.y, bottom: where.y }) };
+    const rowEl = () => msgsEl?.querySelector(`.ls-msg[data-id="${m.id}"]`);
+    const box = h("div.ls-menu.static.ls-msg-menu", { role: "menu", "aria-label": "Message" });
+    let pop = null;
+    const item = (icon, label, run, cls = "") => box.append(h("button.ls-menu-item" + cls, { type: "button", role: "menuitem", onclick: () => { pop?.remove(); run(); } }, h("span.ls-grow", { text: label }), ic(icon, 16)));
+    const sep = () => box.append(h("div.ls-menu-sep"));
+    const text = !m.body.startsWith("::");
+    if (canReact(st)) {
+      box.append(h("div.ls-menu-reacts", null, ...emo.quick(4).map((e) => h("button.ls-menu-react", { type: "button", title: emo.nameOf(e) ? `:${emo.nameOf(e)}:` : e, onclick: () => { pop?.remove(); emo.remember(e); react(m.id, e); } }, emo.img(e)))));
+      item("smilePlus", "Add Reaction", () => emo.picker(rowEl()?.querySelector(".ls-tools") || rowEl() || anchor, (u) => react(m.id, u), { games: true }));
+    }
+    if (m.mine && text) item("edit", "Edit Message", () => { editing = m.id; paintChat(); });
+    if (canReply(st)) item("reply", "Reply", () => startReply(m));
+    if (box.childElementCount) sep();
+    if (canPin(st)) item(m.pinned ? "pinOff" : "pin", m.pinned ? "Unpin Message" : "Pin Message", () => togglePin(m));
+    if (text) item("copy", "Copy Text", () => navigator.clipboard?.writeText(m.body).then(() => toast("Copied."), () => toast("Couldn't copy.", true)));
+    item("copy", "Copy Message ID", () => navigator.clipboard?.writeText(String(m.id)).then(() => toast("Copied."), () => toast("Couldn't copy.", true)));
+    if (m.mine && (m.body.startsWith("::img::") || m.body.startsWith("::imgs::"))) {
+      const ids = m.body.startsWith("::img::") ? [m.body.slice(7).replace(/[^0-9a-f]/g, "")] : S.extras.parseImgs(m.body).ids;
+      item("userPlus", ids.length > 1 ? "Share Pictures to Profile" : "Share to Profile", () => ids.forEach((id) => S.extras.shareShot(id)));
+    }
+    if (!m.mine && S.extras) {
+      sep();
+      item("alert", "Report Message", () => S.extras.report({ name: m.from, msg: m.id }), ".danger");
+      item("ban", `Block ${m.from}`, async () => { if (await S.manage.confirm(`Block ${m.from}`, `Block ${m.from}? They can't message you, and their messages are hidden from you everywhere.`, { ok: "Block", danger: true })) core.run("block", { name: m.from }).catch((e) => toast(e.message, true)); }, ".danger");
+      if (ui.view.chat?.channel != null) item("x", S.extras.isHidden(m.from) ? "Show Their Server Messages" : "Hide Their Messages in Servers", () => S.extras.toggleHidden(m.from));
+    }
+    if (canDelete(m, st)) { sep(); item("trash", "Delete Message", () => deleteMessage(m, srv, st), ".danger"); }
+    pop = S.manage.popover(anchor, box);
+    rowEl()?.classList.add("menu-open");
+    const off = setInterval(() => { if (!pop.isConnected || pop.classList.contains("out")) { clearInterval(off); rowEl()?.classList.remove("menu-open"); } }, 120);
+    setTimeout(() => box.querySelector("button")?.focus({ preventScroll: true }), 0);
+    box.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      e.preventDefault();
+      const all = [...box.querySelectorAll("button")];
+      const i = all.indexOf(document.activeElement);
+      all[(i + (e.key === "ArrowDown" ? 1 : -1) + all.length) % all.length]?.focus();
+    });
+  }
+
+  // ---- quick switcher (Ctrl+K): any friend, DM, group, server or channel ----
+  function quickSwitcher() {
+    if (document.querySelector(".ls-switcher") || !core.data) return;
+    const input = h("input.ls-input.ls-switch-input", { type: "text", placeholder: "Where would you like to go?", spellcheck: false, autocomplete: "off", "aria-label": "Go to" });
+    const list = h("div.ls-switch-list", { role: "listbox" });
+    const body = h("div.ls-switcher", null, input, list,
+      h("div.ls-switch-tip.ls-sub", null, "Start with ", h("b", { text: "@" }), " for people, ", h("b", { text: "#" }), " for channels or ", h("b", { text: "*" }), " for servers. ", h("kbd", { text: "↑" }), h("kbd", { text: "↓" }), " pick, ", h("kbd", { text: "Enter" }), " go."));
+    const { close, card } = S.manage.modal("Jump to a conversation", body, {});
+    card.classList.add("ls-switch-modal");
+    // (focused now, so keys typed right after Ctrl+K land here, not in the message box)
+    input.focus();
+    const d = core.data;
+    const all = [];
+    const people = new Map();
+    for (const f of [...(d.friends || []), ...(d.dms || [])]) if (!people.has(f.name)) people.set(f.name, f);
+    for (const f of people.values()) all.push({ kind: "@", label: S.shown(f.name), sub: S.shown(f.name) !== f.name ? f.name : "", icon: () => avatar(f, 24, f.status), unread: d.unread?.[f.name] || 0, go: () => ui.openDm(f.name) });
+    for (const p of d.parties || []) all.push({ kind: "@", label: p.name, sub: `${(p.members?.length || 0) + 1} members`, icon: () => groupAvatar(p, 24), unread: p.unread || 0, go: () => ui.openChat({ party: p.id }) });
+    for (const s of d.servers || []) all.push({ kind: "*", label: s.name, sub: "Server", icon: () => serverIcon(s, 24), unread: s.mentions || (s.unread ? 0.5 : 0), go: () => ui.openServer(s.id) });
+    for (const [sid, srv] of servers) {
+      if (!d.servers?.some((s) => s.id === sid)) continue;
+      for (const ch of srv.channels || []) {
+        if (ch.kind === "category") continue;
+        all.push({ kind: "#", label: ch.name, sub: srv.server?.name || "", icon: () => h("span.ls-side-icon", null, ic(ch.kind === "voice" ? "volume" : "hash", 18)), unread: ch.mentions || (ch.unread ? 0.5 : 0), go: () => ui.openServer(sid, ch.id) });
+      }
+    }
+    let shown = [];
+    let index = 0;
+    const paint = () => {
+      let q = input.value.trim().toLowerCase();
+      let kind = null;
+      if (/^[@#*]/.test(q)) { kind = q[0]; q = q.slice(1).trim(); }
+      const score = (it) => {
+        const l = it.label.toLowerCase(), s2 = String(it.sub || "").toLowerCase();
+        if (!q) return 0;
+        if (l.startsWith(q)) return 3;
+        if (l.split(/[\s_-]+/).some((w) => w.startsWith(q))) return 2;
+        if (l.includes(q) || s2.includes(q)) return 1;
+        return -1;
+      };
+      shown = all.filter((it) => (!kind || it.kind === kind) && score(it) >= 0)
+        .sort((a, b) => score(b) - score(a) || (q ? 0 : b.unread - a.unread) || a.label.localeCompare(b.label)).slice(0, 12);
+      if (index >= shown.length) index = Math.max(0, shown.length - 1);
+      list.replaceChildren(...(shown.length ? shown.map((it, i) => h("div.ls-switch-item" + (i === index ? ".on" : ""), { role: "option", "aria-selected": String(i === index), onmousedown: (e) => { e.preventDefault(); index = i; go(); }, onmousemove: () => { if (index !== i) { index = i; paint(); } } },
+        it.icon(), h("span.ls-ell.ls-switch-label", { text: it.label }), it.sub ? h("span.ls-sub.ls-ell", { text: it.sub }) : null, h("span.ls-grow"),
+        it.unread >= 1 ? pill(it.unread) : it.unread ? h("span.ls-switch-dot") : null, h("span.ls-switch-kind", { text: it.kind === "*" ? "SERVER" : it.kind === "#" ? "CHANNEL" : "" })))
+        : [h("div.ls-sub.ls-switch-none", { text: "Nothing matches. Servers you haven't opened yet show only their name; open one to find its channels." })]));
+      list.querySelector(".on")?.scrollIntoView({ block: "nearest" });
+    };
+    const go = () => { const it = shown[index]; if (!it) return; close(); it.go(); };
+    input.addEventListener("input", () => { index = 0; paint(); });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); e.stopPropagation(); if (shown.length) { index = (index + (e.key === "ArrowDown" ? 1 : -1) + shown.length) % shown.length; paint(); } }
+      else if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); go(); }
+    });
+    paint();
+  }
+  ui.quickSwitcher = quickSwitcher;
+  addEventListener("keydown", (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k" || !core.data || !visibleNow()) return;
+    if (ui.mode === "page" && !ui.host?.isConnected) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (document.querySelector(".ls-switcher")) return;
+    quickSwitcher();
+  }, true);
 
   // ---- Link embeds (server/embeds.js): pictures, videos and page previews under a message ----
   const EMBED_IMG = /\.(png|jpe?g|gif|webp|avif|bmp|svg)$/i;
@@ -2155,6 +3011,8 @@
   }
   function embedsFor(text, into) {
     for (const url of linksIn(text)) {
+      const invite = S.extras?.inviteIn(url);
+      if (invite) { into.append(S.extras.inviteCard(invite, stick)); continue; }
       const slot = h("div.ls-embed-slot");
       into.append(slot);
       const draw = (e) => { const el = embedEl(e, url); if (el) { slot.replaceChildren(el); stick(); } else slot.remove(); };
@@ -2170,6 +3028,17 @@
       const id = m.body.slice(7).replace(/[^0-9a-f]/g, "");
       const src = (id ? localPics.get(id) : m.picture) || "/api/img/" + id;
       box.append(h("img.ls-img", { src, alt: "picture", decoding: "async", onclick: () => { if (id) S.manage.lightbox("/api/img/" + id); }, onload: () => { if (stickToBottom && msgsEl) msgsEl.scrollTop = msgsEl.scrollHeight; } }));
+    } else if (m.body.startsWith("::imgs::")) {
+      const stick2 = () => { if (stickToBottom && msgsEl) msgsEl.scrollTop = msgsEl.scrollHeight; };
+      const sent = S.extras?.parseImgs(m.body) || { ids: [], text: "" };
+      const caption = m.pictures ? m.caption : sent.text;
+      if (caption) box.append(richText(caption, srv));
+      if (m.edited) box.append(h("span.ls-edited", { text: "(edited)" }));
+      const sources = m.pictures ? m.pictures.map((src) => ({ src, full: null }))
+        : sent.ids.map((id) => ({ src: localPics.get(id) || "/api/img/" + id, full: "/api/img/" + id }));
+      if (S.extras) box.append(S.extras.grid(sources, stick2));
+    } else if (m.body.startsWith("::room::")) {
+      if (S.extras) box.append(S.extras.roomCard(m.body, srv));
     } else if (m.body.startsWith("::gif::")) {
       // Loaded straight from KLIPY or GIPHY (their rule), at its own shape so nothing jumps as it loads.
       const g = S.gifs?.parse(m.body);
@@ -2178,15 +3047,15 @@
         box.append(h("img.ls-img.ls-gif", { src: g.url, alt: "GIF", width: Math.round(g.w * scale), height: Math.round(g.h * scale), decoding: "async", onclick: () => S.manage.lightbox(g.url), onload: () => { if (stickToBottom && msgsEl) msgsEl.scrollTop = msgsEl.scrollHeight; } }));
       } else box.append(h("div.ls-msg-text.ls-sub", { text: "GIF" }));
     } else if (m.body.startsWith("::invite::")) {
-      const code = m.body.slice(10, 16);
+      const [code, game = "minecraft"] = m.body.slice(10).split("::");
       box.append(h("div.ls-invite", null, h("div.ls-invite-art", null, ic("gamepad", 24)),
-        h("div.ls-grow", null, h("b", { text: m.mine ? "You sent a world invite" : `${m.from} invited you to their world` }), h("div.ls-sub", { text: "Minecraft" })),
-        m.mine ? null : btn("ls-btn.green", "Join", () => ui.joinWorld(m.from, code, "minecraft"))));
+        h("div.ls-grow", null, h("b", { text: m.mine ? "You sent an invite" : `${m.from} invited you to play` }), h("div.ls-sub", { text: game === "minecraft" ? "Minecraft" : gameName(game) })),
+        m.mine ? null : btn("ls-btn.green", "Join", () => ui.joinWorld(m.from, code, game))));
     } else if (m.body.startsWith("::ask::")) {
       const code = inviteCode();
       box.append(h("div.ls-invite", null, h("div.ls-invite-art", null, ic("hand", 22)),
         h("div.ls-grow", null, h("b", { text: m.mine ? "You asked to join" : `${m.from} wants to join your world` })),
-        !m.mine && code ? btn("ls-btn", "Invite", () => send("::invite::" + code)) : null));
+        !m.mine && code ? btn("ls-btn", "Invite", () => send(inviteBody(code))) : null));
     } else if (editing === m.id) {
       const input = h("textarea.ls-input.ls-edit", { value: m.body, rows: Math.min(8, m.body.split("\n").length + 1) });
       // The new text shows at once; an empty one deletes the message, as the server does.
@@ -2205,7 +3074,7 @@
       setTimeout(() => { input.focus(); input.selectionStart = input.value.length; }, 0);
     } else {
       // A message that is only a picture or video link shows just the embed (like Discord).
-      const bare = /^https?:\/\/\S+$/.test(m.body.trim()) && fileKind(m.body.trim());
+      const bare = /^https?:\/\/\S+$/.test(m.body.trim()) && (fileKind(m.body.trim()) || S.extras?.inviteIn(m.body.trim()));
       if (!bare) {
         const t = richText(m.body, srv);
         if (emo.onlyEmoji(m.body)) t.classList.add("jumbo");
@@ -2220,12 +3089,13 @@
         const chip = btn("ls-chip" + (r.mine ? ".mine" : ""), [emo.img(r.emoji), h("span.ls-chip-n", { text: String(r.n) })], () => { hideTip(); react(m.id, r.emoji); });
         chip.setAttribute("aria-label", `${r.n} reaction${r.n > 1 ? "s" : ""}, ${r.emoji}`);
         chip.dataset.react = r.emoji + "|" + r.n + "|" + (r.mine ? 1 : 0);
-        chip.onmouseenter = chip.onfocus = () => showTip(chip, reactTip(r));
+        chip.onmouseenter = () => showTip(chip, reactTip(r));
+        chip.onfocus = () => showTip(chip, reactTip(r), undefined, "focus");
         chip.onmouseleave = chip.onblur = hideTip;
-        chip.oncontextmenu = (e) => { e.preventDefault(); showTip(chip, reactTip(r)); };
+        chip.oncontextmenu = (e) => { e.preventDefault(); showTip(chip, reactTip(r), undefined, "hold"); };
         rs.append(chip);
       }
-      if (canReact(st)) rs.append(btn("ls-chip.add", ic("smilePlus", 16), (e) => emo.picker(e.currentTarget, (u) => react(m.id, u)), "Add reaction"));
+      if (canReact(st)) rs.append(btn("ls-chip.add", ic("smilePlus", 16), (e) => emo.picker(e.currentTarget, (u) => react(m.id, u), { games: true }), "Add reaction"));
       box.append(rs);
     }
     return box;
@@ -2272,6 +3142,7 @@
     return el;
   }
   // ---- composer (kept across renders so typing never loses focus) ----
+  const SIZES_ITSELF = typeof CSS !== "undefined" && CSS.supports?.("field-sizing", "content");
   function composerFor(c, st) {
     const key = chatKey(c);
     if (composer.key !== key || !composer.el) {
@@ -2281,28 +3152,43 @@
       input.value = drafts.get(key) || "";
       // Height follows the text; the send button and the "characters left" count follow whether there is any.
       const grow = () => {
-        input.style.height = "auto";
-        input.style.height = Math.min(200, input.scrollHeight) + "px";
+        // (where the browser sizes it itself, CSS field-sizing, nothing is measured here)
+        if (!SIZES_ITSELF) {
+          input.style.height = "auto";
+          input.style.height = Math.min(200, input.scrollHeight) + "px";
+        }
+        // (only touched when they change: each touch makes the browser look at the styles again)
         const had = composer.box?.classList.contains("has-text");
-        composer.box?.classList.toggle("has-text", !!input.value.trim());
+        const has = !!input.value.trim() || !!trays.get(key)?.items.length;
+        if (has !== had) composer.box?.classList.toggle("has-text", has);
         // (the send button pops in when there's first something to send; see settles())
-        if (!had && input.value.trim()) composer.send?.classList.remove("ls-anim-done");
+        if (!had && has && input.value.trim()) composer.send?.classList.remove("ls-anim-done");
         const left = 2000 - input.value.length;
-        if (composer.count) { composer.count.hidden = left > 200; composer.count.textContent = String(left); composer.count.classList.toggle("low", left <= 50); }
+        if (composer.count) {
+          const hide = left > 200;
+          if (composer.count.hidden !== hide) composer.count.hidden = hide;
+          if (!hide) { composer.count.textContent = String(left); composer.count.classList.toggle("low", left <= 50); }
+        }
       };
       const submit = () => {
         const body = input.value.trim();
-        if (!body) return;
+        const tray = trays.get(key);
+        if (!body && !tray?.items.length) return;
         closeAc();
         input.value = "";
         drafts.delete(key);
+        if (tray?.items.length) {
+          trays.delete(key);
+          paintTray();
+          send("::imgs::", { pictures: tray.items, caption: body, share: tray.share ? core.game?.id || "launcher" : null });
+        } else if (!command(body)) send(body);
         grow();
-        if (!command(body)) send(body);
         input.focus({ preventScroll: true });
       };
       input.oninput = () => { grow(); drafts.set(key, input.value); if (input.value) sendTyping(); autocomplete(input); };
       input.onkeydown = (e) => {
         if (ac.open && ["ArrowUp", "ArrowDown", "Enter", "Tab", "Escape"].includes(e.key)) { acKey(e, input); return; }
+        if (e.key === "Escape" && trays.get(key)?.items.length) { e.stopPropagation(); trays.delete(key); paintTray(); return; }
         if (e.key === "Escape" && replyTo) { replyTo = null; paintReply(); return; }
         if (e.key === "ArrowUp" && !input.value) {
           const last = [...(chats.get(key)?.msgs || [])].reverse().find((m) => m.mine && !m.body.startsWith("::"));
@@ -2314,10 +3200,10 @@
         submit();
       };
       input.addEventListener("paste", (e) => {
-        const file = [...(e.clipboardData?.files || [])].find((f) => f.type.startsWith("image/"));
-        if (!file) return;
+        const files = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith("image/"));
+        if (!files.length || composer.attach?.hidden) return;
         e.preventDefault();
-        createImageBitmap(file).then((bmp) => sendPicture(bmp, bmp.width, bmp.height)).catch(() => toast("That picture couldn't be read.", true));
+        addFiles(files);
       });
       composer.input = input;
       composer.attach = btn("ls-icon.ls-attach", ic("plus", 18), attachPicture, "Send a picture");
@@ -2337,11 +3223,20 @@
         stickToBottom = true;
         msgsEl?.scrollTo({ top: msgsEl.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
       }, "Jump to the newest message", { hidden: true }));
-      composer.el = h("div.ls-composer", null, composer.jump, replyBar, composer.box);
+      composer.tray = h("div.ls-tray", { hidden: true, "aria-label": "Attachments" });
+      composer.el = h("div.ls-composer", null, composer.jump, replyBar, composer.tray, composer.box);
+      composer.el.addEventListener("dragover", (e) => { if ([...(e.dataTransfer?.types || [])].includes("Files")) e.preventDefault(); });
+      composer.el.addEventListener("drop", (e) => {
+        const files = [...(e.dataTransfer?.files || [])];
+        if (!files.length) return;
+        e.preventDefault();
+        if (!composer.attach?.hidden) addFiles(files);
+      });
       setTimeout(grow, 0);
     }
     composer.input.placeholder = `Message ${chatTitle(c)}`;
     paintReply();
+    paintTray();
     updateComposerPerms(st);
     if (ui.mode === "page" || ui.open) setTimeout(() => { if (!editing && document.activeElement?.tagName !== "TEXTAREA" && document.activeElement?.tagName !== "INPUT") composer.input.focus({ preventScroll: true }); }, 0);
     return composer.el;
@@ -2552,7 +3447,7 @@
     }
     if (stream) tile.append(videoEl(t.key, stream, self && kind === "person"));
     else {
-      const wait = kind === "screen" ? (o.inCall ? "Starting the stream…" : "Sharing their screen") : o.inCall && voice.videoPending(m.conn, "cam") ? "Starting video…" : "";
+      const wait = kind === "screen" ? (o.inCall ? "Starting the stream…" : "Sharing their screen") : o.inCall && voice.videoFrozen(m.conn, "cam") ? "Reconnecting video…" : o.inCall && voice.videoPending(m.conn, "cam") ? "Starting video…" : "";
       tile.append(h("div.ls-tile-center", null,
         kind === "screen" ? h("div.ls-tile-screen-ic", null, ic("screenShare", small ? 22 : 34)) : avatar(personOf(m.name, o.srv), small ? 40 : o.full || ui.stageBig ? 96 : 72),
         wait ? h("div.ls-tile-wait", { text: wait }) : null));
@@ -2663,7 +3558,7 @@
     const join = (video) => (o.kind === "channel" ? joinVoiceChannel(o.srv, o.ch, video) : voice.join(o.target, o.label, null, { video, ring: !o.members.length }));
     bar.append(btn("ls-btn.green.ls-join", [ic("phone", 18), voice.joining ? "Joining…" : o.kind === "channel" ? "Join Voice" : "Join Call"], () => join(false), null, { disabled: voice.joining }));
     if (voice.canVideo()) bar.append(btn("ls-btn.grey.ls-join-alt", [ic("video", 18), "With camera"], () => join(true), "Join with your camera on", { disabled: voice.joining }));
-    if (o.kind === "channel") bar.append(h("div.ls-sub.ls-join-note", { text: "Peer-to-peer · up to 8 people · nothing is recorded" }));
+    if (o.kind === "channel") bar.append(h("div.ls-sub.ls-join-note", { text: "Up to 8 people can join. Nothing is recorded." }));
     return bar;
   }
   // A call grid's size: only as wide as its rows of 16:9 tiles need, each tile
@@ -2830,7 +3725,7 @@
     const srv = currentServer();
     const ch = channelOf(ui.view.voice);
     const head = h("div.ls-main-head", null, menuBtn, h("span.ls-side-icon", null, ic("volume", 20)), h("b", { text: ch?.name || "" }), h("span.ls-grow"),
-      btn("ls-icon" + (ui.showMembers ? ".on" : ""), ic("users", 19), () => { ui.showMembers = !ui.showMembers; render(); }, "Member list"));
+      membersBtn("users", "Member list"));
     if (!ch) return [head, h("div.ls-main-body")];
     const inCall = voice.room === "c" + ch.id || (!!voice.target && voice.target.channel === ch.id && (voice.joining || voice.reconnecting));
     const members = voice.room === "c" + ch.id ? voice.members : voiceRooms.get("c" + ch.id) || [];
@@ -2838,17 +3733,20 @@
   }
 
   // ---- member list / profile column ----
+  // (as a drawer, narrower than 900px, it has a title and a close button on top; a column doesn't show them)
+  const drawerHead = (label) => h("div.ls-drawer-head", null, h("b.ls-grow", { text: label }), btn("ls-x", ic("x", 20), () => { ui.memberDrawer = false; render(); }, "Close"));
   function renderMembers() {
-    if (!ui.showMembers) return null;
+    if (searchHere()) return searchPanel();
+    if (!membersOpen()) return null;
     const c = ui.view.chat;
     if (ui.view.kind === "server" && (c?.channel != null || ui.view.voice || !currentServer())) {
       const srv = currentServer();
       // Loading: the column is there already (with member-shaped placeholders), so the chat doesn't narrow when it fills.
       if (!srv) {
-        return h("aside.ls-members", { "aria-label": "Loading members" }, h("div.ls-skel-row.sect", null, h("i.ls-skel-line")),
+        return h("aside.ls-members", { "aria-label": "Loading members" }, drawerHead("Members"), h("div.ls-skel-row.sect", null, h("i.ls-skel-line")),
           ...[52, 38, 60, 44, 56, 34].map((w) => h("div.ls-skel-row", null, h("i.ls-skel-av"), h("i.ls-skel-line", { style: { width: w + "%" } }))));
       }
-      const col = h("aside.ls-members", { "aria-label": "Members" });
+      const col = h("aside.ls-members", { "aria-label": "Members" }, drawerHead("Members"));
       const groups = new Map();
       const hoisted = srv.roles.filter((r) => r.hoist && !r.everyone).sort((a, b) => b.position - a.position);
       const online = [];
@@ -2864,10 +3762,11 @@
         col.append(h("div.ls-sect", { text: `${label} — ${list.length}`, style: color ? { color } : null }));
         for (const m of list.sort(byName)) {
           const color2 = topColor(srv, m);
-          col.append(h("div.ls-member" + (m.status === "offline" ? ".off" : ""), { ...rowKeys("m" + m.name), onclick: (e) => S.manage.profile(m.name, e.currentTarget, srv) },
+          const row = h("div.ls-member" + (m.status === "offline" ? ".off" : ""), { ...rowKeys("m" + m.name), onclick: (e) => S.manage.profile(m.name, e.currentTarget, srv) },
             avatar(m, 32, m.status), h("div.ls-grow.ls-ell", null,
               h("div.ls-ell", null, h("span", { text: S.nameEl(m.nick || S.shown(m.name)), style: color2 ? { color: color2 } : null }), m.owner ? h("span.ls-crown", { title: "Server owner" }, ic("crown", 13)) : null, ...S.nametags(m.name, { max: 6 })),
-              presenceLine(m, { quiet: true }))));
+              presenceLine(m, { quiet: true })));
+          col.append(m.name === meName() ? row : hovered(row, m));
         }
       };
       for (const r of hoisted) section(r.name, groups.get(r.id) || [], null);
@@ -2878,7 +3777,7 @@
     if (c?.party != null) {
       const p = core.data.parties.find((x) => x.id === c.party);
       if (!p) return null;
-      const col = h("aside.ls-members", { "aria-label": "Members" });
+      const col = h("aside.ls-members", { "aria-label": "Members" }, drawerHead("Members"));
       col.append(h("div.ls-sect", { text: `Members — ${p.members.length + 1}` }));
       const all = [{ ...core.data.me, status: core.shownStatus(), owner: p.mine }, ...p.members];
       for (const m of all) {
@@ -2897,7 +3796,7 @@
       return col;
     }
     if (c?.dm) {
-      const col = h("aside.ls-members.ls-profile-col", { "aria-label": "Profile" });
+      const col = h("aside.ls-members.ls-profile-col", { "aria-label": "Profile" }, drawerHead("Profile"));
       col.append(S.manage.profileCard(c.dm, null, true));
       return col;
     }
@@ -2932,6 +3831,7 @@
       ui.root = h("div.ls-social", { onkeydown: keyClick });
       el.replaceChildren(ui.root);
     }
+    drawerGestures(ui.root);
     render();
   };
   ui.show = (open) => {
@@ -2942,6 +3842,7 @@
       if (ui.view.server) refreshServerSoon(ui.view.server, 0);
       core.game?.onShow?.();
     } else core.game?.onHide?.();
+    core.emit("overlay", open);
     render();
   };
   function renderOverlayChrome() {
@@ -2957,12 +3858,24 @@
 
   // Hotkey for the overlay (default P, set in settings).
   let swallowUp = null;
+  let lastTypingAt = 0;
+  // Keys that strongly indicate typing text rather than WASD/action game controls.
+  const TYPING_KEY = /^(Key[BCGHIJKLMNOTUVXYZ]|Digit\d|Backspace|Minus|Equal|BracketLeft|BracketRight|Semicolon|Quote|Comma|Period|Slash)$/;
   const editable = (t) => t instanceof Element && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+  function noteKey(e) {
+    if (!e || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.code !== core.pref("hotkey") && TYPING_KEY.test(e.code || "")) lastTypingAt = Date.now();
+    else if (e.code === "Enter" || e.code === "Escape") lastTypingAt = 0;
+  }
+  ui.noteKey = noteKey;
   function installHotkey() {
     addEventListener("keydown", (e) => {
       if (S.binding) return;
-      if (e.code !== core.pref("hotkey") || e.repeat || e.ctrlKey || e.altKey || e.metaKey || editable(e.target) || !core.boot) return;
-      if (core.game?.hotkeyBlocked?.() && !ui.open) return;
+      noteKey(e);
+      const hk = core.pref("hotkey");
+      const isLetter = /^Key[A-Z]$/.test(hk || "");
+      if (e.code !== hk || e.repeat || e.ctrlKey || e.altKey || e.metaKey || (isLetter && e.shiftKey) || editable(e.target) || !core.boot) return;
+      if (!ui.open && (core.game?.hotkeyBlocked?.() || (isLetter && Date.now() - lastTypingAt < 1200))) return;
       e.preventDefault();
       e.stopPropagation();
       swallowUp = e.code;
@@ -2978,15 +3891,20 @@
   }
 
   // Title badge for unread things.
-  const baseTitle = document.title;
-  core.on("state", () => {
+  // (only the "(n) " in front is this one's: the page's own title, which the launcher changes per
+  // page and for a finished install, stays as it is)
+  const badgeTitle = () => {
     const n = core.unreadTotal();
-    document.title = n ? `(${n}) ${baseTitle}` : baseTitle;
-  });
+    const base = document.title.replace(/^\(\d+\) /, "");
+    const want = n ? `(${n}) ${base}` : base;
+    if (document.title !== want) document.title = want;
+  };
+  core.on("state", badgeTitle);
+  S.badgeTitle = badgeTitle;
   document.addEventListener("click", () => {
     if (ui.statusMenu) { ui.statusMenu = false; render(); }
   });
 
   ui.helpers = { h, btn, keepScrolls, rowKeys, keyClick, avatar, groupAvatar, GAME_ART, serverIcon, statusText, activityText, playTime, P, has, STATUS_LABEL, richText, orderedChannels, displayName, topColor, memberOf, currentServer, refreshServer,
-    presenceLine, richPresence, gameIcon, since, statusShape, playing, whereText, changedLately, arriving };
+    presenceLine, richPresence, gameIcon, since, statusShape, playing, whereText, changedLately, arriving, jumpToMessage, quickSwitcher };
 })();

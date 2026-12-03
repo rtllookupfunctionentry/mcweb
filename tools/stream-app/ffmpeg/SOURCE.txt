@@ -1,0 +1,6 @@
+Launcher Streaming uses an unmodified FFmpeg build for screen capture and encoding.
+
+FFmpeg 64-bit static Windows build from www.gyan.dev
+ffmpeg version 9.0.1-essentials_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers
+License: GPL v3 (see LICENSE.txt)
+Source Code: https://github.com/FFmpeg/FFmpeg/commit/bf1b838f2a

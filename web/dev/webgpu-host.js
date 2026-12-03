@@ -187,11 +187,50 @@
   // fix: Minecraft also has to hear about it, or GUI scale, projection and
   // render targets all stay at the boot size. The dispatch goes through the
   // same single input bridge the keyboard and mouse use.
+  // Weak devices (the 2-core, 4 GB school Chromebook): lower render
+  // resolution, lowest video defaults (applied once by the game), capped
+  // render distance. ?mcweb_lowend=1 forces it on, =0 off.
+  // No 30 FPS battery cap (2026-11-10): the game (build 22 on) caps weak devices at 30 while
+  // this is true and only asks the Battery API when it is undefined, so false here keeps
+  // Chromebooks at their 60 FPS cap on battery too.
+  globalThis.mcWebOnBattery = false;
+  globalThis.mcWebLowEnd = (() => {
+    let value = null;
+    return () => {
+      if (value === null) {
+        const forced = new URLSearchParams(location.search).get("mcweb_lowend");
+        const cores = Number(navigator.hardwareConcurrency) || 8;
+        const memory = Number(navigator.deviceMemory) || 8;
+        // Chromebooks count whatever their specs: their GPUs are the weak part.
+        const chromeOs = /\bCrOS\b/.test(navigator.userAgent || "");
+        value = forced === "1" || (forced !== "0" && (cores <= 4 || memory <= 4 || chromeOs));
+      }
+      return value;
+    };
+  })();
+
+  // Render resolution. The canvas backing store is this fraction of the
+  // screen and the browser scales it up, so the GPU shades fewer pixels.
+  // ?mcweb_scale=0.3..1 sets it (default 0.75 on weak devices, 1 elsewhere).
+  // It stays put while playing: the old dynamic resolution, which stepped it
+  // down and up with the frame rate, was removed on the user's request.
+  const renderScale = (() => {
+    const requested = Number(new URLSearchParams(location.search).get("mcweb_scale"));
+    return requested >= 0.3 && requested <= 1 ? requested : (globalThis.mcWebLowEnd() ? 0.75 : 1);
+  })();
+
   globalThis.mcWebCanvas = {
     pending: true,
 
+    scale() {
+      return renderScale;
+    },
+
     targetSize() {
-      const ratio = Math.min(devicePixelRatio || 1, 2);
+      const scale = this.scale();
+      // Nearest-neighbour upscaling of a non-integer ratio looks ragged.
+      canvas.style.imageRendering = scale < 1 ? "auto" : "";
+      const ratio = Math.min(devicePixelRatio || 1, 2) * scale;
       const rect = canvas.getBoundingClientRect();
       const cssWidth = rect.width || innerWidth;
       const cssHeight = rect.height || innerHeight;
@@ -385,6 +424,10 @@
   let firstRafRecorded = false;
   let firstFrameReported = false;
   const originalConsoleError = console.error.bind(console);
+  // Java prints an uncaught exception one line per call ('Exception in thread
+  // "main"', then the exception, then each frame), so the box keeps every
+  // line instead of only the latest one.
+  const errorLines = [];
   console.error = (...values) => {
     originalConsoleError(...values);
     if (framesFlowing) return;
@@ -393,8 +436,10 @@
     if (text.startsWith("SLF4J")) return;
     const firstError = values.find((value) => value instanceof Error);
     const message = values.map((value) => value?.stack || String(value)).join("\n");
+    errorLines.push(firstError?.stack || message);
+    if (errorLines.length > 80) errorLines.splice(0, errorLines.length - 80);
     failure.hidden = false;
-    failure.textContent = firstError?.stack || message;
+    failure.textContent = errorLines.join("\n");
     setText("jar-status", "runtime error");
   };
 
@@ -730,8 +775,15 @@
     NEVER_PASS: "never"
   };
 
+  // Memoized: the per-draw diagnostics below ask for it on every draw, and the
+  // two replaces were a steady source of garbage at ~525 draws/frame.
+  const _shaderFamilies = new Map();
   const shaderFamily = (id) => {
-    const tail = id.replace(/^minecraft:/, "").replace(/^core\//, "");
+    let tail = _shaderFamilies.get(id);
+    if (tail === undefined) {
+      tail = id.replace(/^minecraft:/, "").replace(/^core\//, "");
+      _shaderFamilies.set(id, tail);
+    }
     return tail;
   };
 
@@ -2462,11 +2514,22 @@ struct VsOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
     drawRing.push({ kind, pipe: state.pipeline.spec.label, fam, tgt: state._targetLabel, topo: state.pipeline.spec.topology, sampled, scissor: state._scissor || null, vbOff: vb.offset, vbSize: vb.size, stride, baseVertex: p.baseVertex || 0, firstIndex: p.firstIndex || 0, indexCount: p.indexCount || 0, firstVertex: p.firstVertex, idxs, verts, DT: grab("DynamicTransforms"), P: grab("Projection") });
   } catch (_e) { /* never let a decode error skip a real draw */ }
   };
+  // The three bounded rings fill within the first frames; after that every draw
+  // would return from _decodeGuiDraw, so callers skip it (and the params
+  // object they would build for it) without changing what it records.
+  const _guiDrawRingsFull = () => _itemAtlasDrawRing.length >= 160
+    && _fontDrawRing.length >= 40 && _guiDrawRing.length >= 12;
+  // Callers check this before building _noteFontDraw's params object, so the
+  // ~all non-text draws allocate nothing for it.
+  const _isTextDraw = (state) => {
+    if (!state.pipeline || !state.pipeline.spec) return false;
+    return shaderFamily(state.pipeline.spec.vertexShader || "") === "text"
+      || /(?:^|[/_])text(?:$|[/_])/.test(state.pipeline.spec.label || "");
+  };
   const _noteFontDraw = (state, kind, params = null) => {
-    if (!state.pipeline || !state.pipeline.spec) return;
+    if (!_isTextDraw(state)) return;
     const label = state.pipeline.spec.label || "";
     const fam = shaderFamily(state.pipeline.spec.vertexShader || "");
-    if (fam !== "text" && !/(?:^|[/_])text(?:$|[/_])/.test(label)) return;
     const sampled = [];
     for (const [name, resource] of state.resources) {
       if (resource && resource.kind === "texture" && resource._texEntry) {
@@ -2524,177 +2587,225 @@ struct VsOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
     return {resource: dummyTexView};
   };
 
-  // Bind groups are cached for the lifetime of the device, not the render pass.
-  // The signature below names every resource a group binds by *handle*, and
-  // handles come from a monotonic counter that never reuses a number, so an
-  // entry can only ever describe the resources it was built from. A per-pass
-  // Map looked equivalent but was not: this port issues ~84 render passes per
-  // frame on a real server, so every pass started with an empty cache and
-  // re-created every group it bound — measured at 9.0% of frame time on
-  // hoplite.gg, 3.4% of it inside createBindGroup itself.
-  //
-  // Keyed by pipeline as well as by signature: two pipelines can want the same
-  // resources under incompatible layouts, and getBindGroupLayout(ng) is a
-  // property of the pipeline. (The per-pass `boundGroups` early-out stays as
-  // it is — setPipeline already clears it.)
-  const _bindGroupCache = new Map();
   const _bindGroupStats = {hit: 0, miss: 0, clears: 0};
-  const _pipelineIds = new WeakMap();
-  let _pipelineIdSeq = 0;
-  const pipelineId = (pipeline) => {
-    let id = _pipelineIds.get(pipeline);
-    if (id === undefined) {
-      id = ++_pipelineIdSeq;
-      _pipelineIds.set(pipeline, id);
-    }
-    return id;
-  };
   // Destroyed resources keep their (never-reissued) handles, so a stale entry
   // is unreachable rather than wrong; the only cost is retention. Cap it —
   // but well above the live working set, which is larger than it looks: a UBO
   // ring cycles 256 slot offsets and each offset is its own signature, so a
   // handful of pipelines reach several thousand entries. At 8192 the cache
   // cleared 8 times in a 24 s window and re-created what it had just evicted.
+  // Clearing bumps a generation; each group's trie resets on its next use.
   const BIND_GROUP_CACHE_LIMIT = 32768;
+  let _bindGroupCount = 0;
+  let _bindGroupGen = 0;
   // Bisect control, matching mcweb_mesh_pace / mcweb_uncapped: `pass` restores
   // the old per-render-pass cache lifetime for an A/B against this one.
   const _bindGroupCacheScope =
     new URLSearchParams(location.search).get("mcweb_bindgroup_cache") === "pass"
       ? "pass" : "device";
 
-  // What remains of this function's cost is building the per-draw signature
-  // string, ~5% of frame time at ~525 draws/frame. An early-out keyed on "did
-  // any binding actually change since the last draw" was tried and measured no
-  // difference (4.67% -> 4.99%): Minecraft sets a uniform offset from its UBO
-  // ring on essentially every draw, so the early-out never fires. The cost is
-  // Minecraft's rebinding rate, not bookkeeping here.
-  const ensureBindGroups = (state) => {
-    ensureDummies();
-    const spec = state.pipeline.spec;
+  // The spec + remap walked once per pipeline into a flat slot list per merged
+  // group (the authoritative set of bindings — the same data that built the
+  // pipeline layout and the WGSL). We do NOT rely on
+  // getBindGroupLayout(n).entries, which is empty/unavailable on some Chromium
+  // builds and previously caused every group to be skipped → "No bind group at
+  // group index 0" validation → Mojang's Java throws → pump dies. Keyed by the
+  // GPURenderPipeline: rpSetPipeline makes a fresh state.pipeline wrapper on
+  // every call, but the GPU pipeline (and the entry it came from) is stable.
+  const _bindPlans = new WeakMap();
+  const bindPlan = (pipelineState) => {
+    const layout = pipelineState.pipeline;
+    let plan = _bindPlans.get(layout);
+    if (plan) return plan;
+    const spec = pipelineState.spec;
     const groups = spec.bindGroups || [];
-    const groupRemap = state.pipeline.groupRemap || groups.map((g, i) => ({ng: i, baseU: 0, baseS: 0}));
-    const groupCount = state.pipeline.groupCount || groups.length;
+    const groupRemap = pipelineState.groupRemap || groups.map((g, i) => ({ng: i, baseU: 0, baseS: 0}));
+    const groupCount = pipelineState.groupCount || groups.length;
     // Per-original-group sampler binding base (samplers laid after the group's
     // uniforms; see buildPipeline). Fallback recomputes the same offset if the
     // pipeline predates the field.
-    const samplerBases = state.pipeline.samplerBases || groups.map((g, gi) => {
+    const samplerBases = pipelineState.samplerBases || groups.map((g, gi) => {
       let nu = 0; groups.forEach((gg, ggi) => { if (groupRemap[ggi].ng === groupRemap[gi].ng) nu += gg.uniforms.length; });
       return Math.max(groupRemap[gi].baseS, nu);
     });
-    const layout = state.pipeline.pipeline;
-    // Drive binding from the SPEC + remap (the authoritative set of bindings —
-    // the same data that built the pipeline layout and the WGSL). We do NOT rely
-    // on getBindGroupLayout(n).entries, which is empty/unavailable on some
-    // Chromium builds and previously caused every group to be skipped → "No bind
-    // group at group index 0" validation → Mojang's Java throws → pump dies.
-    // For each merged group we emit EVERY binding the layout expects; a slot
-    // whose real resource isn't bound yet gets a type-matched dummy so the group
-    // is always complete and ALWAYS bound.
-    // Texture binds Mojang issued this draw that did NOT match any spec sampler
-    // name — used as a positional fallback (bind order → sampler-slot order) so
-    // textured draws sample the real atlas even when the bind name differs from
-    // the spec's sampler name (which would otherwise yield the black dummy).
-    const matchedTex = new Set();
-    for (const g of groups) for (const s of g.samplers) {
-      const b = state.resources.get(s);
-      if (b && b.kind === "texture") matchedTex.add(b);
-    }
-    const unmatchedTex = state.drawTexBinds.filter((t) => !matchedTex.has(t));
-    let unmatchedCursor = 0;
+    const bindGroups = [];
     for (let ng = 0; ng < groupCount; ng++) {
-      const entries = [];
-      const signatureParts = [];
-      let hasAny = false;
+      const slots = [];
       groups.forEach((group, gi) => {
         const r = groupRemap[gi];
         if (r.ng !== ng) return;
-        group.uniforms.forEach((uniformDesc, ui) => {
-          hasAny = true;
-          const binding = r.baseU + ui;
-          const bound = state.resources.get(uniformDesc.name);
-          if (bound && bound.kind === "uniform") {
-            // WebGPU enforces the std140 rule that a uniform struct's bound
-            // range be >= its shader-declared size (padded to a multiple of
-            // the struct's base alignment: 16 with a mat4). Mojang's
-            // Std140SizeCalculator returns AND allocates at the UN-rounded
-            // size (SpriteAnimationInfo slice = 140 vs the 144 the shader
-            // needs; Globals buffer = 56 vs 64). So:
-            //   * a slice too small for the shader  -> "bound with size 140
-            //     ... too small ... requires 144" (atlas blits dropped);
-            //   * rounding the range to 16 overruns the un-rounded BUFFER
-            //     (Globals 56->64 > 56) -> createBindGroup fails -> the whole
-            //     submit cascades as "Invalid BindGroup ... invalid due to a
-            //     previous error" and the screen goes black.
-            // The one boundary that is ALWAYS safe is the per-slot packing
-            // stride: Mojang lays UBO slots out at
-            // roundToward(size, minUniformOffsetAlignment=256), so every slot
-            // (and, for the last, the run to the buffer end) has >=256 B of
-            // room, which always covers the WGSL-aligned struct (<=144) and
-            // never reads past real data (std140 member offsets are < the
-            // un-rounded size). Round the bound range up to 256, capped at the
-            // buffer so we can never exceed it.
-            const ubound = Math.min((bound.size + 255) & ~255, bound.bufferSize - bound.offset);
-            entries.push({binding, resource: {buffer: bound.buffer, offset: bound.offset, size: ubound}});
-            signatureParts.push(`${binding}:u:${bound.bufferHandle}:${bound.offset}:${ubound}`);
-          } else {
-            const dummy = uniformDesc.type === "TEXEL_BUFFER" ? dummyStorage : dummyUniform;
-            entries.push({binding, resource: {buffer: dummy}});
-            signatureParts.push(`${binding}:${uniformDesc.type === "TEXEL_BUFFER" ? "sD" : "uD"}`);
-          }
-        });
-        group.samplers.forEach((samplerName, si) => {
-          hasAny = true;
-          const base = samplerBases[gi] + si * 2;
-          let bound = state.resources.get(samplerName);
-          if (!(bound && bound.kind === "texture") && unmatchedCursor < unmatchedTex.length) {
-            // Name miss → fall back to the next bind-order texture that no spec
-            // sampler claimed by name.
-            bound = unmatchedTex[unmatchedCursor++];
-            if (!buildPipeline._loggedTexFallback) {
-              buildPipeline._loggedTexFallback = new Set();
-            }
-            const fk = `${spec.label}|${samplerName}`;
-            if (!buildPipeline._loggedTexFallback.has(fk)) {
-              buildPipeline._loggedTexFallback.add(fk);
-              console.warn(`[tex-fallback] ${spec.label}: sampler "${samplerName}" not in resources by name; used positional bind (drawTexBinds). Bind names this draw may differ from spec sampler names.`);
-            }
-          }
-          if (bound && bound.kind === "texture") {
-            entries.push({binding: base, resource: bound.sampler});
-            entries.push({binding: base + 1, resource: bound.view});
-            signatureParts.push(`${base}:s:${bound.samplerHandle}`, `${base + 1}:t:${bound.viewHandle}`);
-            if (bound._texEntry) { _sampledThisFrame.add(bound._texEntry); _sampledEntries.add(bound._texEntry); } // DIAG
-          } else {
-            entries.push({binding: base, resource: dummySampler});
-            entries.push({binding: base + 1,
-              resource: isDepthSamplerName(samplerName) ? dummyDepthView : dummyTexView});
-            signatureParts.push(`${base}:sD`, `${base + 1}:tD`);
-          }
-        });
+        group.uniforms.forEach((uniformDesc, ui) => slots.push({sampler: false,
+          binding: r.baseU + ui, name: uniformDesc.name, storage: uniformDesc.type === "TEXEL_BUFFER"}));
+        group.samplers.forEach((samplerName, si) => slots.push({sampler: true,
+          binding: samplerBases[gi] + si * 2, name: samplerName, depth: isDepthSamplerName(samplerName)}));
       });
-      if (!hasAny) continue; // genuinely empty group (e.g. a globals-only remap target with nothing) → no layout entry → nothing to bind
-      const signature = `${pipelineId(layout)}|${ng}|${signatureParts.join(",")}`;
-      if (state.boundGroups[ng] === signature) continue;
-      const cache = _bindGroupCacheScope === "pass"
-        ? (state.bindGroupCache ||= new Map()) : _bindGroupCache;
-      let bindGroup = cache.get(signature);
+      // A genuinely empty group (e.g. a globals-only remap target with
+      // nothing) has no layout entry, so there is nothing to bind.
+      if (slots.length) bindGroups.push({ng, slots, root: null, gen: -1});
+    }
+    plan = {layout, label: spec.label, bindGroups,
+      samplerNames: groups.flatMap((group) => group.samplers)};
+    _bindPlans.set(layout, plan);
+    return plan;
+  };
+
+  // WebGPU enforces the std140 rule that a uniform struct's bound range be >=
+  // its shader-declared size (padded to a multiple of the struct's base
+  // alignment: 16 with a mat4). Mojang's Std140SizeCalculator returns AND
+  // allocates at the UN-rounded size (SpriteAnimationInfo slice = 140 vs the
+  // 144 the shader needs; Globals buffer = 56 vs 64). So:
+  //   * a slice too small for the shader  -> "bound with size 140 ... too
+  //     small ... requires 144" (atlas blits dropped);
+  //   * rounding the range to 16 overruns the un-rounded BUFFER (Globals
+  //     56->64 > 56) -> createBindGroup fails -> the whole submit cascades as
+  //     "Invalid BindGroup ... invalid due to a previous error" and the screen
+  //     goes black.
+  // The one boundary that is ALWAYS safe is the per-slot packing stride: Mojang
+  // lays UBO slots out at roundToward(size, minUniformOffsetAlignment=256), so
+  // every slot (and, for the last, the run to the buffer end) has >=256 B of
+  // room, which always covers the WGSL-aligned struct (<=144) and never reads
+  // past real data (std140 member offsets are < the un-rounded size). Round the
+  // bound range up to 256, capped at the buffer so we can never exceed it.
+  const uniformRange = (bound) => Math.min((bound.size + 255) & ~255, bound.bufferSize - bound.offset);
+
+  // Texture binds Mojang issued this draw that did NOT match any spec sampler
+  // name are a positional fallback (bind order → sampler-slot order) so
+  // textured draws sample the real atlas even when the bind name differs from
+  // the spec's sampler name (which would otherwise yield the black dummy).
+  // The cursor walks state.drawTexBinds across all of a draw's groups.
+  let _texCursor = 0;
+  const claimedByName = (state, plan, tex) => {
+    const names = plan.samplerNames;
+    for (let i = 0; i < names.length; i++) if (state.resources.get(names[i]) === tex) return true;
+    return false;
+  };
+  const slotTexture = (state, plan, slot) => {
+    const bound = state.resources.get(slot.name);
+    if (bound && bound.kind === "texture") return bound;
+    const binds = state.drawTexBinds;
+    while (_texCursor < binds.length) {
+      const tex = binds[_texCursor++];
+      if (claimedByName(state, plan, tex)) continue;
+      if (!buildPipeline._loggedTexFallback) {
+        buildPipeline._loggedTexFallback = new Set();
+      }
+      const fk = `${plan.label}|${slot.name}`;
+      if (!buildPipeline._loggedTexFallback.has(fk)) {
+        buildPipeline._loggedTexFallback.add(fk);
+        console.warn(`[tex-fallback] ${plan.label}: sampler "${slot.name}" not in resources by name; used positional bind (drawTexBinds). Bind names this draw may differ from spec sampler names.`);
+      }
+      return tex;
+    }
+    return null;
+  };
+  const slotUniform = (state, slot) => {
+    const bound = state.resources.get(slot.name);
+    return bound && bound.kind === "uniform" ? bound : null;
+  };
+
+  // Every binding the layout expects, with a type-matched dummy for a slot
+  // whose real resource isn't bound yet, so the group is always complete and
+  // ALWAYS bound. Only runs on a cache miss.
+  const bindGroupEntries = (state, plan, group) => {
+    const entries = [];
+    for (const slot of group.slots) {
+      if (!slot.sampler) {
+        const bound = slotUniform(state, slot);
+        entries.push(bound
+          ? {binding: slot.binding, resource: {buffer: bound.buffer, offset: bound.offset, size: uniformRange(bound)}}
+          : {binding: slot.binding, resource: {buffer: slot.storage ? dummyStorage : dummyUniform}});
+      } else {
+        const bound = slotTexture(state, plan, slot);
+        entries.push({binding: slot.binding, resource: bound ? bound.sampler : dummySampler});
+        entries.push({binding: slot.binding + 1,
+          resource: bound ? bound.view : slot.depth ? dummyDepthView : dummyTexView});
+      }
+    }
+    return entries;
+  };
+
+  // A device-wide cache: a pipeline's bind group for a given set of resources
+  // is the same object every pass. A per-pass cache looked equivalent but was
+  // not: this port issues ~84 render passes per frame on a real server, so
+  // every pass started empty and re-created every group it bound — measured at
+  // 9.0% of frame time on hoplite.gg, 3.4% of it inside createBindGroup.
+  //
+  // In a loaded world the cache hits essentially always (10.3k hits/s, 0
+  // misses), so the hit path must not allocate. It used to build a Set, a
+  // filtered array, an entries array and a joined signature string per draw;
+  // at ~525 draws/frame that was a steady stream of garbage feeding the
+  // main-thread major GCs behind the terrain-loading hitches. Now the key is
+  // the bound resources' identity numbers, written into one reused array and
+  // looked up through a per-group trie of Maps (per pipeline, so two pipelines
+  // that want the same resources under incompatible layouts never share a
+  // group). A slot contributes [bufferHandle, offset, range] or
+  // [samplerHandle, viewHandle] when bound and [-1] for its dummy; handles are
+  // non-negative, so the encoding is prefix-free and distinct resource sets
+  // never share a key.
+  const _bindKey = [];
+  const groupRoot = (state, group) => {
+    if (_bindGroupCacheScope === "pass") {
+      const roots = (state.bindGroupRoots ||= new Map());
+      let root = roots.get(group);
+      if (!root) roots.set(group, root = new Map());
+      return root;
+    }
+    if (group.gen !== _bindGroupGen) { group.root = new Map(); group.gen = _bindGroupGen; }
+    return group.root;
+  };
+  const ensureBindGroups = (state) => {
+    ensureDummies();
+    const plan = bindPlan(state.pipeline);
+    const key = _bindKey;
+    _texCursor = 0;
+    for (let gi = 0; gi < plan.bindGroups.length; gi++) {
+      const group = plan.bindGroups[gi];
+      const slots = group.slots;
+      const texCursorAtStart = _texCursor;
+      let n = 0;
+      for (let si = 0; si < slots.length; si++) {
+        const slot = slots[si];
+        if (!slot.sampler) {
+          const bound = slotUniform(state, slot);
+          if (bound) { key[n++] = bound.bufferHandle; key[n++] = bound.offset; key[n++] = uniformRange(bound); }
+          else key[n++] = -1;
+        } else {
+          const bound = slotTexture(state, plan, slot);
+          if (bound) {
+            key[n++] = bound.samplerHandle; key[n++] = bound.viewHandle;
+            if (bound._texEntry) { _sampledThisFrame.add(bound._texEntry); _sampledEntries.add(bound._texEntry); } // DIAG
+          } else key[n++] = -1;
+        }
+      }
+      let node = groupRoot(state, group);
+      for (let i = 0; node && i < n - 1; i++) node = node.get(key[i]);
+      let bindGroup = node && node.get(key[n - 1]);
       if (!bindGroup) {
         _bindGroupStats.miss++;
+        _texCursor = texCursorAtStart; // re-resolve the same textures for the entries
         bindGroup = device.createBindGroup({
-          label: `${spec.label}:bind${ng}`,
-          layout: layout.getBindGroupLayout(ng),
-          entries
+          label: `${plan.label}:bind${group.ng}`,
+          layout: plan.layout.getBindGroupLayout(group.ng),
+          entries: bindGroupEntries(state, plan, group)
         });
-        if (cache.size >= BIND_GROUP_CACHE_LIMIT) {
-          cache.clear();
+        if (_bindGroupCacheScope !== "pass" && ++_bindGroupCount > BIND_GROUP_CACHE_LIMIT) {
+          _bindGroupGen++;
+          _bindGroupCount = 1;
           _bindGroupStats.clears++;
         }
-        cache.set(signature, bindGroup);
+        node = groupRoot(state, group);
+        for (let i = 0; i < n - 1; i++) {
+          let next = node.get(key[i]);
+          if (!next) node.set(key[i], next = new Map());
+          node = next;
+        }
+        node.set(key[n - 1], bindGroup);
       } else {
         _bindGroupStats.hit++;
       }
-      state.pass.setBindGroup(ng, bindGroup);
-      state.boundGroups[ng] = signature;
+      if (state.boundGroups[group.ng] === bindGroup) continue;
+      state.pass.setBindGroup(group.ng, bindGroup);
+      state.boundGroups[group.ng] = bindGroup;
     }
   };
 
@@ -3302,6 +3413,58 @@ struct VsOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
         firstFrameFallbacks: this._firstFrameFallbacks
       };
     },
+    // Chunk-generation governor for 2-4 core devices (the Chromebook target).
+    // The integrated server's Worker generates terrain on the same few cores
+    // the page renders on; at 60 fps the page takes enough CPU that the world
+    // drops to a few ticks/s while new chunks generate (blocks break late,
+    // mobs freeze, chunks arrive slowly). While the server is clearly behind,
+    // frames are held to 30/s so that CPU goes to the server; the cap lifts
+    // once it has kept up for a few seconds. ?mcweb_governor=0 turns it off,
+    // =1 forces it on for any device.
+    _governor: null,
+    _governorLastMs: 0,
+    _governorFps() {
+      let g = this._governor;
+      if (!g) {
+        const forced = new URLSearchParams(location.search).get("mcweb_governor");
+        const cores = Number(navigator.hardwareConcurrency) || 8;
+        g = this._governor = {
+          enabled: forced === "1" || (forced !== "0" && cores <= 4),
+          samples: [],
+          lastSampleMs: 0,
+          throttled: false,
+          healthySinceMs: 0,
+        };
+      }
+      if (!g.enabled) return 0;
+      const now = performance.now();
+      if (now - g.lastSampleMs >= 1000) {
+        g.lastSampleMs = now;
+        const server = globalThis.mcWebServer;
+        const ticks = server?.hostingWorld?.() ? Number(server.tickCount?.()) : NaN;
+        if (!Number.isFinite(ticks)) {
+          g.samples.length = 0;
+          g.throttled = false;
+        } else {
+          // A new world restarts the count.
+          if (g.samples.length && ticks < g.samples[g.samples.length - 1][1]) g.samples.length = 0;
+          g.samples.push([now, ticks]);
+          while (g.samples.length > 4) g.samples.shift();
+          if (g.samples.length >= 4) {
+            const [t0, n0] = g.samples[0];
+            const tps = (ticks - n0) * 1000 / (now - t0);
+            if (tps < 14) {
+              g.throttled = true;
+              g.healthySinceMs = 0;
+            } else if (g.throttled && tps >= 17) {
+              if (!g.healthySinceMs) g.healthySinceMs = now;
+              if (now - g.healthySinceMs >= 2000) g.throttled = false;
+            }
+          }
+        }
+      }
+      return g.throttled ? 30 : 0;
+    },
     _schedule(loop) {
       const room = globalThis.mcWebFramePacing?.waitForRoom?.();
       if (room) {
@@ -3314,7 +3477,22 @@ struct VsOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
       this._scheduleReady(loop);
     },
     _scheduleReady(loop) {
+      const governorFps = this._governorFps();
       if (this.vsync) {
+        if (governorFps > 0) {
+          // Skip display refreshes until the governor's interval has passed.
+          const interval = 1000 / governorFps;
+          const check = (timestamp) => {
+            if (timestamp - this._governorLastMs < interval - 2) {
+              requestAnimationFrame(check);
+              return;
+            }
+            this._governorLastMs = timestamp;
+            loop(timestamp);
+          };
+          requestAnimationFrame(check);
+          return;
+        }
         requestAnimationFrame(loop);
         return;
       }
@@ -3327,7 +3505,7 @@ struct VsOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
       // capacity that nested setTimeout cannot provide, while its delayed,
       // user-visible task yields to input and schedules exactly one frame.
       const now = performance.now();
-      const interval = 1000 / this.targetFps;
+      const interval = 1000 / (governorFps > 0 ? Math.min(this.targetFps, governorFps) : this.targetFps);
       if (!(this._nextDueMs > 0)) {
         this._nextDueMs = now;
       }
@@ -3472,6 +3650,9 @@ struct VsOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
       setTimeout(rescueFirst, 100);
     },
     frameReported(count) {
+      // Past the first 120 frames only every 30th report touches the page: writing the body
+      // attribute and querying the DOM on every frame cost about 1% of the main thread.
+      if (count > 120 && count % 30 !== 0) return;
       document.body.dataset.frames = String(count);
       // Reveal the canvas once frames start flowing so screenshots show the
       // actual game render, not the diagnostic overlay. Any positive count
@@ -3479,6 +3660,7 @@ struct VsOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
       if (count >= 1) {
         if (!firstFrameReported) {
           firstFrameReported = true;
+          globalThis.mcWebFirstFrame = true;
           markPhase("first-frame-reported");
           markPhase("boot-healthy", "first-frame-reported");
         }
@@ -3529,6 +3711,9 @@ struct VsOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
     KeyO: 79, KeyP: 80, KeyQ: 81, KeyR: 82, KeyS: 83, KeyT: 84, KeyU: 85,
     KeyV: 86, KeyW: 87, KeyX: 88, KeyY: 89, KeyZ: 90,
     BracketLeft: 91, Backslash: 92, BracketRight: 93, GraveAccent: 96,
+    // Chromebooks have no F keys: ` (left of 1) acts as F3, so it can be held
+    // for F3 combos too. Search+3 also sends F3 on ChromeOS.
+    Backquote: 292,
     Escape: 256, Enter: 257, Tab: 258, Backspace: 259, Insert: 260,
     Delete: 261, ArrowRight: 262, ArrowLeft: 263, ArrowDown: 264,
     ArrowUp: 265, PageUp: 266, PageDown: 267, Home: 268, End: 269,
@@ -3640,15 +3825,111 @@ struct VsOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
   // and a 0 sentinel would read as "just delivered" for the first half-second.
   let escapeSeenWhileLocked = -Infinity;
 
+  const lockPointer = (input, onDenied = null) => {
+    const request = canvas.requestPointerLock();
+    if (request && typeof request.catch === "function") {
+      // A denied lock is not cosmetic: the fallback path feeds Minecraft the
+      // real canvas-bounded cursor, so the camera stops turning at the window
+      // edge. Record the reason instead of swallowing it -- that failure and a
+      // clamped virtual cursor produce the same "can only turn so far" report,
+      // and only this tells them apart.
+      request.catch((error) => {
+        input.diagnostics.pointerLockError = {
+          text: String(error),
+          name: error?.name ?? null,
+          at: Date.now()
+        };
+        console.warn("pointer lock denied:", error);
+        onDenied?.();
+      });
+    }
+  };
+
+  // Closing a screen grabs the cursor again: BrowserInputCompat's
+  // setCursorDisabled sets lockPointerOnNextClick. Take pointer lock right
+  // then, not on one more click. Chrome allows it without a fresh gesture when
+  // the page released the lock itself (every screen the game opens does), and
+  // the key or click that closed the screen counts as one otherwise, however
+  // slow the frames. Screens that close on their own (portals, waking up,
+  // respawning) grab it too. The old way waited 1.5 s after a key or click for
+  // the game and needed a live gesture, so Escape out of a chest, a slow frame
+  // or a loading screen left the cursor free. A denied lock (within ~1 s of the
+  // player's own Escape) is tried once more, then any key press or click takes
+  // it. Never under the launcher's social overlay or in a background tab.
+  let cursorGrabbed = false;
+  let lockRetry = 0;
+  const cursorWatchers = new Set();
+  const wantsLock = () => cursorGrabbed && !!canvas.requestPointerLock
+    && document.pointerLockElement !== canvas && !document.hidden && document.hasFocus()
+    && !globalThis.LauncherSocial?.ui?.open;
+  const grabCursor = (retry = false) => {
+    if (!wantsLock()) return;
+    lockPointer(globalThis.mcWebInput, retry ? null : () => {
+      clearTimeout(lockRetry);
+      lockRetry = setTimeout(() => grabCursor(true), 1300);
+    });
+  };
+  Object.defineProperty(globalThis.mcWebInput, "lockPointerOnNextClick", {
+    configurable: true,
+    enumerable: true,
+    get: () => cursorGrabbed,
+    set: (value) => {
+      const was = cursorGrabbed;
+      cursorGrabbed = value === true;
+      if (cursorGrabbed && !was) grabCursor();
+      for (const watch of cursorWatchers) {
+        try { watch(cursorGrabbed, was); } catch (error) { console.error(error); }
+      }
+    }
+  });
+  /** watch(grabbed, wasGrabbed) runs whenever the game grabs or frees the cursor (mc-social.js). */
+  globalThis.mcWebInput.watchCursor = (watch) => cursorWatchers.add(watch);
+  // A lock that lands after the game opened a screen (it was still pending
+  // when the screen freed the cursor) would trap the cursor in the screen.
+  document.addEventListener("pointerlockchange", () => {
+    // Same for one that lands under the social overlay (opened by the key that asked for it).
+    if (document.pointerLockElement === canvas && (!cursorGrabbed || globalThis.LauncherSocial?.ui?.open)) {
+      document.exitPointerLock();
+    }
+  });
+
+  // While the game runs, every key belongs to it: browser shortcuts such as
+  // Ctrl+D (bookmark), Ctrl+S, Ctrl+F, Ctrl+P, Ctrl+R or Alt+Left would
+  // otherwise fire mid-game (Ctrl is a common sprint key). F11 (fullscreen)
+  // and F12 still reach the browser, and so do page text fields outside the
+  // game. Shortcuts Chrome reserves (Ctrl+W/T/N, Ctrl+Tab) cannot be blocked
+  // by a page except in fullscreen, where the Keyboard Lock below captures them.
+  const BROWSER_KEEPS_CODES = new Set(["F11", "F12"]);
+  const isPageTextField = (target) => target instanceof HTMLElement && target !== canvas
+    && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+  const blocksBrowserShortcut = (event) => PREVENT_DEFAULT_CODES.has(event.code)
+    || (!BROWSER_KEEPS_CODES.has(event.code) && !isPageTextField(event.target));
+
+  // In fullscreen, Keyboard Lock (Chromium) also hands the game the shortcuts
+  // Chrome normally keeps for itself; holding Escape still leaves fullscreen.
+  document.addEventListener("fullscreenchange", () => {
+    const keyboard = navigator.keyboard;
+    if (!keyboard || typeof keyboard.lock !== "function") return;
+    if (document.fullscreenElement) {
+      keyboard.lock().catch((error) => console.info("[MC-INIT] keyboard-lock:unavailable " + error.message));
+    } else {
+      keyboard.unlock();
+    }
+  });
+
   addEventListener("keydown", (event) => {
     if (!globalThis.mcWebInput.bridge) return;
-    if (PREVENT_DEFAULT_CODES.has(event.code)) event.preventDefault();
+    if (blocksBrowserShortcut(event)) event.preventDefault();
+    if (event.code === "KeyR" ? touchpad.key(true, event) : touchpad.typed(event)) return;
     const key = KEY_MAP[event.code] ?? -1;
     if (key < 0) return;
     if (event.code === "Escape" && document.pointerLockElement === canvas) {
       escapeSeenWhileLocked = performance.now();
     }
     const action = event.repeat ? GLFW.REPEAT : GLFW.PRESS;
+    // In the world with the cursor still free (a lock the browser refused):
+    // any key but Escape is a gesture that can take it.
+    if (!event.repeat && event.code !== "Escape" && !isPageTextField(event.target)) grabCursor();
     globalThis.mcWebInput.call("key", key, 0, action, glfwMods(event));
     // Character input for text fields (printable single-codepoint keys).
     if (action !== GLFW.RELEASE && event.key && event.key.length === 1 && !event.ctrlKey && !event.metaKey) {
@@ -3658,6 +3939,8 @@ struct VsOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
 
   addEventListener("keyup", (event) => {
     if (!globalThis.mcWebInput.bridge) return;
+    if (blocksBrowserShortcut(event)) event.preventDefault();
+    if (event.code === "KeyR" && touchpad.key(false, event)) return;
     const key = KEY_MAP[event.code] ?? -1;
     if (key < 0) return;
     globalThis.mcWebInput.call("key", key, 0, GLFW.RELEASE, glfwMods(event));
@@ -3712,6 +3995,82 @@ struct VsOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
   pointerMoveTarget.addEventListener("mousemove", handleMouseMove,
     globalThis.mcWebInput.documentPointerMoves ? {capture: true} : undefined);
 
+  // Touchpad mode, the launcher's checkbox for Chromebooks without a mouse:
+  // the R key is the right mouse button (vanilla leaves R unbound).
+  // - In the world: tap R to place or use, hold it to eat, draw a bow or block.
+  // - In a screen opened from the world (inventory, chests, furnaces, the
+  //   map): R right-clicks at the cursor, so it splits a stack or places one
+  //   item, and holding it while dragging spreads items.
+  // The page can't see a focused text box, so R stays a letter in chat (T, /),
+  // the waypoint editor (B) and any screen where a letter other than the
+  // inventory keys E, Q and F was typed (signs, books, anvils, search boxes).
+  // When that letter comes right after an R right-click, the R was a letter
+  // too and is typed first ("rock" on a sign, not "ock").
+  // Touchpad clicks stay left-click; the menus outside a world are untouched.
+  const touchpad = (() => {
+    const TEXT_OPENERS = new Set(["KeyT", "Slash", "KeyB"]);
+    const INVENTORY_KEYS = new Set(["KeyE", "KeyQ", "KeyF", "KeyR"]);
+    let rightKey = false;
+    let typing = false; // this screen takes text
+    let lastKey = { code: null, at: -Infinity };
+    let rClick = null; // {at, shift}: an R right-click in a screen that may have been a letter
+    const enabled = () => {
+      if (typeof globalThis.mcWebTouchpadMode === "boolean") return globalThis.mcWebTouchpadMode;
+      try { return localStorage.getItem("mcweb.touchpadMode") === "1"; } catch { return false; }
+    };
+    const inWorld = () => globalThis.mcWebServer?.hostingWorld?.() === true
+      || globalThis.mcWebLan?.joinState?.() === "connected" || globalThis.mcWebNet?.state?.() === "open";
+    const inScreen = (event) => !cursorGrabbed && document.pointerLockElement !== canvas && !typing
+      && !isPageTextField(event.target) && !globalThis.LauncherSocial?.ui?.open && inWorld();
+    const send = (action, event) =>
+      globalThis.mcWebInput.call("mouseButton", GLFW.MOUSE_RIGHT, action, glfwMods(event));
+    globalThis.mcWebInput.watchCursor((grabbed, was) => {
+      if (grabbed) typing = false;
+      else if (was) typing = TEXT_OPENERS.has(lastKey.code) && performance.now() - lastKey.at < 1000;
+      rClick = null;
+    });
+    return {
+      /** The R key; true when touchpad mode took it. */
+      key(down, event) {
+        if (!down) {
+          if (!rightKey) return false;
+          rightKey = false;
+          send(GLFW.RELEASE, event);
+          return true;
+        }
+        if (rightKey) return true;
+        if (!enabled()) return false;
+        if (document.pointerLockElement !== canvas) {
+          if (!inScreen(event)) return false;
+          rClick = { at: performance.now(), shift: event.shiftKey };
+        }
+        rightKey = true;
+        send(GLFW.PRESS, event);
+        return true;
+      },
+      /** Every other key: notes text typed in a screen. False: the key still goes to the game. */
+      typed(event) {
+        if (event.repeat) return false;
+        lastKey = { code: event.code, at: performance.now() };
+        const r = rClick;
+        rClick = null;
+        if (typing || cursorGrabbed || !/^Key[A-Z]$/.test(event.code) || INVENTORY_KEYS.has(event.code)
+            || event.ctrlKey || event.metaKey || event.altKey) return false;
+        typing = true;
+        if (r && performance.now() - r.at < 3000 && !rightKey) {
+          const input = globalThis.mcWebInput;
+          const mods = r.shift ? GLFW.MOD_SHIFT : 0;
+          input.call("key", KEY_MAP.KeyR, 0, GLFW.PRESS, mods);
+          input.call("charInput", (r.shift ? "R" : "r").codePointAt(0));
+          input.call("key", KEY_MAP.KeyR, 0, GLFW.RELEASE, mods);
+        }
+        return false;
+      },
+      /** A click: an R before it was a right-click, not a letter. */
+      clicked() { rClick = null; },
+    };
+  })();
+
   canvas.addEventListener("mousedown", (event) => {
     if (!globalThis.mcWebInput.bridge) return;
     event.preventDefault();
@@ -3731,23 +4090,9 @@ struct VsOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
         && canvas.requestPointerLock) {
       input.syntheticX = x;
       input.syntheticY = y;
-      const request = canvas.requestPointerLock();
-      if (request && typeof request.catch === "function") {
-        // A denied lock is not cosmetic: the fallback path feeds Minecraft the
-        // real canvas-bounded cursor, so the camera stops turning at the window
-        // edge. Record the reason instead of swallowing it -- that failure and a
-        // clamped virtual cursor produce the same "can only turn so far" report,
-        // and only this tells them apart.
-        request.catch((error) => {
-          input.diagnostics.pointerLockError = {
-            text: String(error),
-            name: error?.name ?? null,
-            at: Date.now()
-          };
-          console.warn("pointer lock denied:", error);
-        });
-      }
+      lockPointer(input);
     }
+    touchpad.clicked();
     const button = MOUSE_BUTTON_MAP[event.button] ?? event.button;
     globalThis.mcWebInput.call("mouseButton", button, GLFW.PRESS, glfwMods(event));
   });
@@ -3851,7 +4196,9 @@ struct VsOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
     uploadBytesFrames: [], // index-aligned with frames: upload bytes/frame
     slowFrameUploads: [],  // per-stutter-frame upload bytes by buffer label
     gpuQueueMs: [],      // asynchronous submit -> onSubmittedWorkDone timings
-    gpuSubmits: 0
+    gpuSubmits: 0,
+    windowCalls: new Map(), // name -> {n, ms} since the last HUD refresh
+    markers: 0
   };
 
   // Per-frame upload accounting: total bytes always on; per-buffer-label
@@ -3886,26 +4233,84 @@ struct VsOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
     sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] : 0;
 
   function installPerfProfiler() {
-    const target = globalThis.mcWebGpu;
-    for (const name of Object.keys(target)) {
-      const original = target[name];
-      if (typeof original !== "function") continue;
-      target[name] = function (...args) {
-        const start = performance.now();
-        try {
-          return original.apply(this, args);
-        } finally {
-          const ms = performance.now() - start;
-          let entry = _perf.calls.get(name);
-          if (!entry) _perf.calls.set(name, entry = {n: 0, ms: 0});
-          entry.n++;
-          entry.ms += ms;
-          _perf.hostMsThisFrame += ms;
-          _perf.callsThisFrame++;
-        }
-      };
-    }
+    // The WebGPU host and, on WebGL2 devices, the GL host (names prefixed
+    // "gl.") are both bridge targets.
+    const wrap = (target, prefix) => {
+      if (!target) return;
+      for (const name of Object.keys(target)) {
+        const original = target[name];
+        if (typeof original !== "function") continue;
+        const key = prefix + name;
+        target[name] = function (...args) {
+          const start = performance.now();
+          try {
+            return original.apply(this, args);
+          } finally {
+            const ms = performance.now() - start;
+            let entry = _perf.calls.get(key);
+            if (!entry) _perf.calls.set(key, entry = {n: 0, ms: 0});
+            entry.n++;
+            entry.ms += ms;
+            let windowEntry = _perf.windowCalls.get(key);
+            if (!windowEntry) _perf.windowCalls.set(key, windowEntry = {n: 0, ms: 0});
+            windowEntry.n++;
+            windowEntry.ms += ms;
+            _perf.hostMsThisFrame += ms;
+            _perf.callsThisFrame++;
+          }
+        };
+      }
+    };
+    wrap(globalThis.mcWebGpu, "");
+    wrap(globalThis.mcWebGL, "gl.");
     _perf.on = true;
+    installPerfHud();
+  }
+
+  // On-screen summary of the profiler, refreshed every second. School
+  // Chromebooks block DevTools, so a photo of this box is the measurement.
+  function installPerfHud() {
+    const box = document.createElement("pre");
+    box.style.cssText = "position:fixed;right:8px;bottom:8px;z-index:96;margin:0;padding:6px 8px;"
+      + "background:rgba(0,0,0,.8);color:#9fe870;font:11px/1.3 ui-monospace,Consolas,monospace;"
+      + "white-space:pre;pointer-events:none;";
+    let lastFrame = 0;
+    let lastTicks = NaN;
+    let lastMs = performance.now();
+    setInterval(() => {
+      if (!box.isConnected) document.body.append(box);
+      const now = performance.now();
+      const seconds = (now - lastMs) / 1000;
+      lastMs = now;
+      const frames = _perf.frames.slice(lastFrame);
+      const host = _perf.hostFrames.slice(lastFrame);
+      const calls = _perf.callFrames.slice(lastFrame);
+      const gaps = _perf.rafGaps.slice(lastFrame);
+      lastFrame = _perf.frames.length;
+      const sum = (xs) => xs.reduce((a, b) => a + b, 0);
+      const n = Math.max(1, frames.length);
+      const frameMs = sum(frames) / n;
+      const hostMs = sum(host) / n;
+      const ticks = Number(globalThis.mcWebServer?.tickCount?.());
+      const tps = Number.isFinite(ticks) && Number.isFinite(lastTicks) ? (ticks - lastTicks) / seconds : NaN;
+      lastTicks = ticks;
+      const top = [..._perf.windowCalls.entries()]
+        .sort((a, b) => b[1].ms - a[1].ms).slice(0, 10)
+        .map(([name, e]) => `  ${name} ${(e.ms / n).toFixed(1)}ms ${Math.round(e.n / n)}x`);
+      _perf.windowCalls.clear();
+      const f = (x) => (Number.isFinite(x) ? x.toFixed(1) : "-");
+      box.textContent = [
+        `fps ${f(frames.length / seconds)}  tps ${f(tps)}  scale ${f(globalThis.mcWebCanvas?.scale?.())}`
+          + `  lowEnd ${globalThis.mcWebLowEnd?.()}`,
+        `frame ${f(frameMs)}ms = java ${f(frameMs - hostMs)} + host ${f(hostMs)}`,
+        `gap between frames ${f(sum(gaps) / Math.max(1, gaps.length))}ms  calls/frame ${Math.round(sum(calls) / n)}`,
+        `markers/s ${f((_perf.markers || 0) / seconds)}`,
+        ...top,
+        globalThis.mcWebGL?.ftStats?.() || "fast terrain: off",
+        String(globalThis.__mcWebOptionsStage || "options: (no report yet)").slice(0, 160),
+      ].join("\n");
+      _perf.markers = 0;
+    }, 1000);
   }
 
   // WebGPU reports a destroyed-parent/view mismatch asynchronously, usually at
@@ -3935,7 +4340,21 @@ struct VsOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32
     return snapshot;
   };
 
+  const _rawBitsF64 = new Float64Array(1);
+  const _rawBitsI32 = new Int32Array(_rawBitsF64.buffer);
+  const _rawBitsF32 = new Float32Array(_rawBitsF64.buffer);
+  const _rawHiWord = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1 ? 1 : 0;
   globalThis.mcWebGpu = {
+    /** Bit-pattern decoders for raw WasmGC imports, which pass only i32 values. */
+    _f32(bits) {
+      _rawBitsI32[0] = bits;
+      return _rawBitsF32[0];
+    },
+    _f64(hi, lo) {
+      _rawBitsI32[_rawHiWord] = hi;
+      _rawBitsI32[1 - _rawHiWord] = lo;
+      return _rawBitsF64[0];
+    },
     diagnostics,
     _itemAtlasDraws: () => _itemAtlasDrawRing.slice(),
     _compositeDbg: () => ({
@@ -4707,7 +5126,29 @@ fn fs_main() -> ClearOutput {
     },
 
     beginRenderPass(encoderHandle, descriptorJson) {
-      const descriptor = JSON.parse(descriptorJson);
+      return globalThis.mcWebGpu.beginRenderPassDescriptor(encoderHandle, JSON.parse(descriptorJson));
+    },
+
+    /**
+     * Raw-call form of beginRenderPass for passes with at most one colour
+     * attachment (all of vanilla's per-frame passes). Numbers arrive directly
+     * from WasmGC, so no JSON string or interop Proxy is built per pass; the
+     * new handle goes back through the 'mcweb.gpu.result' export.
+     * colorMode: 0 no colour attachments, 1 one null slot, 2 one view.
+     */
+    beginRenderPassRaw(encoderHandle, colorMode, colorView, colorClear, r, g, b, a,
+        depthView, depthClear, depth, hasArea, x, y, width, height, passHeight) {
+      const descriptor = {
+        color: colorMode === 0 ? [] : [colorMode === 1 ? null
+          : (colorClear ? { view: colorView, clear: [r, g, b, a] } : { view: colorView })],
+        height: passHeight
+      };
+      if (depthView !== 0) descriptor.depth = depthClear ? { view: depthView, clear: depth } : { view: depthView };
+      if (hasArea) descriptor.area = [x, y, width, height];
+      return globalThis.mcWebGpu.beginRenderPassDescriptor(encoderHandle, descriptor);
+    },
+
+    beginRenderPassDescriptor(encoderHandle, descriptor) {
       markCall("beginRenderPass", descriptor);
       const encoder = get(encoderHandle, "command encoder").encoder;
       const colorAttachments = descriptor.color.map((attachment) => {
@@ -5199,7 +5640,7 @@ fn fs_main() -> ClearOutput {
       // whether anything is drawn for it. Inert unless the flag is present.
       if (_drawCensus) _noteDrawCensus(state, vertexCount, instanceCount);
       if (!state.pipeline || state._suppressed) return;
-      _noteFontDraw(state, "draw", {firstVertex, vertexCount, instanceCount});
+      if (_isTextDraw(state)) _noteFontDraw(state, "draw", {firstVertex, vertexCount, instanceCount});
       ensureBindGroups(state);
       state.drawTexBinds.length = 0; // binds consumed AFTER ensureBindGroups reads them
       // DIAG: one-shot animate_sprite UBO + target dump
@@ -5269,7 +5710,7 @@ fn fs_main() -> ClearOutput {
         }
       }
       _maybeTexDrawDiag(state, "rpDraw");
-      _decodeGuiDraw(state, "draw", {vertexCount, firstVertex, baseVertex: 0, indexCount: 0});
+      if (!_guiDrawRingsFull()) _decodeGuiDraw(state, "draw", {vertexCount, firstVertex, baseVertex: 0, indexCount: 0});
       _noteScatter(state);
       applyVertexAndIndex(state);
       if (needsLowering(state)) {
@@ -5353,11 +5794,11 @@ fn fs_main() -> ClearOutput {
         row.draws++;
         return;
       }
-      _noteFontDraw(state, "indexed", {indexCount, instanceCount, firstIndex, baseVertex, firstInstance});
+      if (_isTextDraw(state)) _noteFontDraw(state, "indexed", {indexCount, instanceCount, firstIndex, baseVertex, firstInstance});
       ensureBindGroups(state);
       state.drawTexBinds.length = 0;
       _maybeTexDrawDiag(state, "rpDrawIndexed");
-      _decodeGuiDraw(state, "idx", {indexCount, firstIndex, baseVertex, firstVertex: 0});
+      if (!_guiDrawRingsFull()) _decodeGuiDraw(state, "idx", {indexCount, firstIndex, baseVertex, firstVertex: 0});
       _noteScatter(state);
       applyVertexAndIndex(state);
       _noteDraw(state, "indexed", {indexCount, firstIndex, baseVertex});
@@ -5852,6 +6293,8 @@ fn fs_main() -> ClearOutput {
        * The ring is what the tests and probes actually read, so it is kept
        * exact. `?mcweb_log_all=1` restores the full treatment for debugging.
        */
+      if (_perf.on) _perf.markers++;
+      if (typeof stage === "string" && stage.startsWith("options:")) globalThis.__mcWebOptionsStage = stage;
       if (!_logAllStages && typeof stage === "string" && _CHATTY_STAGE.test(stage)) {
         globalThis.__mcWebLastStage = stage;
         recordStage(stage);
@@ -6226,7 +6669,7 @@ fn fs_main() -> ClearOutput {
      *  method-wrapping overhead of the full performance profiler. */
     /** Bind-group cache effectiveness: hit/miss since boot, and live size. */
     bindGroupStats() {
-      return {..._bindGroupStats, size: _bindGroupCache.size};
+      return {..._bindGroupStats, size: _bindGroupCount};
     },
 
     frameGraphReport() {
@@ -6530,9 +6973,30 @@ fn fs_main() -> ClearOutput {
   addEventListener("error", (event) => fail(event.error || event.message));
   addEventListener("unhandledrejection", (event) => fail(event.reason));
 
+  /*
+   * Server stats line from the Worker. The frame pacer reads filling() to
+   * apply the loading FPS cap.
+   */
+  (() => {
+    let serverLine = "";
+    let serverLineAt = 0;
+    globalThis.mcWebStats = {
+      server(line) { serverLine = String(line); serverLineAt = performance.now(); },
+      /** True while the server reports a view still missing chunks (read by the frame pacer). */
+      filling() {
+        return performance.now() - serverLineAt < 3000 && / filling=[0-9]/.test(serverLine);
+      },
+    };
+    // The stats overlay and its "Chunk test" button were removed (2026-10-19).
+    // Clear the old opt-in so it no longer sticks in this browser.
+    try { localStorage.removeItem("mcweb_stats"); } catch {}
+  })();
+
   globalThis.mcWebServer = globalThis.mcWebServer || (() => {
     let worker = null;
     let transport = null;
+    /** The page end of the Worker's port, for messages that transfer buffers. */
+    let serverPort = null;
     let state = "idle";
     let statusLog = [];
     /** Inbound frames awaiting drainPackets64(); see the comment in onPacket. */
@@ -6603,10 +7067,18 @@ fn fs_main() -> ClearOutput {
       console.log(`[mcweb-server] worker image ${serverImage}`);
 
       const runtimePrefix = globalThis.mcWebRuntimePrefix || "/";
-      const { PacketTransport } = await import(`${runtimePrefix}packet-transport.js?v=20260807-batch1`);
+      // Build 24: the page's compiled Module (runtime-bootstrap.js), shared
+      // with the Worker below instead of compiling the image there again.
+      // null when sharing is off or the page compile failed; the Worker then
+      // fetches and compiles wasmPath itself, as before.
+      const [{ PacketTransport }, sharedModule] = await Promise.all([
+        import(`${runtimePrefix}packet-transport.js?v=20260807-batch1`),
+        Promise.resolve(globalThis.mcWebWasmShare?.module).catch(() => null),
+      ]);
       const channel = new MessageChannel();
       const port = channel.port1;
       const workerPort = channel.port2;
+      serverPort = port;
       serverLoadProgress = [];
       serverLoadProgressCount = 0;
 
@@ -6622,6 +7094,11 @@ fn fs_main() -> ClearOutput {
         } else if (msg.type === "tick") {
           tickCount = msg.count;
         } else if (msg.type === "server-stage") {
+          // Once a second while in a world (build 18); kept out of the stage ring.
+          if (typeof msg.stage === "string" && msg.stage.startsWith("stats:")) {
+            globalThis.mcWebStats?.server(msg.stage.slice(6));
+            return;
+          }
           serverStages.push(msg.stage);
           if (typeof msg.stage === "string" && msg.stage.startsWith("pumpslow:")) {
             slowTickLog.push(msg.stage);
@@ -6650,17 +7127,69 @@ fn fs_main() -> ClearOutput {
           for (const pair of (msg.samples || [])) pumpStats.push(pair);
           if (pumpStats.length > 1200) pumpStats.splice(0, pumpStats.length - 1200);
           _frameGraph.pushServer(msg.samples || []);
+        } else if (msg.type === "peer-packet") {
+          globalThis.mcWebLan?.fromServer(msg.id, new Uint8Array(msg.bytes));
+        } else if (msg.type === "peer-batch") {
+          // One friend's packets since the Worker's last flush, each as
+          // [4-byte big-endian length][packet]. lan-peer.js forwards the batch
+          // whole to friends that accept batches and unpacks it for the rest.
+          const lan = globalThis.mcWebLan;
+          const blob = new Uint8Array(msg.bytes);
+          if (typeof lan?.fromServerBatch === "function") {
+            lan.fromServerBatch(msg.id, blob);
+          } else {
+            for (let o = 0; o + 4 <= blob.length;) {
+              const n = ((blob[o] << 24) | (blob[o + 1] << 16) | (blob[o + 2] << 8) | blob[o + 3]) >>> 0;
+              o += 4;
+              lan?.fromServer(msg.id, blob.subarray(o, o + n));
+              o += n;
+            }
+          }
+        } else if (msg.type === "peer-close") {
+          globalThis.mcWebLan?.serverClosed(msg.id);
         } else if (msg.type === "world-snapshot") {
           // The saved world coming home. Queued until the client's Java side
           // drains it in consumeWorldSnapshot(); "" means the Worker had
           // nothing to send.
           const snapshot = String(msg.json ?? "");
-          worldSnapshots.push(snapshot);
-          // The Java client still consumes and applies this exact snapshot to
-          // its in-memory saves directory.  Persist the already-serialised copy
-          // at the page boundary as well so a reload can rebuild that directory.
-          if (snapshot) globalThis.mcWebStorage?.storeWorldSnapshot?.(snapshot);
+          // Persist the already-serialised copy at the page boundary so a
+          // reload, and every reopen (beginWorld restores from here), can
+          // rebuild the client's saves directory.
+          const stored = snapshot !== ""
+            && globalThis.mcWebStorage?.storeWorldSnapshot?.(snapshot) === true;
+          // The Java client applies Save and Quit snapshots to its in-memory
+          // saves directory. An autosave answer (save-guard.js) is for durable
+          // storage only: nothing in Java waits for it, applying a whole world
+          // on the main thread mid-game is a multi-second freeze on a
+          // Chromebook, and an autosave answer landing while Save and Quit
+          // waits would release that wait before the exit snapshot arrives.
+          // If the page could not store it, the client still takes it.
+          if (msg.reason !== "autosave" || (snapshot !== "" && !stored)) worldSnapshots.push(snapshot);
           console.log(`[mcweb-server] world snapshot ${snapshot.length} chars`);
+        } else if (msg.type === "world-snapshot-files") {
+          // Build 24: the same snapshot as raw file entries, transferred
+          // ([u16 BE path length][UTF-8 path][data]); no Base64 or JSON.
+          const levelId = String(msg.levelId ?? "");
+          const decoder = new TextDecoder();
+          const files = [];
+          for (const buffer of msg.files || []) {
+            const entry = new Uint8Array(buffer);
+            const n = (entry[0] << 8) | entry[1];
+            files.push({ path: decoder.decode(entry.subarray(2, 2 + n)), data: entry.subarray(2 + n) });
+          }
+          const stored = globalThis.mcWebStorage?.storeWorldFiles?.(levelId, files) === true;
+          // The Java client takes Save and Quit snapshots (and any snapshot the
+          // page could not keep), as above. When the page kept it, the client
+          // gets only the small files: the page sends the chunk files to the
+          // next Worker itself (startWorld below).
+          if (msg.reason !== "autosave" || !stored) {
+            const forClient = stored ? files.filter((file) => !isWorldChunkPath(file.path)) : files;
+            worldSnapshots.push(JSON.stringify({
+              levelId,
+              files: forClient.map((file) => ({ path: file.path, data: bytesToBase64(file.data) })),
+            }));
+          }
+          console.log(`[mcweb-server] world snapshot ${files.length} files (raw), stored=${stored}`);
         }
       });
       transport.onPacket((bytes) => {
@@ -6671,7 +7200,7 @@ fn fs_main() -> ClearOutput {
         if (inboundQueue.length > inboundQueuePeak) inboundQueuePeak = inboundQueue.length;
       });
 
-      worker = new Worker(`${runtimePrefix}server-worker.js?v=20260810-actualticks1`);
+      worker = new Worker(`${runtimePrefix}server-worker.js?v=20261022-rawworld1`);
       worker.onerror = (e) => {
         lastError = e.message;
         status("worker-error");
@@ -6685,14 +7214,28 @@ fn fs_main() -> ClearOutput {
         || `${runtimePrefix}graal/${serverImage || "minecraft-client"}.js`;
       const runtimeManifest = globalThis.mcWebDevRuntimeManifest;
       const loaderEntry = runtimeManifest?.files?.find((entry) => entry?.name === "minecraft-client.js");
-      worker.postMessage({
+      const init = {
         type: "init",
         port: workerPort,
         wasmPath,
         loaderPath,
         loaderSha256: loaderEntry?.sha256,
         loaderBytes: loaderEntry?.bytes,
-      }, [workerPort]);
+      };
+      let sharedSent = false;
+      if (typeof WebAssembly?.Module === "function" && sharedModule instanceof WebAssembly.Module) {
+        try {
+          // Not in the transfer list: a Module is cloned by reference to the
+          // same compiled code (a dedicated Worker is in this page's agent
+          // cluster), never copied. A DataCloneError is thrown before
+          // anything is transferred, so workerPort is still ours below.
+          worker.postMessage({ ...init, wasmModule: sharedModule }, [workerPort]);
+          sharedSent = true;
+        } catch (error) {
+          console.warn("[mcweb-server] could not share the compiled Module; the Worker compiles its own", error);
+        }
+      }
+      if (!sharedSent) worker.postMessage(init, [workerPort]);
 
       return { ok: true };
     }
@@ -6734,17 +7277,72 @@ fn fs_main() -> ClearOutput {
       // A snapshot from the previous world must never be applied over the one
       // starting now — the client has already shipped its files.
       worldSnapshots.length = 0;
+      // The world's name, for the launcher's "played together" history
+      // (mc-social.js). It comes before the files in the command.
+      const named = String(commandJson).slice(0, 16384).match(/"levelName":("(?:[^"\\]|\\.)*")/);
+      try { globalThis.mcWebWorldName = named ? JSON.parse(named[1]) : null; } catch { globalThis.mcWebWorldName = null; }
+      // Build 24: the client left the chunk files out of the command
+      // ("bulkFromPage"); send them from the page store to the Worker as raw,
+      // transferred entries, ahead of the command on the same port.
+      if (String(commandJson).includes('"bulkFromPage":true')) {
+        let levelId = null;
+        try {
+          const command = JSON.parse(commandJson);
+          if (command?.bulkFromPage === true) levelId = String(command.levelId ?? "");
+        } catch { /* the Worker reports the bad command */ }
+        const files = levelId === null ? null : globalThis.mcWebStorage?.worldFiles?.(levelId);
+        if (files) {
+          const encoder = new TextEncoder();
+          const buffers = [];
+          for (const { path, data } of files) {
+            if (!isWorldChunkPath(path)) continue;
+            const name = encoder.encode(path);
+            const entry = new Uint8Array(2 + name.length + data.length);
+            entry[0] = name.length >>> 8;
+            entry[1] = name.length;
+            entry.set(name, 2);
+            entry.set(data, 2 + name.length);
+            buffers.push(entry.buffer);
+          }
+          serverPort.postMessage({ type: "world-bulk", files: buffers }, buffers);
+          console.log(`[mcweb-server] sent ${buffers.length} chunk files to the Worker`);
+        }
+      }
       status("world-starting");
       transport.sendControl({ type: "command", json: commandJson });
       return { ok: true };
+    }
+
+    /** Chunk storage (region, entities, poi): the same test as BrowserWorldSnapshot.isBulk. */
+    function isWorldChunkPath(path) {
+      return String(path).split("/").some((part) => part === "region" || part === "entities" || part === "poi");
     }
 
     /**
      * Client -> server control-plane push. "world-entered" flips the Worker
      * server from accelerated world-load pacing into the normal 20 TPS loop.
      */
-    function sendState(state) {
-      if (transport && worker) transport.sendControl({ type: "state", state: String(state) });
+    function sendState(state, reason) {
+      if (!transport || !worker) return;
+      const message = { type: "state", state: String(state) };
+      if (reason) message.reason = String(reason);
+      transport.sendControl(message);
+    }
+
+    /** Friends on a hosted world (lan-peer.js): kind "open" | "packet" | "close". */
+    function sendPeer(kind, id, bytes) {
+      if (!transport || !worker) return false;
+      if (kind === "packet") {
+        const copy = bytes.slice();
+        transport.sendControl({ type: "peer-packet", id, bytes: copy.buffer });
+      } else {
+        transport.sendControl({ type: `peer-${kind}`, id });
+      }
+      return true;
+    }
+
+    function hostingWorld() {
+      return Boolean(transport && worker && state !== "error" && state !== "worker-error");
     }
 
     function sendPacket(bytes) {
@@ -6785,8 +7383,50 @@ fn fs_main() -> ClearOutput {
      * client to decode each one separately, which is the cost being removed.
      */
     function drainPackets64() {
-      if (inboundQueue.length === 0) return "";
-      const blob = new Uint8Array(inboundQueueBytes);
+      const blob = takeInboundBlob();
+      return blob ? bytesToBase64(blob) : "";
+    }
+
+    /** Byte length drainPacketsInto() will write (frames plus length prefixes). */
+    function inboundLength() {
+      return inboundQueue.length === 0 ? 0 : inboundQueueBytes;
+    }
+
+    /**
+     * Raw-call variant of drainPackets64(): the same framed blob, written as
+     * big-endian words straight into an opaque WasmGC int[] through Web
+     * Image's exact array writer. No JS string, Base64 or interop Proxy is
+     * created, so no WeakMap ephemerons pile up for V8's major GC to trace.
+     */
+    function drainPacketsInto(words, write) {
+      const blob = takeInboundBlob();
+      if (!blob) return;
+      const n = blob.length;
+      for (let i = 0, w = 0; i < n; i += 4, w++) {
+        write(words, w, ((blob[i] << 24) | ((i + 1 < n ? blob[i + 1] : 0) << 16)
+            | ((i + 2 < n ? blob[i + 2] : 0) << 8) | (i + 3 < n ? blob[i + 3] : 0)) | 0);
+      }
+    }
+
+    /*
+     * Build 19: 32 big-endian words per call into the client's
+     * mcweb.client.put32 export. The blob is padded to whole 128-byte blocks,
+     * which is the size Java allocated for. ?mcweb_put32_in=0 hides this so
+     * Java falls back to drainPacketsInto.
+     */
+    const put32In = new URLSearchParams(location.search).get("mcweb_put32_in") !== "0";
+    function drainPacketsPut32(put) {
+      const blob = takeInboundBlob(128);
+      if (!blob) return;
+      const d = new DataView(blob.buffer);
+      for (let o = 0, w = 0; o < blob.length; o += 128, w += 32) {
+        put(w, d.getInt32(o), d.getInt32(o + 4), d.getInt32(o + 8), d.getInt32(o + 12), d.getInt32(o + 16), d.getInt32(o + 20), d.getInt32(o + 24), d.getInt32(o + 28), d.getInt32(o + 32), d.getInt32(o + 36), d.getInt32(o + 40), d.getInt32(o + 44), d.getInt32(o + 48), d.getInt32(o + 52), d.getInt32(o + 56), d.getInt32(o + 60), d.getInt32(o + 64), d.getInt32(o + 68), d.getInt32(o + 72), d.getInt32(o + 76), d.getInt32(o + 80), d.getInt32(o + 84), d.getInt32(o + 88), d.getInt32(o + 92), d.getInt32(o + 96), d.getInt32(o + 100), d.getInt32(o + 104), d.getInt32(o + 108), d.getInt32(o + 112), d.getInt32(o + 116), d.getInt32(o + 120), d.getInt32(o + 124));
+      }
+    }
+
+    function takeInboundBlob(pad = 0) {
+      if (inboundQueue.length === 0) return null;
+      const blob = new Uint8Array(pad > 0 ? Math.ceil(inboundQueueBytes / pad) * pad : inboundQueueBytes);
       let offset = 0;
       for (const bytes of inboundQueue) {
         const length = bytes.length;
@@ -6799,7 +7439,7 @@ fn fs_main() -> ClearOutput {
       }
       inboundQueue.length = 0;
       inboundQueueBytes = 0;
-      return bytesToBase64(blob);
+      return blob;
     }
 
     function info() {
@@ -6823,9 +7463,12 @@ fn fs_main() -> ClearOutput {
     }
 
     return {
-      launch, startWorld, stop, sendPacket, sendPacket64, sendState,
-      onPacket, onPacket64, drainPackets64, consumeLoadProgress,
-      consumeWorldSnapshot, info
+      launch, startWorld, stop, sendPacket, sendPacket64, sendState, sendPeer, hostingWorld, tickCount: () => tickCount,
+      onPacket, onPacket64, drainPackets64, inboundLength, drainPacketsInto, ...(put32In ? { drainPacketsPut32 } : {}), consumeLoadProgress,
+      consumeWorldSnapshot, info,
+      // Build 24: startWorld sends a world's chunk files to the Worker itself
+      // when the command says "bulkFromPage" (BrowserPersistentStorage reads this).
+      worldBulk: 1,
     };
   })();
 
@@ -6924,47 +7567,119 @@ fn fs_main() -> ClearOutput {
     throw error;
   }
 
-  (async () => {
-    if (!navigator.gpu) throw new Error("WebGPU is unavailable in this browser");
-    // Everything from here to the first [MC-INIT] line used to report nothing,
-    // so a slow adapter or a cold Wasm compile was indistinguishable from a
-    // hang. Each step names itself before it can block.
-    markPhase("webgpu-adapter-requested");
-    globalThis.mcWebBootOverlay.stage("asking the browser for a WebGPU adapter…");
-    adapter = await requestCompatibleAdapter(navigator.gpu);
-    markPhase("webgpu-adapter-ready");
-    globalThis.mcWebBootOverlay.stage("opening the GPU device…");
-    device = await adapter.requestDevice();
-    globalThis.mcWebGpu._gpuTiming = {
-      timestampQuery: Boolean(adapter.features?.has?.("timestamp-query")),
-      method: adapter.features?.has?.("timestamp-query")
-        ? "timestamp-query capability detected; per-pass query wiring remains opt-in"
-        : "coarse queue completion"
-    };
-    device.lost.then((info) => fail(new Error(`WebGPU device lost: ${info.message}`)));
-    // Draw-time validation errors were never captured: the existing error
-    // scopes only wrap pipeline and buffer creation. A draw whose bound vertex
-    // range does not cover baseVertex+indexCount is rejected by the browser and
-    // produces no fragments -- silently, with a clean log and a correct-looking
-    // draw call. Terrain issues valid draws and renders nothing, so this is the
-    // gap that has to be closed before blaming anything else.
-    device.addEventListener?.("uncapturederror", (event) => {
-      const sink = (globalThis.mcWebGpu._gpuErrors ||= {count: 0, byMessage: {}});
-      sink.count++;
-      const message = String(event.error?.message ?? event.error).slice(0, 220);
-      noteTextureValidation(message, _lastSubmitTextureCandidate);
-      sink.byMessage[message] = (sink.byMessage[message] || 0) + 1;
-      if (sink.count <= 5) console.error("[GPU-ERROR]", message);
-    });
-    globalThis.mcWebGpu = globalThis.mcWebGpu || {};
-    globalThis.mcWebGpu._limits = {
-      maxBindGroups: device.limits?.maxBindGroups,
-      maxBindingsPerBindGroup: device.limits?.maxBindingsPerBindGroup
-    };
-    context = canvas.getContext("webgpu");
+  // ?mcweb_nullgpu=1: the no-graphics feasibility probe (chromebook-probe.js).
+  // The whole game runs against a WebGPU stand-in that draws nothing, so a
+  // device whose browser offers no adapter can still measure memory, frame
+  // and tick cost. Loaded only when asked for; the normal path is untouched.
+  const loadNullGpuProbe = () => new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = `/dev/chromebook-probe.js?v=${MCWEB_CACHE_TAG}`;
+    script.onload = () => globalThis.mcWebNullGpu
+      ? resolve(globalThis.mcWebNullGpu) : reject(new Error("no-graphics probe did not initialise"));
+    script.onerror = () => reject(new Error("could not load the no-graphics probe"));
+    document.body.append(script);
+  });
 
+  // WebGL2 renderer: vanilla's own OpenGL backend running on the shim in
+  // webgl2-host.js. It is the default (2026-10-25): every speed-up (fast
+  // terrain and water, multi-draw, the GL state cache) and the lightmap only
+  // exist there. WebGPU runs with ?mcweb_gl=webgpu, or when the browser has
+  // no WebGL2.
+  const loadWebGl2Host = () => globalThis.mcWebGL ? Promise.resolve(globalThis.mcWebGL) : new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = `/dev/webgl2-host.js?v=20261022-water1`;
+    script.onload = () => globalThis.mcWebGL
+      ? resolve(globalThis.mcWebGL) : reject(new Error("the WebGL2 renderer did not initialise"));
+    script.onerror = () => reject(new Error("could not load the WebGL2 renderer"));
+    document.body.append(script);
+  });
+
+  const startWebGl2 = async (reason) => {
+    markPhase("webgl2-requested", reason);
+    globalThis.mcWebBootOverlay.stage("opening WebGL2…");
+    const host = await loadWebGl2Host();
+    host.init(canvas);
+    globalThis.mcWebRenderer = "webgl2";
+    const info = host.rendererInfo();
+    globalThis.mcWebGpu._renderer = {api: "webgl2", reason, ...info};
+    console.info(`[MC-GL] WebGL2 renderer (${reason}): ${info.renderer}`);
+    markPhase("webgl2-ready");
     globalThis.mcWebCanvas.resizeBackingStore();
-    setText("gpu-status", `adapter ready: ${globalThis.mcWebGpu.adapterName()}`);
+    setText("gpu-status", `WebGL2 ready: ${info.renderer}`);
+  };
+
+  (async () => {
+    const params = new URLSearchParams(location.search);
+    const nullGpu = params.has("mcweb_nullgpu")
+      ? await loadNullGpuProbe() : null;
+    const requestedApi = params.get("mcweb_gl");
+    const gpu = nullGpu ? nullGpu.gpu : navigator.gpu;
+    let webGlReason = null;
+    const hasWebGl2 = () => {
+      try {
+        const probe = document.createElement("canvas").getContext("webgl2");
+        // Give the probe's context back now rather than at garbage collection.
+        probe?.getExtension("WEBGL_lose_context")?.loseContext();
+        return !!probe;
+      } catch { return false; }
+    };
+    if (!nullGpu && requestedApi === "webgl2") {
+      webGlReason = "requested";
+    } else if (!nullGpu && requestedApi !== "webgpu" && hasWebGl2()) {
+      webGlReason = "default";
+    } else if (!gpu) {
+      if (requestedApi === "webgpu") throw new Error("WebGPU is unavailable in this browser");
+      webGlReason = "no WebGPU";
+    } else {
+      // Everything from here to the first [MC-INIT] line used to report nothing,
+      // so a slow adapter or a cold Wasm compile was indistinguishable from a
+      // hang. Each step names itself before it can block.
+      markPhase("webgpu-adapter-requested");
+      globalThis.mcWebBootOverlay.stage("asking the browser for a WebGPU adapter…");
+      try {
+        adapter = await requestCompatibleAdapter(gpu);
+      } catch (error) {
+        if (nullGpu || requestedApi === "webgpu" || error?.code !== "CAPABILITY_UNAVAILABLE") throw error;
+        webGlReason = "no WebGPU adapter";
+      }
+    }
+    if (webGlReason) {
+      await startWebGl2(webGlReason);
+    } else {
+      markPhase("webgpu-adapter-ready");
+      globalThis.mcWebBootOverlay.stage("opening the GPU device…");
+      device = await adapter.requestDevice();
+      globalThis.mcWebGpu._gpuTiming = {
+        timestampQuery: Boolean(adapter.features?.has?.("timestamp-query")),
+        method: adapter.features?.has?.("timestamp-query")
+          ? "timestamp-query capability detected; per-pass query wiring remains opt-in"
+          : "coarse queue completion"
+      };
+      device.lost.then((info) => fail(new Error(`WebGPU device lost: ${info.message}`)));
+      // Draw-time validation errors were never captured: the existing error
+      // scopes only wrap pipeline and buffer creation. A draw whose bound vertex
+      // range does not cover baseVertex+indexCount is rejected by the browser and
+      // produces no fragments -- silently, with a clean log and a correct-looking
+      // draw call. Terrain issues valid draws and renders nothing, so this is the
+      // gap that has to be closed before blaming anything else.
+      device.addEventListener?.("uncapturederror", (event) => {
+        const sink = (globalThis.mcWebGpu._gpuErrors ||= {count: 0, byMessage: {}});
+        sink.count++;
+        const message = String(event.error?.message ?? event.error).slice(0, 220);
+        noteTextureValidation(message, _lastSubmitTextureCandidate);
+        sink.byMessage[message] = (sink.byMessage[message] || 0) + 1;
+        if (sink.count <= 5) console.error("[GPU-ERROR]", message);
+      });
+      globalThis.mcWebGpu = globalThis.mcWebGpu || {};
+      globalThis.mcWebGpu._limits = {
+        maxBindGroups: device.limits?.maxBindGroups,
+        maxBindingsPerBindGroup: device.limits?.maxBindingsPerBindGroup
+      };
+      context = nullGpu ? nullGpu.context(canvas) : canvas.getContext("webgpu");
+
+      globalThis.mcWebCanvas.resizeBackingStore();
+      setText("gpu-status", `adapter ready: ${globalThis.mcWebGpu.adapterName()}`);
+    }
 
     // Main-thread heartbeat, independent of requestAnimationFrame. setInterval
     // only fires when the main thread is idle between tasks; if a synchronous
@@ -7002,7 +7717,11 @@ fn fs_main() -> ClearOutput {
       // new Wasm binary against an older cached generated loader (or vice versa).
       const localRuntimeUrls = globalThis.mcWebDevRuntimeUrls;
       if (localRuntimeUrls?.loader && localRuntimeUrls?.wasm) {
-        globalThis.mcWebGraalWasmPath = localRuntimeUrls.wasm;
+        // Build 24: a 23-byte stub path whose instantiate() runtime-bootstrap.js
+        // answers with the Module it began compiling at Play. It falls back to
+        // localRuntimeUrls.wasm by itself if that compile failed.
+        globalThis.mcWebGraalWasmPath = globalThis.mcWebWasmShare?.prepareLoader?.(localRuntimeUrls.wasm)
+          || localRuntimeUrls.wasm;
         script.src = localRuntimeUrls.loader;
       } else {
         const runtimePrefix = globalThis.mcWebRuntimePrefix || "/";

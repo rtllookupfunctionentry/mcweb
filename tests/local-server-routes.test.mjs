@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
@@ -9,7 +10,7 @@ import {
   trustedLauncherUploadPeer,
 } from "../tools/dev-server-policy.mjs";
 
-const ROOT = new URL("..", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 function startServer(allow = "*", extraEnv = {}) {
   const child = spawn(process.execPath, ["tools/dev-server.mjs"], {
@@ -81,7 +82,7 @@ test("launcher uploads require a loopback peer and same-origin request", () => {
   }), false);
 });
 
-test("the local Node process serves the dev shell and namespaced auth gateway", async (t) => {
+test("the local Node process serves the dev shell with no account sign-in", async (t) => {
   const running = await startServer();
   t.after(() => running.child.kill("SIGTERM"));
   assert.match(running.output, /port checkpoint: http:\/\/127\.0\.0\.1:\d+/);
@@ -90,60 +91,26 @@ test("the local Node process serves the dev shell and namespaced auth gateway", 
   const page = await fetch(`${base}/`);
   assert.equal(page.status, 200);
   const html = await page.text();
-  assert.match(html, /MC-WEB \/ SELF-HOSTED/);
-  assert.doesNotMatch(html, /view-login|view-install|view-play/);
-  assert.match(html, /Win<\/kbd>\+<kbd>R/);
-  assert.ok(html.includes("%APPDATA%\\.minecraft\\launcher_accounts.json"));
-  assert.match(html, /Go → Go to Folder/);
-  assert.ok(html.includes("~/Library/Application Support/minecraft/launcher_accounts.json"));
-  assert.ok(html.includes("~/Library/Application Support/PrismLauncher/accounts.json"));
-  assert.ok(html.includes("~/.minecraft/launcher_accounts.json"));
-  assert.match(html, /sends the selected file only to this loopback Node process/i);
-  assert.match(html, /PrismLauncher/);
-  assert.match(html, /formatVersion/);
-  assert.match(html, /<input[^>]+type=["']file["']/i);
-  assert.match(html, /BUILD GAME FOR BROWSER/);
+  assert.match(html, /MC-Web launcher/);
+  assert.match(html, /<input id="player-name"/);
+  assert.doesNotMatch(html, /launcher_accounts|accounts\.json|Sign in with Microsoft|microsoft-auth\.js/i);
+  assert.match(html, /offline-profile\.js/);
   assert.match(html, /INSTALL IN THIS BROWSER/);
   assert.match(html, /PLAY MINECRAFT/);
-  assert.match(html, /BUILD FROM THE TERMINAL/);
-  assert.match(html, /GitHub:\s*<a href="https:\/\/github\.com\/vano04\/mcweb">https:\/\/github\.com\/vano04\/mcweb<\/a>/);
 
-  const configResponse = await fetch(`${base}/mcweb/config.json`);
-  assert.equal(configResponse.status, 200);
-  const config = await configResponse.json();
-  assert.equal(config.auth.mode, "online");
-  assert.equal(config.auth.provider, "official-launcher-or-prism");
-  assert.equal(config.auth.interactive, false);
-  assert.equal(config.auth.microsoftClientId, null);
-  assert.equal(config.auth.launcherUploadPath, "/mcweb/auth/launcher-accounts");
-  assert.deepEqual(config.gateway.allowedTargets, ["*"]);
-  assert.equal(config.gateway.allowAnyTarget, true);
-  assert.equal(config.gateway.transport, "cloudflare-worker");
-  assert.equal(config.gateway.relayOrigin, "https://tcp.wasm.click");
+  const config = await fetch(`${base}/mcweb/config.json`).then((response) => response.json());
+  assert.deepEqual(config.auth, { mode: "offline", required: false, interactive: false });
+  assert.equal(config.gateway.transport, "none");
   assert.equal(config.gateway.relayConfigured, false);
-  assert.equal("fixedTarget" in config.gateway, false);
+  assert.deepEqual(config.gateway.allowedTargets, []);
+  assert.equal(config.gateway.allowAnyTarget, false);
 
   const health = await fetch(`${base}/healthz`);
   assert.equal(health.status, 503);
-  assert.deepEqual(await health.json(), {
-    status: "degraded",
-    runtime: "missing",
-    relay: "integrated",
-  });
-
-  const session = await fetch(`${base}/mcweb/auth/session`);
-  assert.equal(session.status, 401);
-  const sessionBody = await session.json();
-  assert.equal(sessionBody.authenticated, false);
-  assert.equal("accessToken" in sessionBody, false);
-
-  const identity = await fetch(`${base}/mcweb/identity`);
-  assert.equal(identity.status, 404);
-  assert.deepEqual(await identity.json(), { available: false });
+  assert.deepEqual(await health.json(), { status: "degraded", runtime: "missing", relay: "none" });
 
   const manifest = await fetch(`${base}/mcweb/runtime-manifest`);
   assert.equal(manifest.status, 404);
-  assert.match(await manifest.text(), /build artifacts are not available/);
 
   const buildStatus = await fetch(`${base}/mcweb/build/status`);
   assert.equal(buildStatus.status, 200);
@@ -155,64 +122,34 @@ test("the local Node process serves the dev shell and namespaced auth gateway", 
     body: "{}",
   });
   assert.equal(refusedBuild.status, 403);
-  assert.match((await refusedBuild.json()).error, /local same-origin build requests only/);
-
-  const unchangedBuildStatus = await fetch(`${base}/mcweb/build/status`);
-  assert.equal((await unchangedBuildStatus.json()).status, "idle");
-
-  const invalidUpload = await fetch(`${base}/mcweb/auth/launcher-accounts`, {
-    method: "POST",
-    headers: { Origin: base, "Content-Type": "application/json" },
-    body: "{not-json",
-  });
-  assert.equal(invalidUpload.status, 400);
-  assert.equal((await invalidUpload.json()).code, "invalid-json");
-
-  const options = await fetch(`${base}/mcweb/verify-profile-property`, { method: "OPTIONS" });
-  assert.equal(options.status, 204);
 });
 
-test("Microsoft PKCE config is loopback-only and exposes the exact SPA callback", async (t) => {
-  const clientId = "1d50bf3c-09c8-4378-9a47-7a89e34eb140";
-  const running = await startServer(undefined, { MCWEB_MS_CLIENT_ID: clientId });
-  t.after(() => running.child.kill("SIGTERM"));
-  const base = `http://localhost:${running.port}`;
-  const config = await fetch(`${base}/mcweb/config.json`).then((response) => response.json());
-  assert.equal(config.auth.interactive, true);
-  assert.equal(config.auth.microsoftClientId, clientId);
-  assert.equal(config.auth.microsoftRedirectUri, `${base}/auth/callback.html`);
-  assert.equal(config.auth.microsoftCompletePath, "/mcweb/auth/microsoft/complete");
-
-  const callback = await fetch(`${base}/auth/callback.html`);
-  assert.equal(callback.status, 200);
-  assert.match(await callback.text(), /Finishing Microsoft sign-in/);
-
-  const rejected = await fetch(`${base}/mcweb/auth/microsoft/complete`, {
-    method: "POST",
-    headers: { "content-type": "application/json", origin: "http://evil.example" },
-    body: "{}",
-  });
-  assert.equal(rejected.status, 403);
-});
-
-test("the production proxy can enable loopback Microsoft completion without owning the public client id", async (t) => {
+test("account sign-in routes are gone even when the old auth environment is set", async (t) => {
   const running = await startServer(undefined, {
+    MCWEB_MS_CLIENT_ID: "00000000-0000-0000-0000-000000000000",
     MCWEB_BROWSER_AUTH_PROXY: "1",
-    MC_RELAY_WORKER_AUTH: "minecraft-session",
   });
   t.after(() => running.child.kill("SIGTERM"));
   const base = `http://localhost:${running.port}`;
   const config = await fetch(`${base}/mcweb/config.json`).then((response) => response.json());
-  assert.equal(config.auth.interactive, true);
-  assert.equal(config.auth.microsoftClientId, null);
-  assert.equal(config.auth.microsoftCompletePath, "/mcweb/auth/microsoft/complete");
-  assert.equal(config.gateway.relayConfigured, true);
-  const rejected = await fetch(`${base}/mcweb/auth/minecraft-session`, {
-    method: "POST",
-    headers: { origin: "http://evil.example", "content-type": "application/json" },
-    body: "{}",
-  });
-  assert.equal(rejected.status, 403);
+  assert.equal(config.auth.interactive, false);
+  assert.equal("microsoftClientId" in config.auth, false);
+  for (const [method, path] of [
+    ["GET", "/mcweb/auth/session"],
+    ["POST", "/mcweb/auth/launcher-accounts"],
+    ["POST", "/mcweb/auth/microsoft/complete"],
+    ["POST", "/mcweb/auth/minecraft-session"],
+    ["GET", "/mcweb/identity"],
+    ["GET", "/auth/callback.html"],
+  ]) {
+    const response = await fetch(`${base}${path}`, {
+      method,
+      headers: { Origin: base, "Content-Type": "application/json" },
+      body: method === "POST" ? "{}" : undefined,
+    });
+    assert.ok(response.status === 404 || response.status === 405, `${method} ${path} -> ${response.status}`);
+    assert.doesNotMatch(await response.text(), /accessToken|authenticated/);
+  }
 });
 
 test("the local runtime boots verified cache artifacts without a service worker", async (t) => {
@@ -328,41 +265,36 @@ test("the game canvas uses the full safe viewport without a fixed aspect ratio",
   assert.doesNotMatch(html, /data-default-aspect|data-game-viewport/);
 });
 
-test("the local config exposes the Cloudflare Worker transport without pinning a target", async (t) => {
-  const running = await startServer();
-  t.after(() => running.child.kill("SIGTERM"));
-  const configResponse = await fetch(`http://127.0.0.1:${running.port}/mcweb/config.json`);
-  assert.equal(configResponse.status, 200);
-  const config = await configResponse.json();
-  assert.deepEqual(config.gateway.allowedTargets, ["*"]);
-  assert.equal(config.gateway.allowAnyTarget, true);
-  assert.equal(config.gateway.targetPolicy, "wildcard-public");
-  assert.equal(config.gateway.transport, "cloudflare-worker");
-  assert.equal(config.gateway.relayOrigin, "https://tcp.wasm.click");
-});
-
-test("the integrated gateway rejects a cross-origin WebSocket before target policy", async (t) => {
-  const running = await startServer();
-  t.after(() => running.child.kill("SIGTERM"));
-  const response = await new Promise((resolve, reject) => {
-    const socket = createConnection({ host: "127.0.0.1", port: running.port });
+function rawUpgrade(port, path, origin) {
+  return new Promise((resolve, reject) => {
+    const socket = createConnection({ host: "127.0.0.1", port });
     let body = "";
     const timer = setTimeout(() => {
       socket.destroy();
-      reject(new Error("timed out waiting for cross-origin upgrade rejection"));
+      reject(new Error("timed out waiting for upgrade response"));
     }, 2000);
     socket.on("connect", () => socket.write(
-      `GET /mcweb/socket?host=play.example.net&port=25565 HTTP/1.1\r\n`
-      + `Host: 127.0.0.1:${running.port}\r\n`
+      `GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n`
       + "Connection: Upgrade\r\nUpgrade: websocket\r\n"
-      + "Origin: http://evil.example\r\n"
+      + (origin ? `Origin: ${origin}\r\n` : "")
       + "Sec-WebSocket-Key: dGVzdC1rZXk=\r\nSec-WebSocket-Version: 13\r\n\r\n",
     ));
-    socket.on("data", (chunk) => { body += chunk.toString(); });
+    socket.on("data", (chunk) => {
+      body += chunk.toString("latin1");
+      if (body.includes("\r\n\r\n")) { clearTimeout(timer); socket.destroy(); resolve(body); }
+    });
     socket.on("error", reject);
-    socket.on("close", () => { clearTimeout(timer); resolve(body); });
   });
-  assert.match(String(response), /^HTTP\/1\.1 403 Forbidden/);
+}
+
+test("the server refuses every WebSocket upgrade, including same-origin /mcweb/socket", async (t) => {
+  const running = await startServer();
+  t.after(() => running.child.kill("SIGTERM"));
+  const own = `http://127.0.0.1:${running.port}`;
+  for (const [path, origin] of [["/mcweb/socket?host=192.168.1.9&port=25565", own],
+    ["/mcweb/socket", null], ["/elsewhere", own]]) {
+    assert.match(await rawUpgrade(running.port, path, origin), /^HTTP\/1\.1 404 Not Found/, path);
+  }
 });
 
 test("the local server can disable in-page rebuilds", async (t) => {

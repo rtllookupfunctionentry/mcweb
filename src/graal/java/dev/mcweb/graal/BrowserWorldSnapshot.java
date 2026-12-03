@@ -138,4 +138,76 @@ public final class BrowserWorldSnapshot {
         }
         return written;
     }
+
+    /**
+     * Build 24 snapshot without Base64 or JSON: the same sorted file list as
+     * {@link #captureFiles}, each pushed as one raw entry to
+     * {@link BrowserBytes#SINK_SNAPSHOT_FILE}. Returns the number of files.
+     */
+    public static int pushFiles(Path root) throws IOException {
+        if (!Files.isDirectory(root)) {
+            return 0;
+        }
+        int count = 0;
+        try (Stream<Path> paths = Files.walk(root)) {
+            List<Path> regular = paths.filter(Files::isRegularFile)
+                    .sorted(Comparator.comparing(Path::toString))
+                    .toList();
+            for (Path path : regular) {
+                String relative = root.relativize(path).toString().replace('\\', '/');
+                if (SESSION_LOCK.equals(relative)) {
+                    continue;
+                }
+                BrowserBytes.push(BrowserBytes.SINK_SNAPSHOT_FILE, count,
+                        BrowserBytes.entry(relative, Files.readAllBytes(path)));
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * Build 24 world open: writes the chunk files (region, entities, poi) the
+     * page sent straight to the Worker with the world command, so they never
+     * cross the client realm as Base64 JSON. Fails rather than open a world
+     * whose chunks did not arrive. Returns the number of files written.
+     */
+    public static int pullBulk(Path root) throws IOException {
+        if (!BrowserBytes.isAvailable()) {
+            throw new IOException("World chunk transfer is unavailable in this Worker");
+        }
+        int count = BrowserBytes.count(BrowserBytes.pull(BrowserBytes.SOURCE_WORLD_BULK, -1));
+        if (count < 0) {
+            throw new IOException("The page did not send the world's chunk files");
+        }
+        Path safeRoot = root.toAbsolutePath().normalize();
+        Files.createDirectories(safeRoot);
+        try {
+            for (int i = 0; i < count; i++) {
+                byte[] entry = BrowserBytes.pull(BrowserBytes.SOURCE_WORLD_BULK, i);
+                if (entry == null || entry.length < 2) {
+                    throw new IOException("World chunk file " + i + " of " + count + " is missing");
+                }
+                String relative = BrowserBytes.entryPath(entry);
+                if (SESSION_LOCK.equals(relative) || !isBulk(relative)) {
+                    continue;
+                }
+                Path target = safeRoot.resolve(relative).normalize();
+                if (!target.startsWith(safeRoot)) {
+                    throw new IllegalArgumentException("World file escapes its directory: " + relative);
+                }
+                Path parent = target.getParent();
+                if (parent != null) {
+                    Files.createDirectories(parent);
+                }
+                int offset = BrowserBytes.entryDataOffset(entry);
+                try (java.io.OutputStream out = Files.newOutputStream(target)) {
+                    out.write(entry, offset, entry.length - offset);
+                }
+            }
+        } finally {
+            BrowserBytes.pull(BrowserBytes.SOURCE_WORLD_BULK, -2);
+        }
+        return count;
+    }
 }

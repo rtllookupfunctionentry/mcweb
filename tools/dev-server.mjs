@@ -3,17 +3,11 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { dirname, extname, join, normalize } from "node:path";
 import {
-  handleMinecraftGatewayHttp,
-  handleLauncherAccountsUpload,
-  handleMicrosoftBrowserAuth,
-  handleMinecraftSessionImport,
-  handleMinecraftGatewayUpgrade,
-  minecraftGatewayInfo,
-} from "./mc-relay.mjs";
-import {
   runtimeAvailable,
   runtimeManifest as readRuntimeManifest,
 } from "./runtime-manifest.mjs";
+import { gameFileName, planGameFile, writeGameFile } from "./game-file.mjs";
+import { newestBuild, readNotes } from "./patch-notes.mjs";
 import {
   isLoopbackAddress,
   sameOriginRequest,
@@ -34,11 +28,6 @@ const host = process.env.MC_WEB_HOST || "127.0.0.1";
 const canonicalImage = process.env.MCWEB_IMAGE || "minecraft-client";
 if (!/^[a-z0-9.-]+$/i.test(canonicalImage)) {
   throw new Error(`invalid MCWEB_IMAGE ${canonicalImage}`);
-}
-const gatewayInfo = minecraftGatewayInfo();
-const microsoftClientId = String(process.env.MCWEB_MS_CLIENT_ID || "").trim();
-if (microsoftClientId && !/^[0-9a-f-]{36}$/i.test(microsoftClientId)) {
-  throw new Error("MCWEB_MS_CLIENT_ID must be an Entra application client ID");
 }
 
 function loopbackOrigin(request) {
@@ -175,7 +164,8 @@ const types = new Map([
   [".svg", "image/svg+xml"],
   [".webmanifest", "application/manifest+json"],
   [".ogg", "audio/ogg"],
-  [".wasm", "application/wasm"]
+  [".wasm", "application/wasm"],
+  [".zip", "application/zip"]
 ]);
 
 /*
@@ -247,34 +237,14 @@ const server = createServer((request, response) => {
     response.writeHead(200);
     response.end(JSON.stringify({
       version: 1,
-      auth: {
-        mode: gatewayInfo.authMode,
-        required: gatewayInfo.authMode === "online",
-        provider: gatewayInfo.authProvider,
-        interactive: gatewayInfo.interactiveAuth && Boolean(origin),
-        sessionPath: "/mcweb/auth/session",
-        launcherUploadPath: "/mcweb/auth/launcher-accounts",
-        microsoftClientId: gatewayInfo.interactiveAuth && origin ? microsoftClientId || null : null,
-        microsoftRedirectUri: gatewayInfo.interactiveAuth && origin ? `${origin}/auth/callback.html` : null,
-        microsoftCompletePath: gatewayInfo.interactiveAuth && origin ? "/mcweb/auth/microsoft/complete" : null,
-        skinPath: "/mcweb/auth/minecraft/skin",
-      },
+      // No account sign-in: single-player uses a local offline profile chosen
+      // in the page. This server never reads launcher files or tokens.
+      auth: { mode: "offline", required: false, interactive: false },
       // Recomputed per request: the image can be rebuilt while the server runs.
       runtime: { image: canonicalImage, cacheTag: runtimeCacheTag() },
-      gateway: {
-        socketPath: "/mcweb/socket",
-        identityPath: "/mcweb/identity",
-        profileVerificationPath: "/mcweb/verify-profile-property",
-        // Only used when a pack host refuses the browser's direct read.
-        packProxyPath: "/mcweb/pack",
-        allowedTargets: gatewayInfo.allowedTargets,
-        allowAnyTarget: gatewayInfo.allowAnyTarget,
-        explicitlyAllowedPrivateTargets: gatewayInfo.explicitlyAllowedPrivateTargets,
-        targetPolicy: gatewayInfo.targetPolicy,
-        transport: gatewayInfo.workerRelay ? "cloudflare-worker" : "direct-tcp",
-        relayOrigin: gatewayInfo.workerRelayOrigin,
-        relayConfigured: gatewayInfo.workerRelayReady,
-      },
+      // The local server has no Minecraft TCP bridge.
+      gateway: { socketPath: "/mcweb/socket", transport: "none", relayConfigured: false,
+        allowedTargets: [], allowAnyTarget: false },
     }));
     return;
   }
@@ -290,7 +260,7 @@ const server = createServer((request, response) => {
     else response.end(JSON.stringify({
       status: available ? "ok" : "degraded",
       runtime: available ? "available" : "missing",
-      relay: "integrated",
+      relay: "none",
     }));
     return;
   }
@@ -328,6 +298,42 @@ const server = createServer((request, response) => {
     return;
   }
 
+  // Game file export, for installing on a device with no local server. It
+  // carries the player's own build, so only loopback host names may fetch it
+  // (a rebinding host name cannot), and it is never cached.
+  if (pathname === "/mcweb/game-file" && request.method === "GET") {
+    if (!/^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(String(request.headers.host || ""))) {
+      response.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+      response.end(JSON.stringify({ error: "open this page at http://127.0.0.1 to export the game file" }));
+      return;
+    }
+    // Stamped with the newest Minecraft build in patch-notes.json, like the CLI export.
+    let build = null;
+    try { build = newestBuild(readNotes(), "minecraft"); } catch {}
+    let name;
+    try {
+      planGameFile(runtimeRoot(), { audio: false });
+      name = gameFileName(build);
+    } catch (error) {
+      response.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
+      response.end(JSON.stringify({ error: String(error?.message || error) }));
+      return;
+    }
+    response.writeHead(200, {
+      "Content-Type": "application/octet-stream",
+      "Content-Disposition": `attachment; filename="${name}"`,
+      "Cache-Control": "no-store",
+    });
+    const audio = !new URL(request.url, "http://localhost").searchParams.has("no-audio");
+    writeGameFile(runtimeRoot(), response, { audio, build }).catch((error) => {
+      if (!response.destroyed) {
+        console.error(`game file export failed: ${error?.message || error}`);
+        response.destroy(error);
+      }
+    });
+    return;
+  }
+
   if (pathname === "/mcweb/runtime-manifest" && request.method === "GET") {
     const manifest = runtimeManifest();
     if (!manifest) {
@@ -340,56 +346,6 @@ const server = createServer((request, response) => {
     response.end(JSON.stringify(manifest));
     return;
   }
-
-  if (pathname === "/mcweb/auth/launcher-accounts" && request.method === "POST") {
-    // The account document is accepted only by the loopback self-host. It is
-    // never a public upload endpoint, and the relay keeps the parsed token in
-    // memory only after validating it against Minecraft Services.
-    if (!trustedLauncherUploadPeer(request) || !sameOriginRequest(request)) {
-      response.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
-      response.end(JSON.stringify({ authenticated: false, error: "local same-origin launcher uploads only" }));
-      return;
-    }
-    handleLauncherAccountsUpload(request, response).catch(() => {
-      if (!response.headersSent) {
-        response.writeHead(503, { "cache-control": "no-store", "content-type": "application/json" });
-      }
-      response.end(JSON.stringify({ authenticated: false, error: "the launcher account could not be validated" }));
-    });
-    return;
-  }
-
-  if (pathname === "/mcweb/auth/microsoft/complete" && request.method === "POST") {
-    if (!gatewayInfo.interactiveAuth
-        || !trustedLauncherUploadPeer(request) || !sameOriginRequest(request)) {
-      response.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
-      response.end(JSON.stringify({ authenticated: false, error: "local same-origin Microsoft sign-in only" }));
-      return;
-    }
-    handleMicrosoftBrowserAuth(request, response).catch(() => {
-      if (!response.headersSent) {
-        response.writeHead(503, { "cache-control": "no-store", "content-type": "application/json" });
-      }
-      response.end(JSON.stringify({ authenticated: false, error: "Microsoft sign-in could not be completed" }));
-    });
-    return;
-  }
-
-  if (pathname === "/mcweb/auth/minecraft-session" && request.method === "POST") {
-    if (process.env.MCWEB_BROWSER_AUTH_PROXY !== "1"
-        || !trustedLauncherUploadPeer(request) || !sameOriginRequest(request)) {
-      response.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
-      response.end(JSON.stringify({ authenticated: false, error: "trusted production companion only" }));
-      return;
-    }
-    handleMinecraftSessionImport(request, response).catch(() => {
-      if (!response.headersSent) response.writeHead(503, { "content-type": "application/json" });
-      response.end(JSON.stringify({ authenticated: false, error: "Minecraft session import failed" }));
-    });
-    return;
-  }
-
-  if (handleMinecraftGatewayHttp(request, response)) return;
 
   if (pathname === "/mcweb-watchdog") {
     response.setHeader("Access-Control-Allow-Origin", "*");
@@ -433,13 +389,18 @@ const server = createServer((request, response) => {
   const runtimeRequest = pathname.startsWith("/dev/graal/")
     || pathname.startsWith("/graal/")
     || pathname.startsWith("/mcweb-audio/");
+  // Ready-made worlds (worlds/worlds.json and its zips) live outside web/,
+  // as generated files, and are served from there as the staged site does.
+  const worldsRequest = pathname.startsWith("/worlds/");
   const relative = pathname.startsWith("/dev/graal/")
     ? `graal/${pathname.slice("/dev/graal/".length)}`
-    : pathname === "/" ? "index.html" : pathname.slice(1);
+    : worldsRequest ? pathname.slice("/worlds/".length)
+      : pathname === "/" ? "index.html" : pathname.slice(1);
   // Always serve the checked-in launcher shell from `web/`. Generated builds
   // can contain an older copied index.html, but they are only the source of
   // the hash-verified runtime pair under `graal/`.
-  const root = runtimeRequest ? runtimeRoot() : sourceRoot();
+  const root = runtimeRequest ? runtimeRoot()
+    : worldsRequest ? normalize(join(process.cwd(), "worlds")) : sourceRoot();
   const file = normalize(join(root, relative));
 
   if (!file.startsWith(root) || !existsSync(file) || !statSync(file).isFile()) {
@@ -457,31 +418,9 @@ const server = createServer((request, response) => {
   else createReadStream(file).pipe(response);
 });
 
+// No Minecraft TCP bridge: every WebSocket upgrade is refused.
 server.on("upgrade", (request, socket) => {
-  const pathname = new URL(request.url, "http://localhost").pathname;
-  if (pathname !== "/mcweb/socket") {
-    socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
-    return;
-  }
-
-  // A browser gateway is a same-origin capability. The target allowlist below
-  // remains the second boundary, protecting the machine from arbitrary dials.
-  const origin = request.headers.origin;
-  let sameOrigin = false;
-  try {
-    const parsed = new URL(String(origin));
-    sameOrigin = (parsed.protocol === "http:" || parsed.protocol === "https:")
-      && parsed.host === request.headers.host;
-  } catch {
-    // RFC 6455 browser clients always send Origin. Reject raw/opaque callers on
-    // the integrated endpoint; the standalone relay remains available to CLI
-    // diagnostics that intentionally do not have a page origin.
-  }
-  if (!sameOrigin) {
-    socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
-    return;
-  }
-  handleMinecraftGatewayUpgrade(request, socket);
+  socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
 });
 
 server.listen(port, host, () => {
@@ -489,16 +428,6 @@ server.listen(port, host, () => {
   const shownHost = host === "0.0.0.0" ? "127.0.0.1" : host;
   console.log(`Minecraft Web port checkpoint: http://${shownHost}:${listeningPort}`);
   console.log(`canonical image: ${canonicalImage}`);
-  console.log(`authentication mode: ${gatewayInfo.authMode}`);
-  // The WebSocket/TCP compatibility endpoint is deliberately part of this one
-  // app process. Do not advertise a second "relay" service to users.
-  console.log(`Server-side Minecraft TCP bridge: ws://${shownHost}:${listeningPort}/mcweb/socket`);
-    console.log(`allowed targets: ${gatewayInfo.allowedTargets.join(", ")}`);
-    console.log(`Minecraft TCP upstream: ${gatewayInfo.workerRelayOrigin}`);
-    if (!gatewayInfo.workerRelayReady) {
-      console.warn("WARNING: MC_RELAY_WORKER_SECRET is not set; sign-in works but multiplayer is locked");
-    }
-  if (gatewayInfo.allowedTargets.length === 0) {
-    console.warn("WARNING: invalid MC_RELAY_ALLOW; the Minecraft gateway is fail-closed");
-  }
+  console.log("authentication: none (offline single-player profile)");
+  console.log("multiplayer: not available in this build");
 });

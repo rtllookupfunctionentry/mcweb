@@ -1,9 +1,10 @@
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { extname, join, relative } from "node:path";
 import test from "node:test";
 
-const ROOT = new URL("..", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const TEXT_EXTENSIONS = new Set([".html", ".js", ".mjs", ".java", ".gradle", ".md", ".json", ".css", ".svg", ".properties"]);
 
 async function exists(path) {
@@ -16,7 +17,7 @@ async function filesUnder(directory) {
     // Generated local bundles may exist after a developer runs the build. They
     // are ignored and are not part of the source-only audit; otherwise the one
     // official pointer in web/index.html is counted again from build/web-graal.
-    if (["tests", "build", "dist", ".gradle"].includes(entry.name)) continue;
+    if (["tests", "build", "dist", ".gradle", ".gradle-home", ".mcweb-home", ".git", "node_modules", "docs"].includes(entry.name)) continue;
     const path = join(directory, entry.name);
     if (entry.isDirectory()) output.push(...await filesUnder(path));
     else if (TEXT_EXTENSIONS.has(extname(entry.name)) || entry.name === "wasm-as-debugnames") output.push(path);
@@ -25,64 +26,39 @@ async function filesUnder(directory) {
 }
 
 test("the local distribution is the dev launcher, not the old dashboard", async () => {
-  const index = await readFile(join(ROOT, "web/index.html"), "utf8");
-  assert.match(index, /MC-WEB \/ SELF-HOSTED/);
-  assert.match(index, /Verify your Minecraft account/);
-  assert.match(index, /Sign in with Microsoft here, or open your launcher and sign in/);
-  assert.match(index, /For launcher sign-in, return here/);
-  assert.match(index, /Win<\/kbd>\+<kbd>R/);
-  assert.ok(index.includes("%APPDATA%\\.minecraft\\launcher_accounts.json"));
-  assert.match(index, /Go → Go to Folder/);
-  assert.ok(index.includes("~/Library/Application Support/minecraft/launcher_accounts.json"));
-  assert.ok(index.includes("~/Library/Application Support/PrismLauncher/accounts.json"));
-  assert.ok(index.includes("~/.minecraft/launcher_accounts.json"));
-  assert.match(index, /sends the selected file only to this loopback Node process/i);
-  assert.match(index, /PrismLauncher/);
-  assert.match(index, /<input[^>]+type=["']file["']/i);
+  const index = await readFile(join(ROOT, "web/games/minecraft/index.html"), "utf8");
+  assert.match(index, /MC-Web launcher/);
+  assert.match(index, /Choose a player name/);
+  assert.match(index, /<input id="player-name"/);
+  assert.doesNotMatch(index, /launcher_accounts|accounts\.json|Sign in with Microsoft|Verify your Minecraft account/i);
   assert.match(index, /BUILD GAME FOR BROWSER/);
   assert.match(index, /INSTALL IN THIS BROWSER/);
   assert.match(index, /PLAY MINECRAFT/);
   assert.match(index, /BUILD FROM THE TERMINAL/);
   assert.doesNotMatch(index, /view-(?:login|install|play)/);
-  assert.doesNotMatch(index, new RegExp("href=[\\\"']" + "/pr" + "ivacy"));
 });
 
-test("the hybrid dev source wires Microsoft auth through the Cloudflare relay", async () => {
-  const paths = await filesUnder(ROOT);
+test("the page and tools contain no account sign-in, token reading, or third-party relay", async () => {
+  const paths = [...await filesUnder(join(ROOT, "web")), ...await filesUnder(join(ROOT, "tools"))];
   const text = (await Promise.all(paths.map(async (path) => `${relative(ROOT, path)}\n${await readFile(path, "utf8")}`))).join("\n");
-  assert.match(text, /wss:\/\/tcp\.wasm\.click\/mcweb\/socket/);
-  assert.match(text, /MCWEB_MS_CLIENT_ID/);
-  assert.match(text, /microsoft-browser/);
-  const officialDomain = ["minecraft", "wasm", "click"].join(".");
-  assert.equal((text.match(new RegExp(officialDomain, "g")) || []).length, 2,
-    "the production hostname appears only in the official link and the validated relay Origin allowlist");
-  assert.match(text, /Official deployment:/);
-  assert.match(text, /GitHub:\s*<a href="https:\/\/github\.com\/vano04\/mcweb">https:\/\/github\.com\/vano04\/mcweb<\/a>/);
-  const oldBuildLabels = new RegExp("cb" + "10|cb" + "11", "i");
-  const oldPolicy = new RegExp("\\/pr" + "ivacy|Pri" + "vacy", "i");
-  const relayOverride = new RegExp("mcweb_" + "relay", "i");
-  for (const forbidden of [oldBuildLabels, oldPolicy, relayOverride]) {
+  for (const forbidden of [
+    /MCWEB_MS_CLIENT_ID/, /launcher_accounts/, /PrismLauncher[\\/]accounts/, /login\.microsoftonline/,
+    /xboxlive/i, /tcp\.wasm\.click/, /MC_RELAY_WORKER_SECRET/, /\/mcweb\/auth\//,
+  ]) {
     assert.doesNotMatch(text, forbidden, forbidden.toString());
   }
-  assert.doesNotMatch(text, /MC_RELAY_WORKER_SECRET\s*=\s*[A-Za-z0-9_-]{32,}/);
+  assert.match(text, /Based on <a href="https:\/\/github\.com\/vano04\/mcweb">MC-Web<\/a> \(GPL-3\.0\)/);
+  assert.doesNotMatch(text, /Official deployment/);
 });
 
-test("the shared launcher documents the local Node command and unpinned relay boundary", async () => {
+test("the README documents the local build and the offline-only player profile", async () => {
   const readme = await readFile(join(ROOT, "README.md"), "utf8");
   assert.match(readme, /node tools\/build\.mjs/);
   assert.match(readme, /build\/web-graal\/graal\/minecraft-client\.js\.wasm/);
   assert.match(readme, /10 GB of RAM available/);
-  assert.match(readme, /tcp\.wasm\.click/);
-  assert.doesNotMatch(readme, /mc\.belenko\.dev:25565/);
-  assert.match(readme, /default is `\*`/);
-  assert.match(readme, /host:port/i);
-  assert.match(readme, /same-origin/);
-  assert.match(readme, /Win\+R/);
-  assert.ok(readme.includes("%APPDATA%\\.minecraft\\launcher_accounts.json"));
-  assert.ok(readme.includes("~/Library/Application Support/minecraft/launcher_accounts.json"));
-  assert.ok(readme.includes("~/Library/Application Support/PrismLauncher/accounts.json"));
-  assert.ok(readme.includes("~/.minecraft/launcher_accounts.json"));
-  assert.match(readme, /PrismLauncher/);
+  assert.match(readme, /offline/i);
+  assert.match(readme, /no sign-in/i);
+  assert.doesNotMatch(readme, /launcher_accounts|MCWEB_MS_CLIENT_ID|tcp\.wasm\.click/);
 });
 
 test("How to run starts from inspectable source and invokes local wrappers", async () => {

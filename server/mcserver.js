@@ -15,6 +15,7 @@
 // The tunnel address never leaves this side.
 import { accountBlock, authed } from "./auth.js";
 import { unlock } from "./stats.js";
+import { HOSTED_HOST, hostedSocket } from "./hosting.js";
 import { NAME_RE, gameName, json, randomKey, sha256, setting, userById, userByName } from "./util.js";
 
 /** The laptop's public key (uncompressed P-256 point). Its private key is in laptop-server/config.json. */
@@ -75,6 +76,9 @@ export async function mcSocket({ request, env }) {
   if (!env.DB) return plain("The MC-Web server isn't set up.", 503);
   if (!sameOrigin(request)) return plain("Wrong origin.", 403);
   const now = Date.now();
+  // A player-hosted server (hosting.js): the game names it in the address it dials.
+  const hosted = HOSTED_HOST.exec((new URL(request.url).searchParams.get("host") || "").toLowerCase());
+  if (hosted) return hostedSocket({ request, env, code: hosted[1], auth: await authed({ db: env.DB, env, request, now, cookies: [] }) });
   const [url, seen] = await Promise.all([setting(env.DB, URL_KEY), setting(env.DB, SEEN_KEY)]);
   if (!url || !QUICK_TUNNEL.test(url) || now - Number(seen || 0) > OFFLINE_AFTER_MS) {
     return plain("The MC-Web server is offline.", 503);
@@ -268,7 +272,13 @@ export async function mcRegister({ request, env }) {
   if (url === null) {
     await env.DB.prepare("DELETE FROM settings WHERE k IN (?, ?)").bind(URL_KEY, SEEN_KEY).run();
   } else {
-    await env.DB.batch([put(URL_KEY, url), put(SEEN_KEY, String(now))]);
+    // (only what changed: the address when it's new, "seen" when it's 2 minutes old; the
+    // page counts a server as up for 3 minutes. Was 4 row writes a minute, per server)
+    const upsert = "INSERT INTO settings (k, v, updated, by) VALUES (?1, ?2, ?3, NULL) ON CONFLICT (k) DO UPDATE SET v = excluded.v, updated = excluded.updated ";
+    await env.DB.batch([
+      env.DB.prepare(upsert + "WHERE settings.v != excluded.v").bind(URL_KEY, url, now),
+      env.DB.prepare(upsert + "WHERE CAST(settings.v AS INTEGER) < ?4").bind(SEEN_KEY, String(now), now, now - 110_000),
+    ]);
   }
   return json({ ok: true });
 }

@@ -1,0 +1,4944 @@
+diff --git a/Assets/Editor/CreditsBuilder.cs b/Assets/Editor/CreditsBuilder.cs
+deleted file mode 100644
+index 19570ccf..00000000
+--- a/Assets/Editor/CreditsBuilder.cs
++++ /dev/null
+@@ -1,16 +0,0 @@
+-﻿using UnityEditor.Build;
+-using UnityEditor.Build.Reporting;
+-using YARG.Menu.Credits;
+-
+-namespace Editor
+-{
+-    public class CreditsBuilder : IPreprocessBuildWithReport
+-    {
+-        public int callbackOrder => 0;
+-
+-        public void OnPreprocessBuild(BuildReport report)
+-        {
+-            CreditsMenu.DownloadCredits();
+-        }
+-    }
+-}
+\ No newline at end of file
+diff --git a/Assets/Editor/CreditsBuilder.cs.meta b/Assets/Editor/CreditsBuilder.cs.meta
+deleted file mode 100644
+index fa72d06b..00000000
+--- a/Assets/Editor/CreditsBuilder.cs.meta
++++ /dev/null
+@@ -1,3 +0,0 @@
+-﻿fileFormatVersion: 2
+-guid: d9d9b18890a04cce8ab423499fc76b67
+-timeCreated: 1704663496
+\ No newline at end of file
+diff --git a/Assets/Editor/SourceIconsBuilder.cs b/Assets/Editor/SourceIconsBuilder.cs
+deleted file mode 100644
+index a27be01b..00000000
+--- a/Assets/Editor/SourceIconsBuilder.cs
++++ /dev/null
+@@ -1,74 +0,0 @@
+-using System;
+-using System.IO;
+-using System.IO.Compression;
+-using System.Net;
+-using UnityEditor.Build;
+-using UnityEditor.Build.Reporting;
+-using UnityEngine;
+-using YARG.Song;
+-
+-namespace Editor
+-{
+-    public class SourceIconsBuilder : IPreprocessBuildWithReport
+-    {
+-        public int callbackOrder => 0;
+-
+-        public void OnPreprocessBuild(BuildReport report)
+-        {
+-            var sourcesFolder = Path.Combine(Application.streamingAssetsPath, "sources");
+-
+-            // Otherwise, update!
+-            try
+-            {
+-                // Delete version.txt
+-                var txt = Path.Combine(sourcesFolder, "version.txt");
+-                if (File.Exists(txt))
+-                {
+-                    File.Delete(txt);
+-                }
+-
+-                // Download
+-                string zipPath = Path.Combine(sourcesFolder, "update.zip");
+-                using (var client = new WebClient())
+-                {
+-                    client.DownloadFile(SongSources.SOURCE_ZIP_URL, zipPath);
+-                }
+-
+-                // Delete the old folder
+-                var repoDir = Path.Combine(sourcesFolder, SongSources.SOURCE_REPO_FOLDER);
+-                if (Directory.Exists(repoDir))
+-                {
+-                    Directory.Delete(repoDir, true);
+-                }
+-
+-                // Extract the base and extras folder
+-                ZipFile.ExtractToDirectory(zipPath, sourcesFolder);
+-
+-                // Delete the random folders
+-                foreach (var folder in Directory.GetDirectories(repoDir))
+-                {
+-                    if (string.Equals(Path.GetFileName(folder), "base", StringComparison.OrdinalIgnoreCase))
+-                    {
+-                        continue;
+-                    }
+-
+-                    Directory.Delete(folder, true);
+-                }
+-
+-                // Delete the random files
+-                foreach (var file in Directory.EnumerateFiles(repoDir))
+-                {
+-                    File.Delete(file);
+-                }
+-
+-                // Delete the zip
+-                File.Delete(zipPath);
+-            }
+-            catch (Exception e)
+-            {
+-                Debug.LogError("Failed to download newest song source version.");
+-                Debug.LogException(e);
+-            }
+-        }
+-    }
+-}
+\ No newline at end of file
+diff --git a/Assets/Editor/SourceIconsBuilder.cs.meta b/Assets/Editor/SourceIconsBuilder.cs.meta
+deleted file mode 100644
+index 8f743c54..00000000
+--- a/Assets/Editor/SourceIconsBuilder.cs.meta
++++ /dev/null
+@@ -1,11 +0,0 @@
+-fileFormatVersion: 2
+-guid: 14d1d3bad2881ab4781828aa29155064
+-MonoImporter:
+-  externalObjects: {}
+-  serializedVersion: 2
+-  defaultReferences: []
+-  executionOrder: 0
+-  icon: {instanceID: 0}
+-  userData: 
+-  assetBundleName: 
+-  assetBundleVariant: 
+diff --git a/Assets/Editor/StartScene.cs b/Assets/Editor/StartScene.cs
+deleted file mode 100644
+index 4a3526e4..00000000
+--- a/Assets/Editor/StartScene.cs
++++ /dev/null
+@@ -1,15 +0,0 @@
+-﻿using UnityEditor;
+-using UnityEditor.SceneManagement;
+-
+-namespace Editor
+-{
+-    [InitializeOnLoad]
+-    public class StartScene
+-    {
+-        static StartScene()
+-        {
+-            EditorSceneManager.playModeStartScene =
+-                AssetDatabase.LoadAssetAtPath<SceneAsset>(EditorBuildSettings.scenes[0].path);
+-        }
+-    }
+-}
+\ No newline at end of file
+diff --git a/Assets/Editor/StartScene.cs.meta b/Assets/Editor/StartScene.cs.meta
+deleted file mode 100644
+index 9d66ee79..00000000
+--- a/Assets/Editor/StartScene.cs.meta
++++ /dev/null
+@@ -1,11 +0,0 @@
+-fileFormatVersion: 2
+-guid: 519378e9021debb47840d34766ca9643
+-MonoImporter:
+-  externalObjects: {}
+-  serializedVersion: 2
+-  defaultReferences: []
+-  executionOrder: 0
+-  icon: {instanceID: 0}
+-  userData: 
+-  assetBundleName: 
+-  assetBundleVariant: 
+diff --git a/Assets/Editor/WebBuild.cs b/Assets/Editor/WebBuild.cs
+new file mode 100644
+index 00000000..c12c5e67
+--- /dev/null
++++ b/Assets/Editor/WebBuild.cs
+@@ -0,0 +1,57 @@
++using System;
++using System.Linq;
++using UnityEditor;
++using UnityEditor.AddressableAssets.Settings;
++using UnityEditor.Build;
++using UnityEditor.Build.Reporting;
++using UnityEngine;
++using UnityEngine.Rendering;
++
++/// <summary>Batch-mode WebGL build: -executeMethod WebBuild.Build -webOut &lt;folder&gt;</summary>
++public static class WebBuild
++{
++    public static void Build()
++    {
++        var args = Environment.GetCommandLineArgs();
++        int at = Array.IndexOf(args, "-webOut");
++        string output = at >= 0 ? args[at + 1] : "../build";
++
++        var web = NamedBuildTarget.WebGL;
++        PlayerSettings.SetScriptingBackend(web, ScriptingImplementation.IL2CPP);
++        PlayerSettings.SetIl2CppCompilerConfiguration(web, Il2CppCompilerConfiguration.Release);
++        PlayerSettings.SetIl2CppCodeGeneration(web, Il2CppCodeGeneration.OptimizeSize);
++        PlayerSettings.SetManagedStrippingLevel(web, ManagedStrippingLevel.Minimal);
++        PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.WebGL, false);
++        PlayerSettings.SetGraphicsAPIs(BuildTarget.WebGL, new[] { GraphicsDeviceType.OpenGLES3 });
++        // The site gzips the whole game file and keeps the unpacked files itself.
++        PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Disabled;
++        PlayerSettings.WebGL.dataCaching = false;
++        PlayerSettings.WebGL.threadsSupport = false;
++        PlayerSettings.WebGL.exceptionSupport = WebGLExceptionSupport.FullWithoutStacktrace;
++        PlayerSettings.WebGL.initialMemorySize = 128;
++        PlayerSettings.WebGL.maximumMemorySize = 2048;
++        PlayerSettings.WebGL.memoryGrowthMode = WebGLMemoryGrowthMode.Geometric;
++        PlayerSettings.WebGL.template = "APPLICATION:Minimal";
++        PlayerSettings.runInBackground = true;
++
++        // Chromebooks: half-size textures where an asset has no WebGL override.
++        EditorUserBuildSettings.webGLBuildSubtarget = WebGLTextureSubtarget.DXT;
++
++        AddressableAssetSettings.BuildPlayerContent(out var content);
++        if (!string.IsNullOrEmpty(content.Error))
++        {
++            throw new Exception("Addressables: " + content.Error);
++        }
++
++        var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
++        {
++            scenes = EditorBuildSettings.scenes.Where(s => s.enabled).Select(s => s.path).ToArray(),
++            locationPathName = output,
++            target = BuildTarget.WebGL,
++            options = BuildOptions.None,
++        });
++
++        Debug.Log($"WebBuild: {report.summary.result}, {report.summary.totalErrors} errors, {report.summary.totalSize} bytes");
++        EditorApplication.Exit(report.summary.result == BuildResult.Succeeded ? 0 : 1);
++    }
++}
+diff --git a/Assets/Plugins/WebGL/sqlite_stub.c b/Assets/Plugins/WebGL/sqlite_stub.c
+new file mode 100644
+index 00000000..4679a59a
+--- /dev/null
++++ b/Assets/Plugins/WebGL/sqlite_stub.c
+@@ -0,0 +1,2 @@
++/* sqlite-net declares this Windows-only call; the wasm link needs a symbol for it. */
++int sqlite3_win32_set_directory(unsigned long type, void* value) { (void)type; (void)value; return 0; }
+diff --git a/Assets/Plugins/WebGL/sqlite_stub.c.meta b/Assets/Plugins/WebGL/sqlite_stub.c.meta
+new file mode 100644
+index 00000000..bcb70aca
+--- /dev/null
++++ b/Assets/Plugins/WebGL/sqlite_stub.c.meta
+@@ -0,0 +1,2 @@
++fileFormatVersion: 2
++guid: f3d5c337b6667e446807102ffb376be7
+\ No newline at end of file
+diff --git a/Assets/Plugins/WebGL/yargaudio.jslib.meta b/Assets/Plugins/WebGL/yargaudio.jslib.meta
+new file mode 100644
+index 00000000..cad84e8e
+--- /dev/null
++++ b/Assets/Plugins/WebGL/yargaudio.jslib.meta
+@@ -0,0 +1,2 @@
++fileFormatVersion: 2
++guid: 527b1b03b57e72c449ac9a53d8a51b6c
+\ No newline at end of file
+diff --git a/Assets/Plugins/WebGL/yargfs.jslib b/Assets/Plugins/WebGL/yargfs.jslib
+new file mode 100644
+index 00000000..2dcc6434
+--- /dev/null
++++ b/Assets/Plugins/WebGL/yargfs.jslib
+@@ -0,0 +1,12 @@
++// Gives the page around the game the game's file system (so it can make song files that load
++// from the browser's storage only when the game reads them: play/songs.js), and lets the
++// game release what those reads kept.
++mergeInto(LibraryManager.library, {
++  $YF__deps: ['$FS'],
++  $YF__postset: 'Module["YARG_FS"] = FS;',
++  $YF: {},
++  YargLazyPurge__deps: ['$YF'],
++  YargLazyPurge: function () {
++    if (window.yargLazy) window.yargLazy.purge();
++  }
++});
+diff --git a/Assets/Plugins/WebGL/yargmidi.jslib b/Assets/Plugins/WebGL/yargmidi.jslib
+new file mode 100644
+index 00000000..7c23e749
+--- /dev/null
++++ b/Assets/Plugins/WebGL/yargmidi.jslib
+@@ -0,0 +1,17 @@
++// The player's MIDI keyboard, as the page collects it (play/midi.js).
++mergeInto(LibraryManager.library, {
++  YM_Connected: function () {
++    return window.yargMidi && window.yargMidi.connected ? 1 : 0;
++  },
++  // The next message as kind << 16 | data1 << 8 | data2, or -1 when there are none.
++  YM_Next: function () {
++    var m = window.yargMidi && window.yargMidi.queue.shift();
++    if (!m) return -1;
++    window.yargMidiAge = Math.max(0, performance.now() - m.at);
++    return m.message;
++  },
++  // How long ago, in milliseconds, the message from YM_Next arrived.
++  YM_Age: function () {
++    return window.yargMidiAge || 0;
++  }
++});
+diff --git a/Assets/Plugins/WebGL/yargquit.jslib b/Assets/Plugins/WebGL/yargquit.jslib
+new file mode 100644
+index 00000000..a1be4e39
+--- /dev/null
++++ b/Assets/Plugins/WebGL/yargquit.jslib
+@@ -0,0 +1,6 @@
++// The game's Exit button: the page around the game closes it (play/main.js).
++mergeInto(LibraryManager.library, {
++  YargPageQuit: function () {
++    if (window.yargQuit) window.yargQuit();
++  }
++});
+diff --git a/Assets/Script/Audio/Web/WebAudio.cs.meta b/Assets/Script/Audio/Web/WebAudio.cs.meta
+new file mode 100644
+index 00000000..5428de25
+--- /dev/null
++++ b/Assets/Script/Audio/Web/WebAudio.cs.meta
+@@ -0,0 +1,2 @@
++fileFormatVersion: 2
++guid: ad4fa8389357ba84f99a0a2e7a905929
+\ No newline at end of file
+diff --git a/Assets/Script/Audio/Web/WebAudioManager.cs.meta b/Assets/Script/Audio/Web/WebAudioManager.cs.meta
+new file mode 100644
+index 00000000..23ac5f8c
+--- /dev/null
++++ b/Assets/Script/Audio/Web/WebAudioManager.cs.meta
+@@ -0,0 +1,2 @@
++fileFormatVersion: 2
++guid: 05310221157deed478e51366c516f599
+\ No newline at end of file
+diff --git a/Assets/Script/Audio/Web/WebDefaults.cs b/Assets/Script/Audio/Web/WebDefaults.cs
+new file mode 100644
+index 00000000..8e92ec0e
+--- /dev/null
++++ b/Assets/Script/Audio/Web/WebDefaults.cs
+@@ -0,0 +1,67 @@
++using Cysharp.Threading.Tasks;
++using UnityEngine;
++using UnityEngine.InputSystem;
++using YARG.Core;
++using YARG.Core.Game;
++using YARG.Core.Logging;
++using YARG.Input;
++using YARG.Input.Bindings;
++using YARG.Player;
++
++namespace YARG.Web
++{
++    /// <summary>
++    /// What a computer keyboard player gets once in this browser: D F J K L as
++    /// frets (beside 1 to 5) and the All Taps modifier. Each profile gets them
++    /// one time, so anything the player changes afterwards stays changed.
++    /// </summary>
++    internal static class WebDefaults
++    {
++        private const string DONE = "web-keyboard-defaults-1-";
++
++        public static void Watch(YargPlayer player)
++        {
++#if UNITY_WEBGL && !UNITY_EDITOR
++            player.Bindings.DeviceAdded += device => Apply(player, device).Forget();
++            foreach (var device in player.Bindings.InputDevices)
++            {
++                Apply(player, device).Forget();
++            }
++#endif
++        }
++
++        private static async UniTaskVoid Apply(YargPlayer player, InputDevice device)
++        {
++            if (device is not Keyboard keyboard) return;
++
++            // The game gives a new device its usual keys only if it has none yet,
++            // so let that happen first
++            await UniTask.NextFrame();
++
++            string flag = DONE + player.Profile.Id;
++            if (PlayerPrefs.GetInt(flag, 0) != 0 || !player.Bindings.ContainsDevice(keyboard) ||
++                !player.Bindings.ContainsBindingsForDevice(keyboard))
++            {
++                return;
++            }
++
++            try
++            {
++                player.Bindings[GameMode.FiveFretGuitar].AddHomeRowFrets(keyboard);
++                if (player.Profile.GameMode == GameMode.FiveFretGuitar)
++                {
++                    player.Profile.AddSingleModifier(Modifier.AllTaps);
++                }
++
++                PlayerPrefs.SetInt(flag, 1);
++                PlayerPrefs.Save();
++                BindingsContainer.SaveBindings();
++                PlayerContainer.SaveProfiles();
++            }
++            catch (System.Exception e)
++            {
++                YargLogger.LogException(e, "Failed to set up the keyboard defaults");
++            }
++        }
++    }
++}
+diff --git a/Assets/Script/Audio/Web/WebFiles.cs b/Assets/Script/Audio/Web/WebFiles.cs
+new file mode 100644
+index 00000000..3b9d5438
+--- /dev/null
++++ b/Assets/Script/Audio/Web/WebFiles.cs
+@@ -0,0 +1,22 @@
++using System.Runtime.InteropServices;
++
++namespace YARG.Web
++{
++    /// <summary>
++    /// The player's song files are not copied into the game's memory when it starts:
++    /// the page makes each one read from the browser's storage the first time the game
++    /// opens it. After a scan has read them all, this lets go of what it kept.
++    /// </summary>
++    internal static class WebFiles
++    {
++        [DllImport("__Internal")]
++        private static extern void YargLazyPurge();
++
++        public static void Purge()
++        {
++#if UNITY_WEBGL && !UNITY_EDITOR
++            YargLazyPurge();
++#endif
++        }
++    }
++}
+diff --git a/Assets/Script/Audio/Web/WebMidi.cs b/Assets/Script/Audio/Web/WebMidi.cs
+new file mode 100644
+index 00000000..7577b8cf
+--- /dev/null
++++ b/Assets/Script/Audio/Web/WebMidi.cs
+@@ -0,0 +1,129 @@
++using System.Runtime.InteropServices;
++using PlasticBand.Devices;
++using UnityEngine;
++using UnityEngine.InputSystem;
++using UnityEngine.InputSystem.LowLevel;
++using YARG.Input;
++
++namespace YARG.Web
++{
++    /// <summary>
++    /// A MIDI keyboard in the browser, shown to the game as a Pro Keys keyboard so
++    /// its normal Pro Keys bindings apply. The 25 keys are MIDI notes 48 (C3) to
++    /// 72 (C5); notes outside that move by whole octaves into it, so any size of
++    /// keyboard works. The sustain pedal is Star Power.
++    /// </summary>
++    internal static class WebMidi
++    {
++        private const int LOWEST = 48;
++        private const int HIGHEST = LOWEST + ProKeyboard.KeyCount - 1;
++        private const int SUSTAIN = 64;
++        private const int MOD_WHEEL = 1;
++
++        [DllImport("__Internal")]
++        private static extern int YM_Connected();
++        [DllImport("__Internal")]
++        private static extern int YM_Next();
++        [DllImport("__Internal")]
++        private static extern double YM_Age();
++
++        private static ProKeyboard _device;
++        // Which physical notes are down: two can land on the same in-game key.
++        private static readonly bool[] _notes = new bool[128];
++        private static bool _pedal;
++        private static float _wheel;
++        private static double _lastTime;
++
++        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
++        private static void Start()
++        {
++#if UNITY_WEBGL && !UNITY_EDITOR
++            InputSystem.onBeforeUpdate += Poll;
++#endif
++        }
++
++        private static void Poll()
++        {
++            // Wait until the game listens for devices
++            if (!GlobalVariables.Ready) return;
++
++            bool connected = YM_Connected() != 0;
++            if (!connected)
++            {
++                if (_device != null)
++                {
++                    InputSystem.RemoveDevice(_device);
++                    _device = null;
++                    System.Array.Clear(_notes, 0, _notes.Length);
++                    _pedal = false;
++                    _wheel = 0;
++                }
++                return;
++            }
++
++            _device ??= InputSystem.AddDevice<ProKeyboard>("MIDI Keyboard");
++
++            // One event per message, so a quick tap isn't lost between two frames
++            for (int message = YM_Next(); message >= 0; message = YM_Next())
++            {
++                int kind = message >> 16;
++                int first = (message >> 8) & 0x7f;
++                int second = message & 0x7f;
++
++                if (kind == 0x90 || kind == 0x80)
++                {
++                    _notes[first] = kind == 0x90 && second > 0;
++                }
++                else if (first == SUSTAIN)
++                {
++                    _pedal = second >= 64;
++                }
++                else if (first == MOD_WHEEL)
++                {
++                    _wheel = second / 127f;
++                }
++                else
++                {
++                    continue;
++                }
++
++                Send(YM_Age() / 1000.0);
++            }
++        }
++
++        private static int KeyFor(int note)
++        {
++            while (note < LOWEST) note += 12;
++            while (note > HIGHEST) note -= 12;
++            return note - LOWEST;
++        }
++
++        // The whole keyboard's state, so an event never undoes one still waiting
++        private static void Send(double age)
++        {
++            int mask = 0;
++            for (int note = 0; note < _notes.Length; note++)
++            {
++                if (_notes[note]) mask |= 1 << KeyFor(note);
++            }
++
++            using (StateEvent.From(_device, out var eventPtr))
++            {
++                for (int i = 0; i < ProKeyboard.KeyCount; i++)
++                {
++                    _device.GetKey(i).WriteValueIntoEvent((mask & (1 << i)) != 0 ? 1f : 0f, eventPtr);
++                }
++                _device.digitalPedal.WriteValueIntoEvent(_pedal ? 1f : 0f, eventPtr);
++                _device.analogPedal.WriteValueIntoEvent(_wheel, eventPtr);
++
++                // Stamped on the input system's own clock with when the note arrived, but never
++                // before the last update or an earlier note: the game's time only goes forward
++                double now = InputState.currentTime;
++                double time = System.Math.Max(now - age, System.Math.Max(InputManager.InputUpdateTime, _lastTime));
++                _lastTime = System.Math.Min(time, now);
++                eventPtr.time = _lastTime;
++                InputSystem.QueueEvent(eventPtr);
++            }
++        }
++    }
++}
+diff --git a/Assets/Script/Audio/Web/WebPage.cs b/Assets/Script/Audio/Web/WebPage.cs
+new file mode 100644
+index 00000000..a6396f6e
+--- /dev/null
++++ b/Assets/Script/Audio/Web/WebPage.cs
+@@ -0,0 +1,36 @@
++using System.Collections;
++using UnityEngine;
++using YARG.Settings;
++
++namespace YARG.Web
++{
++    /// <summary>
++    /// A browser tab closes without the game quitting, so the settings are saved
++    /// every few seconds while a menu is up.
++    /// </summary>
++    internal sealed class WebPage : MonoBehaviour
++    {
++        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
++        private static void Create()
++        {
++#if UNITY_WEBGL && !UNITY_EDITOR
++            var obj = new GameObject("YargWeb");
++            DontDestroyOnLoad(obj);
++            obj.AddComponent<WebPage>();
++#endif
++        }
++
++        private IEnumerator Start()
++        {
++            var wait = new WaitForSecondsRealtime(5f);
++            while (true)
++            {
++                yield return wait;
++                if (GlobalVariables.Ready && GlobalVariables.Instance.CurrentScene == SceneIndex.Menu)
++                {
++                    SettingsManager.SaveSettings();
++                }
++            }
++        }
++    }
++}
+diff --git a/Assets/Script/Audio/Web/WebPage.cs.meta b/Assets/Script/Audio/Web/WebPage.cs.meta
+new file mode 100644
+index 00000000..c53fc98f
+--- /dev/null
++++ b/Assets/Script/Audio/Web/WebPage.cs.meta
+@@ -0,0 +1,2 @@
++fileFormatVersion: 2
++guid: 9b1b8068b9e890849a887e28abc210ba
+\ No newline at end of file
+diff --git a/Assets/Script/Audio/Web/WebStemMixer.cs.meta b/Assets/Script/Audio/Web/WebStemMixer.cs.meta
+new file mode 100644
+index 00000000..f134cf9d
+--- /dev/null
++++ b/Assets/Script/Audio/Web/WebStemMixer.cs.meta
+@@ -0,0 +1,2 @@
++fileFormatVersion: 2
++guid: 83e69f84cc6ab7344b92e705cc57284a
+\ No newline at end of file
+diff --git a/Assets/Script/Gameplay/BackgroundManager.cs b/Assets/Script/Gameplay/BackgroundManager.cs
+index 2e32be98..e961d159 100644
+--- a/Assets/Script/Gameplay/BackgroundManager.cs
++++ b/Assets/Script/Gameplay/BackgroundManager.cs
+@@ -5,7 +5,6 @@ using System.IO;
+ using Cinemachine;
+ using Cysharp.Threading.Tasks;
+ using Newtonsoft.Json;
+-using UniHumanoid;
+ using UnityEngine;
+ using UnityEngine.Animations;
+ using UnityEngine.UI;
+@@ -180,6 +179,13 @@ namespace YARG.Gameplay
+                 return;
+             }
+ 
++#if UNITY_WEBGL
++            if (result.Type != BackgroundType.Image)
++            {
++                return;
++            }
++#endif
++
+             var colorDim = _backgroundDimmer.color.WithAlpha(1 - SettingsManager.Settings.SongBackgroundOpacity.Value);
+ 
+             _backgroundDimmer.color = colorDim;
+@@ -670,12 +676,6 @@ namespace YARG.Gameplay
+         {
+             Transform hips = null;
+             Transform head = null;
+-            var humanoid = newObject.GetComponent<Humanoid>();
+-            if (humanoid != null)
+-            {
+-                hips = humanoid.Hips;
+-                head = humanoid.Head;
+-            }
+ 
+             // Find references to oldObject.transform anywhere in venueRoot..for now we'll just deal with Cinemachine and Lights having lookat/follow properties
+             var lookAts = venueRoot.GetComponentsInChildren<LookAtConstraint>(true);
+diff --git a/Assets/Script/Gameplay/GameManager.Loading.cs b/Assets/Script/Gameplay/GameManager.Loading.cs
+index 55c9d0ec..3d5ca0c3 100644
+--- a/Assets/Script/Gameplay/GameManager.Loading.cs
++++ b/Assets/Script/Gameplay/GameManager.Loading.cs
+@@ -112,6 +112,11 @@ namespace YARG.Gameplay
+             // Disable until everything's loaded
+             enabled = false;
+ 
++            // The prefabs and materials load in the background after the menu: a song needs them
++            context.SetLoadingText("Loading...");
++            await WebAssets.WaitForAll();
++            await YARG.Themes.ThemeManager.Instance.Ready;
++
+             ApplySampleNormalization();
+ 
+             YargLogger.LogFormatInfo("Loading song {0} - {1}", Song.Name, Song.Artist);
+@@ -162,9 +167,11 @@ namespace YARG.Gameplay
+                 }
+             }
+ 
+-            context.Queue(UniTask.RunOnThreadPool(LoadChart), "Loading chart...");
+-            context.Queue(UniTask.RunOnThreadPool(LoadAudio), "Loading audio...");
++            context.Queue(YARG.WebTasks.Run(LoadChart), "Loading chart...");
++            context.Queue(YARG.WebTasks.Run(LoadAudio), "Loading audio...");
+             await context.Wait();
++            context.SetLoadingText("Decoding audio...");
++            await YARG.Audio.Web.WebAudio.WaitForDecodes();
+ 
+             if (_loadState == LoadFailureState.Rescan)
+             {
+diff --git a/Assets/Script/Gameplay/HUD/Dragging/DraggableHudManager.cs b/Assets/Script/Gameplay/HUD/Dragging/DraggableHudManager.cs
+index faa43dd9..186c3544 100644
+--- a/Assets/Script/Gameplay/HUD/Dragging/DraggableHudManager.cs
++++ b/Assets/Script/Gameplay/HUD/Dragging/DraggableHudManager.cs
+@@ -60,7 +60,7 @@ namespace YARG.Gameplay.HUD
+ 
+         public void RemoveDraggableElement(DraggableHudElement elem)
+         {
+-            _draggableElements.Remove(elem);
++            _draggableElements?.Remove(elem);
+         }
+ 
+         public void SetEditHUD(bool on)
+diff --git a/Assets/Script/Gameplay/HUD/FailMeter.cs b/Assets/Script/Gameplay/HUD/FailMeter.cs
+index 915865dd..f0fd9572 100644
+--- a/Assets/Script/Gameplay/HUD/FailMeter.cs
++++ b/Assets/Script/Gameplay/HUD/FailMeter.cs
+@@ -137,7 +137,7 @@ namespace YARG.Gameplay.HUD
+                 var handleImage = _playerSliders[i].handleRect.GetComponentInChildren<Image>();
+                 var spriteName = _players[i].GetInstrumentSprite();
+ 
+-                var sprite = Addressables.LoadAssetAsync<Sprite>(spriteName).WaitForCompletion();
++                var sprite = YARG.WebAssets.Load<Sprite>(spriteName);
+                 handleImage.sprite = sprite;
+                 handleImage.color = _players[i].GetHarmonyColor();
+ 
+diff --git a/Assets/Script/Gameplay/HUD/PlayerNameDisplay.cs b/Assets/Script/Gameplay/HUD/PlayerNameDisplay.cs
+index 21e606ae..2ba7f5b1 100644
+--- a/Assets/Script/Gameplay/HUD/PlayerNameDisplay.cs
++++ b/Assets/Script/Gameplay/HUD/PlayerNameDisplay.cs
+@@ -45,9 +45,7 @@ namespace YARG.Gameplay.HUD
+             _playerName.text = profile.Name;
+ 
+             var spriteName = player.GetInstrumentSprite();
+-            _instrumentIcon.sprite = Addressables
+-                .LoadAssetAsync<Sprite>(spriteName)
+-                .WaitForCompletion();
++            _instrumentIcon.sprite = YARG.WebAssets.Load<Sprite>(spriteName);
+ 
+             StartCoroutine(FadeoutCoroutine());
+         }
+@@ -60,7 +58,7 @@ namespace YARG.Gameplay.HUD
+             }
+ 
+             var textureNeedle = $"VocalNeedleTexture/{needleId}";
+-            _needleIcon.texture = Addressables.LoadAssetAsync<Texture2D>(textureNeedle).WaitForCompletion();
++            _needleIcon.texture = YARG.WebAssets.Load<Texture2D>(textureNeedle);
+             _instrumentIcon.color = player.GetHarmonyColor();
+             ShowPlayer(player);
+         }
+diff --git a/Assets/Script/Gameplay/Player/VocalsPlayer.cs b/Assets/Script/Gameplay/Player/VocalsPlayer.cs
+index 21520b29..8c8d468a 100644
+--- a/Assets/Script/Gameplay/Player/VocalsPlayer.cs
++++ b/Assets/Script/Gameplay/Player/VocalsPlayer.cs
+@@ -81,7 +81,7 @@ namespace YARG.Gameplay.Player
+             // Needle materials have names starting from 1.
+             var needleIndex = (vocalIndex % NEEDLES_COUNT) + 1;
+             var materialPath = $"VocalNeedle/{needleIndex}";
+-            _needleRenderer.material = Addressables.LoadAssetAsync<Material>(materialPath).WaitForCompletion();
++            _needleRenderer.material = YARG.WebAssets.Load<Material>(materialPath);
+ 
+             // Get the notes from the specific harmony or solo part
+ 
+diff --git a/Assets/Script/Gameplay/TextureManager.cs b/Assets/Script/Gameplay/TextureManager.cs
+index fd18b6fc..61c154f6 100644
+--- a/Assets/Script/Gameplay/TextureManager.cs
++++ b/Assets/Script/Gameplay/TextureManager.cs
+@@ -227,7 +227,7 @@ namespace YARG.Gameplay
+ 
+                 _pixelData = _soundTexture.GetPixelData<Byte>(0);
+                 _updateTask =
+-                    UniTask.RunOnThreadPool(static state => ((TextureManager) state).UpdateFFT_Threaded(), this);
++                    YARG.WebTasks.Run(static state => ((TextureManager) state).UpdateFFT_Threaded(), this);
+             }
+         }
+ 
+diff --git a/Assets/Script/Helpers/Extensions/ImageExtensions.cs b/Assets/Script/Helpers/Extensions/ImageExtensions.cs
+index 0b7dda98..521d3912 100644
+--- a/Assets/Script/Helpers/Extensions/ImageExtensions.cs
++++ b/Assets/Script/Helpers/Extensions/ImageExtensions.cs
+@@ -114,7 +114,7 @@ namespace YARG.Helpers.Extensions
+             state.RequestId++;
+             state.SongEntry = songEntry;
+             var requestId = state.RequestId;
+-            using var image = await UniTask.RunOnThreadPool(songEntry.LoadAlbumData);
++            using var image = await YARG.WebTasks.Run(songEntry.LoadAlbumData);
+             // Everything that happens after this conditional should only happen *once*
+             // There's no reason to create and destroy texture objects if they're just gonna be overriden
+             if (!_currentByImage.TryGetValue(instanceId, out state) || state.RequestId != requestId || state.SongEntry != songEntry)
+diff --git a/Assets/Script/Helpers/FileExplorerHelper.cs b/Assets/Script/Helpers/FileExplorerHelper.cs
+index 7839ac3d..0a2c91d3 100644
+--- a/Assets/Script/Helpers/FileExplorerHelper.cs
++++ b/Assets/Script/Helpers/FileExplorerHelper.cs
+@@ -1,5 +1,6 @@
+ ﻿using System;
+ using SimpleFileBrowser;
++using YARG.Menu.Persistent;
+ using YARG.Core.Logging;
+ 
+ using System.Diagnostics;
+diff --git a/Assets/Script/Helpers/PathHelper.cs b/Assets/Script/Helpers/PathHelper.cs
+index f707a1fc..641d6dd0 100644
+--- a/Assets/Script/Helpers/PathHelper.cs
++++ b/Assets/Script/Helpers/PathHelper.cs
+@@ -119,7 +119,12 @@ namespace YARG.Helpers
+             // Get other paths that are only allowed on the main thread
+             ApplicationDataPath = SanitizePath(Application.dataPath);
+             ExecutablePath = Directory.GetParent(ApplicationDataPath)?.FullName;
++            #if UNITY_WEBGL && !UNITY_EDITOR
++            // The page unpacks these into the memory file system before the game starts
++            StreamingAssetsPath = "/streamingAssets";
++#else
+             StreamingAssetsPath = SanitizePath(Application.streamingAssetsPath);
++#endif
+ 
+             // Get song scanning paths
+             SongCachePath = Path.Combine(PersistentDataPath, "songcache.bin");
+diff --git a/Assets/Script/Helpers/WebAssets.cs b/Assets/Script/Helpers/WebAssets.cs
+new file mode 100644
+index 00000000..36f9e8b3
+--- /dev/null
++++ b/Assets/Script/Helpers/WebAssets.cs
+@@ -0,0 +1,127 @@
++using System;
++using System.Collections.Generic;
++using System.Diagnostics;
++using Cysharp.Threading.Tasks;
++using UnityEngine;
++using UnityEngine.AddressableAssets;
++using YARG.Core.Logging;
++
++namespace YARG
++{
++    /// <summary>
++    /// The browser cannot wait for an Addressable on the spot, so they are loaded ahead
++    /// and the game reads them from here. Pictures (all the menus need) come first, so
++    /// the menu opens at once; prefabs and materials follow in the background, and
++    /// whatever needs them (a song, the settings) waits for them with <see cref="WaitForAll"/>.
++    /// </summary>
++    public static class WebAssets
++    {
++        private static readonly Dictionary<(string, Type), UnityEngine.Object> _assets = new();
++        private static readonly List<string> _prefabs = new();
++        private static readonly List<string> _materials = new();
++        private static UniTask _rest;
++        private static bool _restStarted;
++
++        public static bool AllLoaded { get; private set; }
++
++        public static T Load<T>(string key) where T : UnityEngine.Object
++        {
++            if (_assets.TryGetValue((key, typeof(T)), out var asset))
++            {
++                return (T) asset;
++            }
++
++            YargLogger.LogFormatError("Asset `{0}` was not preloaded!", key);
++            return null;
++        }
++
++        /// <summary>The pictures. Finds every asset and loads the sprites and textures.</summary>
++        public static async UniTask Preload()
++        {
++            var timer = Stopwatch.StartNew();
++            await Addressables.InitializeAsync().ToUniTask();
++
++            var pending = new List<UniTask>();
++            foreach (var locatorEntry in Addressables.ResourceLocators)
++            {
++                foreach (var rawKey in locatorEntry.Keys)
++                {
++                    // Addresses only: GUID keys point at the same assets.
++                    if (rawKey is not string key || Guid.TryParse(key, out _) || key.EndsWith("]")) continue;
++                    if (!locatorEntry.Locate(key, typeof(UnityEngine.Object), out var locations)) continue;
++
++                    // Labels cover many assets; only single-address keys are wanted.
++                    foreach (var location in locations)
++                    {
++                        if (location.PrimaryKey != key) continue;
++                        var type = location.ResourceType;
++                        if (type == typeof(GameObject)) _prefabs.Add(key);
++                        else if (type == typeof(Material)) _materials.Add(key);
++                        else if (type == typeof(Texture2D)) pending.Add(One<Texture2D>(key));
++                        else if (type == typeof(Sprite)) pending.Add(Sprites(key));
++                    }
++                }
++            }
++
++            await UniTask.WhenAll(pending);
++            YargLogger.LogFormatInfo("Preloaded {0} pictures in {1} ms ({2} prefabs and {3} materials wait)",
++                _assets.Count, timer.ElapsedMilliseconds, _prefabs.Count, _materials.Count);
++        }
++
++        /// <summary>Starts loading the prefabs and materials, if that hasn't started.</summary>
++        public static UniTask StartRest()
++        {
++            if (!_restStarted)
++            {
++                _restStarted = true;
++                _rest = LoadRest();
++            }
++            return _rest;
++        }
++
++        /// <summary>Waits for everything, starting the rest if nothing has yet.</summary>
++        public static UniTask WaitForAll() => AllLoaded ? UniTask.CompletedTask : StartRest();
++
++        private static async UniTask LoadRest()
++        {
++            var timer = Stopwatch.StartNew();
++            var pending = new List<UniTask>();
++            foreach (string key in _prefabs) pending.Add(One<GameObject>(key));
++            foreach (string key in _materials) pending.Add(One<Material>(key));
++            await UniTask.WhenAll(pending);
++            AllLoaded = true;
++            YargLogger.LogFormatInfo("Preloaded {0} prefabs and materials in {1} ms", pending.Count, timer.ElapsedMilliseconds);
++        }
++
++        private static async UniTask One<T>(string key) where T : UnityEngine.Object
++        {
++            try
++            {
++                _assets[(key, typeof(T))] = await Addressables.LoadAssetAsync<T>(key).ToUniTask();
++            }
++            catch (Exception e)
++            {
++                YargLogger.LogException(e, "Failed to preload an asset");
++            }
++        }
++
++        // A sprite address may be one sprite or a sheet, read as "address[name]".
++        private static async UniTask Sprites(string key)
++        {
++            try
++            {
++                var sprites = await Addressables.LoadAssetAsync<IList<Sprite>>(key).ToUniTask();
++                foreach (var sprite in sprites)
++                {
++                    var name = sprite.name.Replace("(Clone)", "");
++                    _assets[($"{key}[{name}]", typeof(Sprite))] = sprite;
++                    if (sprites.Count == 1) _assets[(key, typeof(Sprite))] = sprite;
++                }
++            }
++            catch (Exception e)
++            {
++                YargLogger.LogException(e, "Failed to preload sprites");
++            }
++        }
++    }
++}
+diff --git a/Assets/Script/Helpers/WebAssets.cs.meta b/Assets/Script/Helpers/WebAssets.cs.meta
+new file mode 100644
+index 00000000..1150a1ad
+--- /dev/null
++++ b/Assets/Script/Helpers/WebAssets.cs.meta
+@@ -0,0 +1,2 @@
++fileFormatVersion: 2
++guid: 67105c03fbf93014d80cd7b78b80409a
+\ No newline at end of file
+diff --git a/Assets/Script/Helpers/WebTasks.cs b/Assets/Script/Helpers/WebTasks.cs
+new file mode 100644
+index 00000000..0f80f694
+--- /dev/null
++++ b/Assets/Script/Helpers/WebTasks.cs
+@@ -0,0 +1,27 @@
++using System;
++using Cysharp.Threading.Tasks;
++
++namespace YARG
++{
++    /// <summary>Stand-in for UniTask.RunOnThreadPool: wait a frame, then run on the main thread.</summary>
++    public static class WebTasks
++    {
++        public static async UniTask Run(Action action)
++        {
++            await UniTask.NextFrame();
++            action();
++        }
++
++        public static async UniTask<T> Run<T>(Func<T> func)
++        {
++            await UniTask.NextFrame();
++            return func();
++        }
++
++        public static async UniTask Run(Action<object> action, object state)
++        {
++            await UniTask.NextFrame();
++            action(state);
++        }
++    }
++}
+diff --git a/Assets/Script/Input/Bindings/Defaults/BindingCollection.Keyboard.cs b/Assets/Script/Input/Bindings/Defaults/BindingCollection.Keyboard.cs
+index 64b86e13..0b3da653 100644
+--- a/Assets/Script/Input/Bindings/Defaults/BindingCollection.Keyboard.cs
++++ b/Assets/Script/Input/Bindings/Defaults/BindingCollection.Keyboard.cs
+@@ -36,6 +36,7 @@ namespace YARG.Input
+             AddBinding(GuitarAction.YellowFret, keyboard.digit3Key);
+             AddBinding(GuitarAction.BlueFret, keyboard.digit4Key);
+             AddBinding(GuitarAction.OrangeFret, keyboard.digit5Key);
++            AddHomeRowFrets(keyboard);
+ 
+             AddBinding(GuitarAction.StrumUp, keyboard.upArrowKey);
+             AddBinding(GuitarAction.StrumDown, keyboard.downArrowKey);
+@@ -47,6 +48,19 @@ namespace YARG.Input
+             return true;
+         }
+ 
++        /// <summary>D F J K L as the five frets, beside whatever is bound already.</summary>
++        public void AddHomeRowFrets(Keyboard keyboard)
++        {
++            if (Mode != GameMode.FiveFretGuitar)
++                return;
++
++            AddBinding(GuitarAction.GreenFret, keyboard.dKey);
++            AddBinding(GuitarAction.RedFret, keyboard.fKey);
++            AddBinding(GuitarAction.YellowFret, keyboard.jKey);
++            AddBinding(GuitarAction.BlueFret, keyboard.kKey);
++            AddBinding(GuitarAction.OrangeFret, keyboard.lKey);
++        }
++
+         private bool SetDefaultSixFretBindings(Keyboard keyboard)
+         {
+             if (Mode != GameMode.SixFretGuitar)
+diff --git a/Assets/Script/Input/InputManager.cs b/Assets/Script/Input/InputManager.cs
+index 7987ce3d..e8e5cb47 100644
+--- a/Assets/Script/Input/InputManager.cs
++++ b/Assets/Script/Input/InputManager.cs
+@@ -86,7 +86,7 @@ namespace YARG.Input
+             _defaultKeyboardMenuBindings = new DefaultKeyboardMenuBindings();
+ 
+             // Notify of all current devices
+-            ToastManager.ToastInformation("Devices found: " + (Microphone.devices.Length + InputSystem.devices.Count));
++            ToastManager.ToastInformation("Devices found: " + InputSystem.devices.Count);
+             foreach (var device in InputSystem.devices)
+             {
+                 if (!device.enabled)
+@@ -124,6 +124,7 @@ namespace YARG.Input
+ 
+         public static void RegisterPlayer(YargPlayer player)
+         {
++            YARG.Web.WebDefaults.Watch(player);
+             player.MenuInput += OnMenuInput;
+             player.Bindings.DeviceAdded += OnPlayerBindingDeviceAdded;
+             player.Bindings.DeviceRemoved += OnPlayerBindingDeviceRemoved;
+diff --git a/Assets/Script/Integration/DiscordController.cs b/Assets/Script/Integration/DiscordController.cs
+index 4883d4de..ea213607 100644
+--- a/Assets/Script/Integration/DiscordController.cs
++++ b/Assets/Script/Integration/DiscordController.cs
+@@ -1,15 +1,4 @@
+-using System;
+-using System.Collections.Generic;
+-using System.Configuration;
+-using System.Net;
+-using System.Net.Http;
+-using Cysharp.Threading.Tasks;
+-using Discord;
+ using UnityEngine;
+-using YARG.Core.Logging;
+-using YARG.Core.Song;
+-using YARG.Localization;
+-using YARG.Settings;
+ 
+ namespace YARG.Integration
+ {
+@@ -20,328 +9,11 @@ namespace YARG.Integration
+         Hide
+     }
+ 
++    /// <summary>No Discord in the web build. The scene object stays.</summary>
+     public class DiscordController : MonoSingleton<DiscordController>
+     {
+-        private const long APPLICATION_ID = 1091177744416637028;
+-
+-        private const string ALBUM_API_URL = "https://api.enchor.us/album-art";
+-
+-#if UNITY_EDITOR || YARG_TEST_BUILD
+-        private const string LARGE_TEXT_KEY = "Discord.Default.LargeText.Dev";
+-        private const string LARGE_ICON_KEY = "icon_dev";
+-#elif YARG_NIGHTLY_BUILD
+-        private const string LARGE_TEXT_KEY = "Discord.Default.LargeText.Nightly";
+-        private const string LARGE_ICON_KEY = "icon_nightly";
+-#else
+-        private const string LARGE_TEXT_KEY = "Discord.Default.LargeText.Stable";
+-        private const string LARGE_ICON_KEY = "icon_stable";
+-#endif
+-
+-        private bool _initialized = false;
+-        private Discord.Discord _discord;
+-
+-        // Keep track of this in case we want to update the value asynchronously
+-        private Activity _activity;
+-
+-        private bool _wasInGameplay;
+-        private bool _wasPaused;
+-
+-        private long _gameStartTime;
+-        private long _songStartTime;
+-        private long _pauseTime;
+-
+-        private string _albumUrl;
+-
+-        public void Initialize()
+-        {
+-            _initialized = true;
+-
+-            CreateInstance();
+-        }
+-
+-        public void CreateInstance()
+-        {
+-            // Skip if loading screen hasn't finished loading localization (localization is required for rich presence to function normally)
+-            if (!_initialized)
+-            {
+-                return;
+-            }
+-
+-            // Don't create instance if Discord rich presence is turned off in settings
+-            if (SettingsManager.Settings.DiscordRichPresence.Value == DiscordRichPresenceMode.Hide)
+-            {
+-                return;
+-            }
+-
+-            // Don't create new instance if instance already exists
+-            if (_discord is not null)
+-            {
+-                return;
+-            }
+-
+-            try
+-            {
+-                _discord = new Discord.Discord(APPLICATION_ID, (ulong) CreateFlags.NoRequireDiscord);
+-            }
+-            catch (ResultException e) when (e.Result == Result.InternalError)
+-            {
+-                YargLogger.LogWarning("Failed to start Discord presence client: Discord is not running or unreachable.");
+-
+-                _discord = null;
+-                return;
+-            }
+-            catch (Exception e)
+-            {
+-                YargLogger.LogException(e, "Failed to start Discord presence client.");
+-
+-                _discord = null;
+-                return;
+-            }
+-
+-            // Listen to the changing of states
+-            GameStateFetcher.GameStateChange += OnGameStateChange;
+-
+-            // Get the start time of the game (Discord requires it in this format)
+-            _gameStartTime = DateTimeOffset.Now.ToUnixTimeMilliseconds();
+-
+-            // Set default activity
+-            SetDefaultActivity();
+-        }
+-
+-        private void OnGameStateChange(GameStateFetcher.State state)
+-        {
+-            // Skip if Discord is not initialized
+-            if (_discord is null)
+-            {
+-                return;
+-            }
+-
+-            // Set default activity if the user is not playing, or if the Discord rich presence setting is set to limited
+-            if (state.CurrentScene != SceneIndex.Gameplay || SettingsManager.Settings.DiscordRichPresence.Value == DiscordRichPresenceMode.Limited)
+-            {
+-                _wasInGameplay = false;
+-                _wasPaused = false;
+-
+-                _albumUrl = null;
+-
+-                SetDefaultActivity();
+-                return;
+-            }
+-
+-            var song = state.SongEntry;
+-
+-            if (song is null)
+-            {
+-                return;
+-            }
+-
+-            // If it's the first time entering the song, collect all the info we need
+-            if (!_wasInGameplay)
+-            {
+-                _songStartTime = GetUnixTime();
+-            }
+-
+-            // Deal with pausing
+-            if (state.Paused)
+-            {
+-                // Deal with starting to pause...
+-
+-                _pauseTime = GetUnixTime();
+-
+-                _wasPaused = true;
+-            }
+-            else if (_wasPaused)
+-            {
+-                // Deal with unpausing...
+-
+-                var timePausedFor = GetUnixTime() - _pauseTime;
+-                _songStartTime += timePausedFor;
+-
+-                _wasPaused = false;
+-            }
+-
+-            // Localize Discord Rich Presence
+-
+-            var discordDetails = Localize.KeyFormat("Discord.Song.Name", song.Name, song.Artist);
+-
+-            string discordState;
+-            if (state.Paused)
+-            {
+-                discordState = Localize.Key("Discord.Song.Paused");
+-            }
+-            else
+-            {
+-                discordState = Localize.KeyFormat("Discord.Song.Album", song.Album);
+-            }
+-
+-            // Get activity
+-            _activity = new Activity
+-            {
+-                Assets =
+-                {
+-                    LargeImage = LARGE_ICON_KEY,
+-                    LargeText = Localize.Key(LARGE_TEXT_KEY)
+-                },
+-                Details = discordDetails,
+-                State = discordState,
+-                Timestamps =
+-                {
+-                    // If it's paused, don't show the time elapsed
+-                    Start = state.Paused ? 0 : _songStartTime
+-                }
+-            };
+-
+-            // If the album art was already loaded at this point, set it
+-            UpdateActivityWithAlbumArt();
+-
+-            SetActivity(_activity);
+-
+-            // Attempt to load album art (this will automatically update the activity)
+-            if (!_wasInGameplay && _albumUrl is null)
+-            {
+-                LoadAlbumArt(song).Forget();
+-            }
+-
+-            _wasInGameplay = true;
+-        }
+-
+-        private async UniTask LoadAlbumArt(SongEntry song)
+-        {
+-            // Try to get the album art from the Chorus Encore API
+-            try
+-            {
+-                using var client = new HttpClient();
+-
+-                var request = new HttpRequestMessage
+-                {
+-                    Method = HttpMethod.Post,
+-                    RequestUri = new Uri(ALBUM_API_URL),
+-                    Content = new FormUrlEncodedContent(new Dictionary<string, string>
+-                    {
+-                        ["name"] = song.Name,
+-                        ["artist"] = song.Artist,
+-                        ["charter"] = song.Charter
+-                    })
+-                };
+-
+-                var response = await client.SendAsync(request);
+-
+-                // If it's a 404 (the chart was not found) we can safely skip
+-                if (response.StatusCode == HttpStatusCode.NotFound)
+-                {
+-                    return;
+-                }
+-
+-                // If it's a non-404 and a non-success code, we should throw
+-                response.EnsureSuccessStatusCode();
+-
+-                _albumUrl = await response.Content.ReadAsStringAsync();
+-            }
+-            catch (Exception e)
+-            {
+-                YargLogger.LogException(e, "Failed to fetch album art for song.");
+-            }
+-
+-            UpdateActivityWithAlbumArt();
+-            SetActivity(_activity);
+-        }
+-
+-        private void Update()
+-        {
+-            if (_discord is null)
+-            {
+-                return;
+-            }
+-
+-            try
+-            {
+-                _discord.RunCallbacks();
+-            }
+-            catch (Exception e)
+-            {
+-                YargLogger.LogException(e, "Failed to run Discord client callbacks!");
+-
+-                TryDispose();
+-            }
+-        }
+-
+-        private void OnDestroy() {
+-            GameStateFetcher.GameStateChange -= OnGameStateChange;
+-        }
+-
+-        private void OnApplicationQuit()
+-        {
+-            TryDispose();
+-        }
+-
+-        public void TryDispose()
+-        {
+-            if (_discord == null)
+-            {
+-                return;
+-            }
+-
+-            try
+-            {
+-                GameStateFetcher.GameStateChange -= OnGameStateChange;
+-
+-                _discord.GetActivityManager().ClearActivity(_ => { });
+-                _discord.Dispose();
+-                _discord = null;
+-            }
+-            catch (Exception e)
+-            {
+-                YargLogger.LogException(e, "Failed to dispose of Discord client.");
+-            }
+-        }
+-
+-        private void UpdateActivityWithAlbumArt()
+-        {
+-            if (_albumUrl is null)
+-            {
+-                return;
+-            }
+-
+-            // Make the small icon YARG instead of the big one
+-            _activity.Assets.SmallImage = LARGE_ICON_KEY;
+-
+-            // Discord supports URLs as the large image
+-            _activity.Assets.LargeImage = _albumUrl;
+-        }
+-
+-        private void SetActivity(Activity activity)
+-        {
+-            _discord?.GetActivityManager().UpdateActivity(activity, result =>
+-            {
+-                if (result != Result.Ok)
+-                {
+-                    YargLogger.LogFormatWarning("Discord Activity Error: ", result);
+-                }
+-            });
+-        }
+-
+-        private void SetDefaultActivity()
+-        {
+-            SetActivity(new Activity
+-            {
+-                Assets =
+-                {
+-                    // The image and key are defined in the Discord developer portal
+-                    LargeImage = LARGE_ICON_KEY,
+-                    LargeText = Localize.Key(LARGE_TEXT_KEY)
+-                },
+-                Details = Localize.Key("Discord.Default.Details"),
+-                State = Localize.Key("Discord.Default.State"),
+-                Timestamps =
+-                {
+-                    Start = _gameStartTime
+-                }
+-            });
+-        }
+-
+-        private static long GetUnixTime()
+-        {
+-            return DateTimeOffset.Now.ToUnixTimeMilliseconds();
+-        }
++        public void Initialize() { }
++        public void CreateInstance() { }
++        public void TryDispose() { }
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/Assets/Script/Integration/Sacn/SacnInterpreter.cs b/Assets/Script/Integration/Sacn/SacnInterpreter.cs
+index 09dc0fee..d9253997 100644
+--- a/Assets/Script/Integration/Sacn/SacnInterpreter.cs
++++ b/Assets/Script/Integration/Sacn/SacnInterpreter.cs
+@@ -175,6 +175,10 @@ namespace YARG.Integration.Sacn
+ 
+         public void Start()
+         {
++#if UNITY_WEBGL && !UNITY_EDITOR
++            enabled = false;
++            return;
++#endif
+             ManageEventSubscription(true);
+ 
+             AllChannelsOff();
+diff --git a/Assets/Script/Localization/LocalizationManager.cs b/Assets/Script/Localization/LocalizationManager.cs
+index fd6f0269..125f101f 100644
+--- a/Assets/Script/Localization/LocalizationManager.cs
++++ b/Assets/Script/Localization/LocalizationManager.cs
+@@ -38,7 +38,7 @@ namespace YARG.Localization
+         public static async UniTask LoadLanguage(LoadingContext loadingContext)
+         {
+             loadingContext.SetLoadingText("Loading language...");
+-            await UniTask.RunOnThreadPool(() =>
++            await YARG.WebTasks.Run(() =>
+             {
+                 // Attempt to load the selected language
+                 if (!TryParseAndLoadLanguage(CultureCode))
+diff --git a/Assets/Script/Menu/Calibrator/Calibrator.cs b/Assets/Script/Menu/Calibrator/Calibrator.cs
+index 48046e80..9692112b 100644
+--- a/Assets/Script/Menu/Calibrator/Calibrator.cs
++++ b/Assets/Script/Menu/Calibrator/Calibrator.cs
+@@ -146,7 +146,7 @@ namespace YARG.Menu.Calibrator
+ 
+                     const float SPEED = 1f;
+                     const double VOLUME = 1.0;
+-                    var file = Path.Combine(Application.streamingAssetsPath, "calibration_music.ogg");
++                    var file = Path.Combine(YARG.Helpers.PathHelper.StreamingAssetsPath, "calibration_music.ogg");
+ 
+                     //Temporarily disable whammy so we don't have to deal with pitch shift delay
+                     SettingsManager.Settings.UseWhammyFx.Value = false;
+diff --git a/Assets/Script/Menu/Filters/FiltersMenu.cs b/Assets/Script/Menu/Filters/FiltersMenu.cs
+index 2ef44182..6936bff6 100644
+--- a/Assets/Script/Menu/Filters/FiltersMenu.cs
++++ b/Assets/Script/Menu/Filters/FiltersMenu.cs
+@@ -622,9 +622,7 @@ namespace YARG.Menu.Filters
+         {
+             if (_settingsButtonPrefab == null)
+             {
+-                _settingsButtonPrefab = Addressables
+-                    .LoadAssetAsync<GameObject>("SettingTab/Button")
+-                    .WaitForCompletion();
++                _settingsButtonPrefab = YARG.WebAssets.Load<GameObject>("SettingTab/Button");
+             }
+ 
+             return _settingsButtonPrefab;
+diff --git a/Assets/Script/Menu/History/HistoryView.cs b/Assets/Script/Menu/History/HistoryView.cs
+index c79847b1..9973dda4 100644
+--- a/Assets/Script/Menu/History/HistoryView.cs
++++ b/Assets/Script/Menu/History/HistoryView.cs
+@@ -121,7 +121,7 @@ namespace YARG.Menu.History
+ 
+         private void EnableInstrumentIcon(int idx, Instrument instrument)
+         {
+-            var icon = Addressables.LoadAssetAsync<Sprite>($"InstrumentIcons[{instrument.ToResourceName()}]").WaitForCompletion();
++            var icon = YARG.WebAssets.Load<Sprite>($"InstrumentIcons[{instrument.ToResourceName()}]");
+             _instrumentIcons[idx].sprite = icon;
+             _instrumentIcons[idx].enabled = true;
+         }
+diff --git a/Assets/Script/Menu/Main/MainMenu.cs b/Assets/Script/Menu/Main/MainMenu.cs
+index 6bfb6444..d732b4fd 100644
+--- a/Assets/Script/Menu/Main/MainMenu.cs
++++ b/Assets/Script/Menu/Main/MainMenu.cs
+@@ -97,17 +97,34 @@ namespace YARG.Menu.Main
+             MenuManager.Instance.PushMenu(MenuManager.Menu.Credits);
+         }
+ 
+-        public void Settings()
++        public async void Settings()
+         {
++            // The settings pages are prefabs, which load in the background after the menu
++            if (!WebAssets.AllLoaded)
++            {
++                using var context = new LoadingContext();
++                context.SetLoadingText("Loading settings...");
++                await WebAssets.WaitForAll();
++            }
+             SettingsMenu.Instance.gameObject.SetActive(true);
+         }
+ 
++#if UNITY_WEBGL && !UNITY_EDITOR
++        [System.Runtime.InteropServices.DllImport("__Internal")]
++        private static extern void YargPageQuit();
++#endif
++
+         public void Exit()
+         {
+ #if UNITY_EDITOR
+ 
+             UnityEditor.EditorApplication.isPlaying = false;
+ 
++#elif UNITY_WEBGL
++
++            SettingsManager.SaveSettings();
++            YargPageQuit();
++
+ #else
+ 			Application.Quit();
+ 
+diff --git a/Assets/Script/Menu/MusicLibrary/DifficultyRing.cs b/Assets/Script/Menu/MusicLibrary/DifficultyRing.cs
+index e9918c1d..2d2e463c 100644
+--- a/Assets/Script/Menu/MusicLibrary/DifficultyRing.cs
++++ b/Assets/Script/Menu/MusicLibrary/DifficultyRing.cs
+@@ -168,7 +168,7 @@ namespace YARG.Menu.MusicLibrary
+             string assetKey = $"InstrumentIcons[{assetName}]";
+             if (!ICON_CACHE.TryGetValue(assetKey, out var icon))
+             {
+-                ICON_CACHE[assetKey] = icon = Addressables.LoadAssetAsync<Sprite>(assetKey).WaitForCompletion();
++                ICON_CACHE[assetKey] = icon = YARG.WebAssets.Load<Sprite>(assetKey);
+             }
+ 
+             return icon;
+diff --git a/Assets/Script/Menu/MusicLibrary/InstrumentDifficultyView.cs b/Assets/Script/Menu/MusicLibrary/InstrumentDifficultyView.cs
+index 190afaf7..38209111 100644
+--- a/Assets/Script/Menu/MusicLibrary/InstrumentDifficultyView.cs
++++ b/Assets/Script/Menu/MusicLibrary/InstrumentDifficultyView.cs
+@@ -55,7 +55,7 @@ namespace YARG.Menu.MusicLibrary
+         {
+             if (!SpriteCache.TryGetValue(assetKey, out var sprite))
+             {
+-                SpriteCache[assetKey] = sprite = Addressables.LoadAssetAsync<Sprite>(assetKey).WaitForCompletion();
++                SpriteCache[assetKey] = sprite = YARG.WebAssets.Load<Sprite>(assetKey);
+             }
+ 
+             return sprite;
+diff --git a/Assets/Script/Menu/MusicLibrary/Sidebar.cs b/Assets/Script/Menu/MusicLibrary/Sidebar.cs
+index e9f90f5a..20c79ac4 100644
+--- a/Assets/Script/Menu/MusicLibrary/Sidebar.cs
++++ b/Assets/Script/Menu/MusicLibrary/Sidebar.cs
+@@ -503,7 +503,7 @@ namespace YARG.Menu.MusicLibrary
+             // We explicity don't use the cancellation token here as we need control to resume
+             // in *this method* to ensure that image gets disposed since it is backed by a FixedArray
+             // ReSharper disable once MethodSupportsCancellation
+-            using var image = await UniTask.RunOnThreadPool(songEntry.LoadAlbumData);
++            using var image = await YARG.WebTasks.Run(songEntry.LoadAlbumData);
+             if (image != null)
+             {
+                 texture = image.LoadTexture(false);
+diff --git a/Assets/Script/Menu/MusicLibrary/SongSorting.cs b/Assets/Script/Menu/MusicLibrary/SongSorting.cs
+index 040c4ac2..be6606cc 100644
+--- a/Assets/Script/Menu/MusicLibrary/SongSorting.cs
++++ b/Assets/Script/Menu/MusicLibrary/SongSorting.cs
+@@ -151,11 +151,11 @@ namespace YARG.Menu.MusicLibrary
+             }
+         }
+ 
+-        private static readonly unsafe delegate*<SongCache, SortedSongs, void>[] SORTERS =
++        private static readonly System.Action<SongCache, SortedSongs>[] SORTERS =
+         {
+-            &SortByTitle,    &SortByArtist,   &SortByAlbum,  &SortByGenre,       &SortBySubgenre,   &SortByYear,
+-            &SortByCharter,  &SortByPlaylist, &SortBySource, &SortByArtistAlbum, &SortByLength,     &SortByDateAdded,
+-            &SortByInstruments
++            SortByTitle,    SortByArtist,   SortByAlbum,  SortByGenre,       SortBySubgenre,   SortByYear,
++            SortByCharter,  SortByPlaylist, SortBySource, SortByArtistAlbum, SortByLength,     SortByDateAdded,
++            SortByInstruments
+         };
+ 
+         internal static unsafe void SortEntries(SongCache cache, SortedSongs sorted)
+diff --git a/Assets/Script/Menu/MusicLibrary/ViewTypes/ButtonViewType.cs b/Assets/Script/Menu/MusicLibrary/ViewTypes/ButtonViewType.cs
+index 11db30b3..5d4e5a1e 100644
+--- a/Assets/Script/Menu/MusicLibrary/ViewTypes/ButtonViewType.cs
++++ b/Assets/Script/Menu/MusicLibrary/ViewTypes/ButtonViewType.cs
+@@ -30,7 +30,7 @@ namespace YARG.Menu.MusicLibrary
+ 
+             if (!SPRITES.TryGetValue(id, out _sprite))
+             {
+-                SPRITES.Add(id, _sprite = Addressables.LoadAssetAsync<Sprite>(iconPath).WaitForCompletion());
++                SPRITES.Add(id, _sprite = YARG.WebAssets.Load<Sprite>(iconPath));
+             }
+         }
+ 
+diff --git a/Assets/Script/Menu/MusicLibrary/ViewTypes/SortHeaderViewType.cs b/Assets/Script/Menu/MusicLibrary/ViewTypes/SortHeaderViewType.cs
+index f8793022..9503d99c 100644
+--- a/Assets/Script/Menu/MusicLibrary/ViewTypes/SortHeaderViewType.cs
++++ b/Assets/Script/Menu/MusicLibrary/ViewTypes/SortHeaderViewType.cs
+@@ -109,7 +109,7 @@ namespace YARG.Menu.MusicLibrary
+             string assetKey = Collapsed ? "MusicLibraryIcons[Right]" : "MusicLibraryIcons[Down]";
+             if (!IconCache.TryGetValue(assetKey, out var icon))
+             {
+-                IconCache[assetKey] = icon = Addressables.LoadAssetAsync<Sprite>(assetKey).WaitForCompletion();
++                IconCache[assetKey] = icon = YARG.WebAssets.Load<Sprite>(assetKey);
+             }
+ 
+             return icon;
+diff --git a/Assets/Script/Menu/Persistent/ActivePlayerListItem.cs b/Assets/Script/Menu/Persistent/ActivePlayerListItem.cs
+index a54675ea..0b3a31b8 100644
+--- a/Assets/Script/Menu/Persistent/ActivePlayerListItem.cs
++++ b/Assets/Script/Menu/Persistent/ActivePlayerListItem.cs
+@@ -39,9 +39,7 @@ namespace YARG.Menu.Persistent
+ 
+             var instrumentSprite = player.GetInstrumentSprite();
+ 
+-            _playerInstrumentIcon.sprite = Addressables
+-                .LoadAssetAsync<Sprite>(instrumentSprite)
+-                .WaitForCompletion();
++            _playerInstrumentIcon.sprite = YARG.WebAssets.Load<Sprite>(instrumentSprite);
+             _playerInstrumentIcon.color = player.GetHarmonyColor();
+         }
+     }
+diff --git a/Assets/Script/Menu/Persistent/MusicPlayer.cs b/Assets/Script/Menu/Persistent/MusicPlayer.cs
+index f18e071a..5059767f 100644
+--- a/Assets/Script/Menu/Persistent/MusicPlayer.cs
++++ b/Assets/Script/Menu/Persistent/MusicPlayer.cs
+@@ -77,10 +77,11 @@ namespace YARG.Menu.Persistent
+                 lock (_lock)
+                 {
+                     const float SPEED = 1f;
+-                    _current = task = Task.Run(() => entry.LoadAudio(SPEED, SettingsManager.Settings.MusicPlayerVolume.Value, SongStem.Crowd));
++                    _current = task = Task.FromResult(entry.LoadAudio(SPEED, SettingsManager.Settings.MusicPlayerVolume.Value, SongStem.Crowd));
+                 }
+ 
+                 var mixer = await task;
++                await YARG.Audio.Web.WebAudio.WaitForDecodes();
+                 if (mixer == null)
+                 {
+                     continue;
+diff --git a/Assets/Script/Menu/ProfileInfo/EditBinds/BindGroups/ButtonBindGroup.cs b/Assets/Script/Menu/ProfileInfo/EditBinds/BindGroups/ButtonBindGroup.cs
+index fb79d65b..c9191fbc 100644
+--- a/Assets/Script/Menu/ProfileInfo/EditBinds/BindGroups/ButtonBindGroup.cs
++++ b/Assets/Script/Menu/ProfileInfo/EditBinds/BindGroups/ButtonBindGroup.cs
+@@ -1,4 +1,3 @@
+-using Minis;
+ using UnityEngine;
+ using YARG.Input;
+ using YARG.Player;
+@@ -41,16 +40,8 @@ namespace YARG.Menu.ProfileInfo
+ 
+             foreach (var control in _binding.Bindings)
+             {
+-                if (control.Control is MidiNoteControl)
+-                {
+-                    _header.AddBinding<SingleMidiNoteBindView, float, ButtonBinding, SingleButtonBinding>(
+-                        _midiNoteViewPrefab, _binding, control);
+-                }
+-                else
+-                {
+                     _header.AddBinding<SingleButtonBindView, float, ButtonBinding, SingleButtonBinding>(
+                         _viewPrefab, _binding, control);
+-                }
+             }
+ 
+             _header.RebuildBindingsLayout();
+diff --git a/Assets/Script/Menu/ScoreScreen/ScoreCards/DrumsScoreCard.cs b/Assets/Script/Menu/ScoreScreen/ScoreCards/DrumsScoreCard.cs
+index 97a74cde..c8a0332b 100644
+--- a/Assets/Script/Menu/ScoreScreen/ScoreCards/DrumsScoreCard.cs
++++ b/Assets/Script/Menu/ScoreScreen/ScoreCards/DrumsScoreCard.cs
+@@ -21,9 +21,7 @@ namespace YARG.Menu.ScoreScreen
+             base.SetCardContents();
+ 
+             // Set background icon
+-            _instrumentIcon.sprite = Addressables
+-                .LoadAssetAsync<Sprite>($"InstrumentIcons[drums]")
+-                .WaitForCompletion();
++            _instrumentIcon.sprite = YARG.WebAssets.Load<Sprite>($"InstrumentIcons[drums]");
+ 
+             _overhits.text = ColorizePrimary(Stats.Overhits);
+ 
+diff --git a/Assets/Script/Menu/ScoreScreen/ScoreCards/GuitarScoreCard.cs b/Assets/Script/Menu/ScoreScreen/ScoreCards/GuitarScoreCard.cs
+index d73854af..b5670141 100644
+--- a/Assets/Script/Menu/ScoreScreen/ScoreCards/GuitarScoreCard.cs
++++ b/Assets/Script/Menu/ScoreScreen/ScoreCards/GuitarScoreCard.cs
+@@ -42,9 +42,7 @@ namespace YARG.Menu.ScoreScreen
+             }
+ 
+             // Set background icon
+-            _instrumentIcon.sprite = Addressables
+-                .LoadAssetAsync<Sprite>($"InstrumentIcons[{iconName}]")
+-                .WaitForCompletion();
++            _instrumentIcon.sprite = YARG.WebAssets.Load<Sprite>($"InstrumentIcons[{iconName}]");
+ 
+             _overstrums.text = ColorizePrimary(Stats.Overstrums);
+             _hoposStrummed.text = ColorizePrimary(Stats.HoposStrummed);
+diff --git a/Assets/Script/Menu/ScoreScreen/ScoreCards/ModifierIcon.cs b/Assets/Script/Menu/ScoreScreen/ScoreCards/ModifierIcon.cs
+index 95b9275e..da22c98b 100644
+--- a/Assets/Script/Menu/ScoreScreen/ScoreCards/ModifierIcon.cs
++++ b/Assets/Script/Menu/ScoreScreen/ScoreCards/ModifierIcon.cs
+@@ -25,9 +25,7 @@ namespace YARG.Menu.ScoreScreen
+         public void InitializeCustom(string id)
+         {
+             // TODO: Try catch doesn't work
+-            _icon.sprite = Addressables
+-                .LoadAssetAsync<Sprite>($"ModifierIcons[{id}]")
+-                .WaitForCompletion();
++            _icon.sprite = YARG.WebAssets.Load<Sprite>($"ModifierIcons[{id}]");
+         }
+ 
+         public static void SpawnEnginePresetIcons(ModifierIcon prefab, Transform parent,
+diff --git a/Assets/Script/Menu/ScoreScreen/ScoreCards/ProKeysScoreCard.cs b/Assets/Script/Menu/ScoreScreen/ScoreCards/ProKeysScoreCard.cs
+index ffc1545b..7ad1700b 100644
+--- a/Assets/Script/Menu/ScoreScreen/ScoreCards/ProKeysScoreCard.cs
++++ b/Assets/Script/Menu/ScoreScreen/ScoreCards/ProKeysScoreCard.cs
+@@ -20,9 +20,7 @@ namespace YARG.Menu.ScoreScreen
+             // Similarly to the guitar card, we would want to differentiate when
+             // keys are used to play a guitar/bass part, but the pro keys icon
+             // looks exactly the same as 5L keys when zoomed in here anyway
+-            _instrumentIcon.sprite = Addressables
+-                .LoadAssetAsync<Sprite>($"InstrumentIcons[keys]")
+-                .WaitForCompletion();
++            _instrumentIcon.sprite = YARG.WebAssets.Load<Sprite>($"InstrumentIcons[keys]");
+ 
+             _overhits.text = ColorizePrimary(Stats.Overhits);
+         }
+diff --git a/Assets/Script/Menu/ScoreScreen/ScoreCards/VocalsScoreCard.cs b/Assets/Script/Menu/ScoreScreen/ScoreCards/VocalsScoreCard.cs
+index 73a608c0..302e0eb6 100644
+--- a/Assets/Script/Menu/ScoreScreen/ScoreCards/VocalsScoreCard.cs
++++ b/Assets/Script/Menu/ScoreScreen/ScoreCards/VocalsScoreCard.cs
+@@ -12,9 +12,7 @@ namespace YARG.Menu.ScoreScreen
+             base.SetCardContents();
+ 
+             // Set background icon
+-            _instrumentIcon.sprite = Addressables
+-                .LoadAssetAsync<Sprite>($"InstrumentIcons[{Player.Profile.CurrentInstrument.ToResourceName()}]")
+-                .WaitForCompletion();
++            _instrumentIcon.sprite = YARG.WebAssets.Load<Sprite>($"InstrumentIcons[{Player.Profile.CurrentInstrument.ToResourceName()}]");
+         }
+ 
+         // Vocals has no advanced stats
+diff --git a/Assets/Script/Menu/Settings/AllSettings/SettingCategoryView.cs b/Assets/Script/Menu/Settings/AllSettings/SettingCategoryView.cs
+index 6aec349b..a8b0b48a 100644
+--- a/Assets/Script/Menu/Settings/AllSettings/SettingCategoryView.cs
++++ b/Assets/Script/Menu/Settings/AllSettings/SettingCategoryView.cs
+@@ -26,9 +26,7 @@ namespace YARG.Menu.Settings.AllSettings
+ 
+             _categoryTitle.text = Localize.Key("Settings.Tab", tab.Name);
+ 
+-            var sprite = Addressables
+-                .LoadAssetAsync<Sprite>($"TabIcons[{tab.Icon}]")
+-                .WaitForCompletion();
++            var sprite = YARG.WebAssets.Load<Sprite>($"TabIcons[{tab.Icon}]");
+             _icon.sprite = sprite;
+         }
+ 
+diff --git a/Assets/Script/Menu/Settings/SettingsMenu.cs b/Assets/Script/Menu/Settings/SettingsMenu.cs
+index 658a45e4..63c7c317 100644
+--- a/Assets/Script/Menu/Settings/SettingsMenu.cs
++++ b/Assets/Script/Menu/Settings/SettingsMenu.cs
+@@ -127,7 +127,7 @@ namespace YARG.Menu.Settings
+             foreach (var tab in SettingsManager.DisplayedSettingsTabs)
+             {
+                 // Load the tab sprite
+-                var sprite = Addressables.LoadAssetAsync<Sprite>($"TabIcons[{tab.Icon}]").WaitForCompletion();
++                var sprite = YARG.WebAssets.Load<Sprite>($"TabIcons[{tab.Icon}]");
+ 
+                 tabs.Add(new HeaderTabs.TabInfo
+                 {
+diff --git a/Assets/Script/Persistent/GlobalVariables.cs b/Assets/Script/Persistent/GlobalVariables.cs
+index 5f180d5d..c605426d 100644
+--- a/Assets/Script/Persistent/GlobalVariables.cs
++++ b/Assets/Script/Persistent/GlobalVariables.cs
+@@ -3,7 +3,7 @@ using System.Collections.Generic;
+ using System.Diagnostics;
+ using UnityEngine;
+ using UnityEngine.SceneManagement;
+-using YARG.Audio.BASS;
++using YARG.Audio.Web;
+ using YARG.Core.Logging;
+ using YARG.Core.Audio;
+ using YARG.Helpers;
+@@ -50,6 +50,11 @@ namespace YARG
+             CurrentVersion = LoadVersion();
+             YargLogger.LogFormatInfo("YARG {0}", CurrentVersion);
+ 
++#if UNITY_WEBGL
++            // No update or icon downloads from the web build
++            OfflineMode = true;
++#endif
++
+             // Command line arguments
+ 
+             if (CommandLineArgs.Offline)
+@@ -85,7 +90,7 @@ namespace YARG
+             int savedCount = PlayerContainer.SaveProfiles(false);
+             YargLogger.LogFormatInfo("Saved {0} profiles", savedCount);
+ 
+-            GlobalAudioHandler.Initialize<BassAudioManager>();
++            GlobalAudioHandler.Initialize<WebAudioManager>();
+ 
+             Players = new List<YargPlayer>();
+ 
+@@ -94,10 +99,31 @@ namespace YARG
+             Shader.SetGlobalFloat("_IsFading", 1f);
+         }
+ 
+-        private void Start()
++        /// <summary>True once the preload is done and the settings are loaded.</summary>
++        public static bool Ready { get; private set; }
++
++        private async void Start()
+         {
+-            SettingsManager.LoadSettings();
++            try
++            {
++                await WebAssets.Preload();
++            }
++            catch (System.Exception e)
++            {
++                YargLogger.LogException(e, "Failed to preload assets!");
++            }
++
++            try
++            {
++                SettingsManager.LoadSettings();
++            }
++            catch (System.Exception e)
++            {
++                YargLogger.LogException(e, "Failed to apply settings!");
++            }
++
+             InputManager.Initialize();
++            Ready = true;
+ 
+             LoadScene(SceneIndex.Menu);
+         }
+@@ -184,6 +210,11 @@ namespace YARG
+                 // Unload the current scene
+                 var asyncOp = SceneManager.UnloadSceneAsync((int) CurrentScene);
+ 
++                if (asyncOp == null)
++                {
++                    return;
++                }
++
+                 // The load the new scene
+                 asyncOp.completed += _ => LoadSceneAdditive(scene);
+             }
+diff --git a/Assets/Script/Persistent/LoadingScreen.cs b/Assets/Script/Persistent/LoadingScreen.cs
+index db0666e4..e10e59e3 100644
+--- a/Assets/Script/Persistent/LoadingScreen.cs
++++ b/Assets/Script/Persistent/LoadingScreen.cs
+@@ -25,6 +25,7 @@ namespace YARG
+         private async void Start()
+         {
+             using var context = new LoadingContext();
++            await UniTask.WaitUntil(() => GlobalVariables.Ready);
+ 
+             // Load language
+             try
+@@ -94,15 +95,30 @@ namespace YARG
+             else
+             {
+                 var dictText = cmudictAsset.text;
+-                await UniTask.RunOnThreadPool(() =>
++                await YARG.WebTasks.Run(() =>
+                 {
+                     YARG.Core.Chart.LipsyncGenerator.Initialize(dictText);
+                     YargLogger.LogInfo("Initialized phoneme dictionary");
+                 });
+             }
+ 
++#if UNITY_WEBGL && !UNITY_EDITOR
++            // The launcher adds and removes songs while the game is closed, so scan
++            // (unchanged songs still come from the cache)
++            await SongContainer.RunRefresh(false, context);
++#else
+             // Fast scan (cache read) on startup
+             await SongContainer.RunRefresh(true, context);
++#endif
++
++            // The menu is up: now the prefabs and materials can load in the background
++            LoadTheRest().Forget();
++        }
++
++        private static async UniTaskVoid LoadTheRest()
++        {
++            await UniTask.Delay(1500);
++            await WebAssets.StartRest();
+         }
+ 
+         private void Quit()
+diff --git a/Assets/Script/Playback/SongRunner.cs b/Assets/Script/Playback/SongRunner.cs
+index d6846081..3c05c5d0 100644
+--- a/Assets/Script/Playback/SongRunner.cs
++++ b/Assets/Script/Playback/SongRunner.cs
+@@ -200,7 +200,7 @@ namespace YARG.Playback
+         #endregion
+ 
+         #region Audio syncing
+-        private Thread _syncThread;
++        private readonly object _syncLock = new();
+ 
+         private bool _disposed;
+ 
+@@ -279,8 +279,6 @@ namespace YARG.Playback
+             SongSpeed = songSpeed;
+             SongOffset = -songOffset;
+ 
+-            _syncThread = new Thread(SyncThread) { IsBackground = true };
+-
+             InitializeSongTime(startTime + SongOffset, startDelay);
+             UpdateCalibration();
+         }
+@@ -301,14 +299,6 @@ namespace YARG.Playback
+             if (!_disposed)
+             {
+                 _disposed = true;
+-                if (disposing)
+-                {
+-                    if (_syncThread.IsAlive)
+-                    {
+-                        _syncThread.Join();
+-                    }
+-                    _syncThread = null;
+-                }
+             }
+         }
+ 
+@@ -319,7 +309,6 @@ namespace YARG.Playback
+             // Re-initialize song times to avoid lag issues
+             InitializeSongTime(InputTime, 0);
+ 
+-            _syncThread.Start();
+             Started = true;
+         }
+ 
+@@ -365,6 +354,7 @@ namespace YARG.Playback
+ 
+             // Update times
+             UpdateTimes();
++            SyncStep();
+ 
+             // Check for unexpected backwards time jumps
+             YargLogger.AssertFormat(
+@@ -377,84 +367,66 @@ namespace YARG.Playback
+             _seeked = false;
+         }
+ 
+-        private void SyncThread()
++        private void SyncStep()
+         {
+-            const double INITIAL_SYNC_THRESH = 0.015;
++            // Web Audio can't stretch tempo, so small drift is left alone, medium drift is
++            // nudged by 1% and large drift (a late frame, a tab switch) is fixed by seeking.
++            const double INITIAL_SYNC_THRESH = 0.020;
+             const double ADJUST_SYNC_THRESH = 0.005;
+-            const float SPEED_ADJUSTMENT = 0.05f;
++            const double SEEK_THRESH = 0.075;
++            const float SPEED_ADJUSTMENT = 0.01f;
+ 
+-            for (; !_disposed; Thread.Sleep(1))
++            lock (_syncLock)
+             {
+-                lock (_syncThread)
+-                {
+-                    double audioOffset = SongOffset - (AudioCalibration * SongSpeed);
+-
+-                    SyncAudioTime = _mixer.GetPosition();
+-                    SyncVisualTime = GetRelativeInputTime(InputManager.CurrentInputTime) - audioOffset;
++                double audioOffset = SongOffset - (AudioCalibration * SongSpeed);
+ 
+-                    if (Paused || SyncVisualTime < 0 || SyncVisualTime >= _mixer.Length)
+-                    {
+-                        continue;
+-                    }
++                SyncVisualTime = GetRelativeInputTime(InputManager.CurrentInputTime) - audioOffset;
++                SyncAudioTime = _mixer.GetPosition();
+ 
+-                    if (_mixer.IsPaused)
+-                    {
+-                        _mixer.Play();
+-                    }
+-
+-                    if (SyncAudioTime >= _mixer.Length)
+-                    {
+-                        continue;
+-                    }
+-
+-                    // Account for song speed
+-                    double initialThreshold = INITIAL_SYNC_THRESH * SongSpeed;
+-                    double adjustThreshold = ADJUST_SYNC_THRESH * SongSpeed;
++                if (Paused || SyncVisualTime < 0 || SyncVisualTime >= _mixer.Length)
++                {
++                    return;
++                }
+ 
+-                    // Check the difference between visual and audio times
+-                    double delta = SyncVisualTime - SyncAudioTime;
+-                    double deltaAbs = Math.Abs(delta);
++                if (_mixer.IsPaused)
++                {
++                    _mixer.SetPosition(SyncVisualTime);
++                    _mixer.Play();
++                    return;
++                }
+ 
+-                    // Don't sync if below the initial sync threshold, and we haven't adjusted the speed
+-                    if (_syncSpeedMultiplier == 0 && deltaAbs < initialThreshold)
+-                        continue;
++                if (SyncAudioTime >= _mixer.Length)
++                {
++                    return;
++                }
+ 
+-                    // We're now syncing, determine how much to adjust the song speed by
+-                    int speedMultiplier = (int) Math.Round(delta / INITIAL_SYNC_THRESH);
+-                    if (speedMultiplier == 0)
+-                        speedMultiplier = delta > 0 ? 1 : -1;
++                double delta = SyncVisualTime - SyncAudioTime;
++                double deltaAbs = Math.Abs(delta);
+ 
+-                    // Only change speed when the multiplier changes
+-                    if (_syncSpeedMultiplier != speedMultiplier)
+-                    {
+-                        if (_syncSpeedMultiplier == 0)
+-                        {
+-                            _syncStartDelta = (float) delta;
+-                            _syncWorstDelta = _syncStartDelta;
+-                        }
+-                        else if (Math.Abs(delta) > Math.Abs(_syncWorstDelta))
+-                        {
+-                            _syncWorstDelta = (float) delta;
+-                        }
+-
+-                        _syncSpeedMultiplier = speedMultiplier;
+-
+-                        float adjustment = SPEED_ADJUSTMENT * speedMultiplier;
+-                        if (!Mathf.Approximately(adjustment, _syncSpeedAdjustment))
+-                        {
+-                            _syncSpeedAdjustment = adjustment;
+-                            _mixer.SetSpeed(RealSongSpeed, false);
+-                        }
+-                    }
++                if (deltaAbs > SEEK_THRESH * SongSpeed)
++                {
++                    _mixer.SetPosition(SyncVisualTime);
++                    ResetSync();
++                    return;
++                }
+ 
+-                    // No change in speed, check if we're below the threshold
+-                    if (deltaAbs < adjustThreshold ||
+-                        // Also check if we overshot and passed 0
+-                        (delta > 0.0 && _syncStartDelta < 0.0) ||
+-                        (delta < 0.0 && _syncStartDelta > 0.0))
++                if (_syncSpeedMultiplier == 0)
++                {
++                    if (deltaAbs < INITIAL_SYNC_THRESH * SongSpeed)
+                     {
+-                        ResetSync();
++                        return;
+                     }
++                    _syncSpeedMultiplier = delta > 0 ? 1 : -1;
++                    _syncStartDelta = (float) delta;
++                    _syncWorstDelta = _syncStartDelta;
++                    _syncSpeedAdjustment = SPEED_ADJUSTMENT * _syncSpeedMultiplier;
++                    _mixer.SetSpeed(RealSongSpeed, false);
++                }
++                else if (deltaAbs < ADJUST_SYNC_THRESH * SongSpeed ||
++                    (delta > 0.0 && _syncStartDelta < 0.0) ||
++                    (delta < 0.0 && _syncStartDelta > 0.0))
++                {
++                    ResetSync();
+                 }
+             }
+         }
+@@ -545,7 +517,7 @@ namespace YARG.Playback
+ 
+         public void SetSongTime(double time, double delayTime = SONG_START_DELAY)
+         {
+-            lock (_syncThread)
++            lock (_syncLock)
+             {
+                 // Set input/song time
+                 InitializeSongTime(time, delayTime);
+@@ -575,7 +547,7 @@ namespace YARG.Playback
+ 
+         public void SetSongSpeed(float speed)
+         {
+-            lock (_syncThread)
++            lock (_syncLock)
+             {
+                 speed = ClampSongSpeed(speed);
+ 
+diff --git a/Assets/Script/Replays/ReplayContainer.cs b/Assets/Script/Replays/ReplayContainer.cs
+index d0f2a742..64fb0f70 100644
+--- a/Assets/Script/Replays/ReplayContainer.cs
++++ b/Assets/Script/Replays/ReplayContainer.cs
+@@ -45,17 +45,19 @@ namespace YARG.Replays
+ 
+             Directory.CreateDirectory(ReplayDirectory);
+ 
++#if !UNITY_WEBGL
+             _watcher = new FileSystemWatcher(ReplayDirectory, "*.replay")
+             {
+                 EnableRaisingEvents = true,
+                 IncludeSubdirectories = true
+             };
++#endif
+ 
+             LoadReplayCache();
+             DiscoverReplayFiles();
+ 
+-            _watcher.Created += OnReplayCreated;
+-            _watcher.Deleted += OnReplayDeleted;
++            if (_watcher != null) _watcher.Created += OnReplayCreated;
++            if (_watcher != null) _watcher.Deleted += OnReplayDeleted;
+         }
+ 
+         public static void Destroy()
+diff --git a/Assets/Script/Settings/Metadata/PreviewBuilders/CharacterPreviewBuilder.cs b/Assets/Script/Settings/Metadata/PreviewBuilders/CharacterPreviewBuilder.cs
+index 5c058792..76904ac3 100644
+--- a/Assets/Script/Settings/Metadata/PreviewBuilders/CharacterPreviewBuilder.cs
++++ b/Assets/Script/Settings/Metadata/PreviewBuilders/CharacterPreviewBuilder.cs
+@@ -43,9 +43,7 @@ namespace YARG.Settings.Metadata
+             // Instantiate the world first since we may need it if the user subsequently selects a character
+             if (_previewWorld == null)
+             {
+-                _previewWorld = Addressables
+-                    .LoadAssetAsync<GameObject>("SettingPreviews/CharacterPreview")
+-                    .WaitForCompletion();
++                _previewWorld = YARG.WebAssets.Load<GameObject>("SettingPreviews/CharacterPreview");
+             }
+ 
+             if (_previewWorld == null)
+@@ -114,9 +112,7 @@ namespace YARG.Settings.Metadata
+         {
+             if (_previewUI == null)
+             {
+-                _previewUI = Addressables
+-                    .LoadAssetAsync<GameObject>("SettingPreviews/CharacterPreviewUI")
+-                    .WaitForCompletion();
++                _previewUI = YARG.WebAssets.Load<GameObject>("SettingPreviews/CharacterPreviewUI");
+             }
+ 
+             var go = Object.Instantiate(_previewUI, uiContainer);
+@@ -193,9 +189,7 @@ namespace YARG.Settings.Metadata
+ 
+             if (_previewWorld == null)
+             {
+-                _previewWorld = Addressables
+-                    .LoadAssetAsync<GameObject>("SettingPreviews/CharacterPreview")
+-                    .WaitForCompletion();
++                _previewWorld = YARG.WebAssets.Load<GameObject>("SettingPreviews/CharacterPreview");
+ 
+                 // Instantiate the preview prefab
+                 var go = Object.Instantiate(_previewWorld, _worldContainer);
+diff --git a/Assets/Script/Settings/Metadata/PreviewBuilders/DMXInformationPanelBuilder.cs b/Assets/Script/Settings/Metadata/PreviewBuilders/DMXInformationPanelBuilder.cs
+index b25bddbe..38ea8fce 100644
+--- a/Assets/Script/Settings/Metadata/PreviewBuilders/DMXInformationPanelBuilder.cs
++++ b/Assets/Script/Settings/Metadata/PreviewBuilders/DMXInformationPanelBuilder.cs
+@@ -27,9 +27,7 @@ namespace YARG.Settings.Metadata
+         {
+             if (_information == null)
+             {
+-                 _information = Addressables
+-                    .LoadAssetAsync<GameObject>("SettingPreviews/DMXInformationPanelUI")
+-                    .WaitForCompletion();
++                 _information = YARG.WebAssets.Load<GameObject>("SettingPreviews/DMXInformationPanelUI");
+             }
+             var go = Object.Instantiate(_information, uiContainer);
+             return UniTask.CompletedTask;
+diff --git a/Assets/Script/Settings/Metadata/PreviewBuilders/ExperimentalPreviewBuilder.cs b/Assets/Script/Settings/Metadata/PreviewBuilders/ExperimentalPreviewBuilder.cs
+index a70ecd54..c4baff7a 100644
+--- a/Assets/Script/Settings/Metadata/PreviewBuilders/ExperimentalPreviewBuilder.cs
++++ b/Assets/Script/Settings/Metadata/PreviewBuilders/ExperimentalPreviewBuilder.cs
+@@ -33,9 +33,7 @@ namespace YARG.Settings.Metadata
+         {
+             if (_experimentalPreviewUI == null)
+             {
+-                 _experimentalPreviewUI = Addressables
+-                    .LoadAssetAsync<GameObject>("SettingPreviews/ExperimentalPreviewUI")
+-                    .WaitForCompletion();
++                 _experimentalPreviewUI = YARG.WebAssets.Load<GameObject>("SettingPreviews/ExperimentalPreviewUI");
+             }
+             // Instantiate the warning UI
+             Object.Instantiate(_experimentalPreviewUI, uiContainer);
+diff --git a/Assets/Script/Settings/Metadata/PreviewBuilders/TrackPreviewBuilder.cs b/Assets/Script/Settings/Metadata/PreviewBuilders/TrackPreviewBuilder.cs
+index 98d4bd34..2383e565 100644
+--- a/Assets/Script/Settings/Metadata/PreviewBuilders/TrackPreviewBuilder.cs
++++ b/Assets/Script/Settings/Metadata/PreviewBuilders/TrackPreviewBuilder.cs
+@@ -33,9 +33,7 @@ namespace YARG.Settings.Metadata
+         {
+             if (_trackPreview == null)
+             {
+-                 _trackPreview = Addressables
+-                    .LoadAssetAsync<GameObject>("SettingPreviews/TrackPreview")
+-                    .WaitForCompletion();
++                 _trackPreview = YARG.WebAssets.Load<GameObject>("SettingPreviews/TrackPreview");
+             }
+             var trackObj = Object.Instantiate(_trackPreview, worldContainer);
+             var trackPreview = trackObj.GetComponentInChildren<FakeTrackPlayer>();
+@@ -57,9 +55,7 @@ namespace YARG.Settings.Metadata
+         {
+             if (_trackPreviewUI == null)
+             {
+-                _trackPreviewUI = Addressables
+-                    .LoadAssetAsync<GameObject>("SettingPreviews/TrackPreviewUI")
+-                    .WaitForCompletion();
++                _trackPreviewUI = YARG.WebAssets.Load<GameObject>("SettingPreviews/TrackPreviewUI");
+             }
+             var go = Object.Instantiate(_trackPreviewUI, uiContainer);
+ 
+diff --git a/Assets/Script/Settings/Metadata/Tabs/AllSettingsTab.cs b/Assets/Script/Settings/Metadata/Tabs/AllSettingsTab.cs
+index 3b1c233d..1cb51c21 100644
+--- a/Assets/Script/Settings/Metadata/Tabs/AllSettingsTab.cs
++++ b/Assets/Script/Settings/Metadata/Tabs/AllSettingsTab.cs
+@@ -32,9 +32,7 @@ namespace YARG.Settings.Metadata
+                     }
+ 
+                     if (_settingCategoryViewPrefab == null) {
+-                        _settingCategoryViewPrefab = Addressables
+-                            .LoadAssetAsync<GameObject>("SettingTab/SettingCategoryView")
+-                            .WaitForCompletion();
++                        _settingCategoryViewPrefab = YARG.WebAssets.Load<GameObject>("SettingTab/SettingCategoryView");
+                     }
+ 
+                     var gameObject = Object.Instantiate(_settingCategoryViewPrefab, settingContainer);
+@@ -50,9 +48,7 @@ namespace YARG.Settings.Metadata
+                 // populator which will wait a little bit before spawning anything to prevent
+                 // lag when typing. This will spawn in the results
+                 if (_searchResultPopulator == null) {
+-                    _searchResultPopulator = Addressables
+-                        .LoadAssetAsync<GameObject>("SettingTab/SearchResultPopulator")
+-                        .WaitForCompletion();
++                    _searchResultPopulator = YARG.WebAssets.Load<GameObject>("SettingTab/SearchResultPopulator");
+                 }
+                 var gameObject = Object.Instantiate(_searchResultPopulator, settingContainer);
+                 var populator = gameObject.GetComponent<SearchResultPopulator>();
+diff --git a/Assets/Script/Settings/Metadata/Tabs/MetadataTab.cs b/Assets/Script/Settings/Metadata/Tabs/MetadataTab.cs
+index ce45fc6a..274912dc 100644
+--- a/Assets/Script/Settings/Metadata/Tabs/MetadataTab.cs
++++ b/Assets/Script/Settings/Metadata/Tabs/MetadataTab.cs
+@@ -48,9 +48,7 @@ namespace YARG.Settings.Metadata
+                     {
+                         if (_headerPrefab == null)
+                         {
+-                            _headerPrefab = Addressables
+-                                .LoadAssetAsync<GameObject>("SettingTab/Header")
+-                                .WaitForCompletion();
++                            _headerPrefab = YARG.WebAssets.Load<GameObject>("SettingTab/Header");
+                         }
+                         // Spawn in the header
+                         var go = Object.Instantiate(_headerPrefab, container);
+@@ -66,9 +64,7 @@ namespace YARG.Settings.Metadata
+                     {
+                         if (_buttonPrefab == null)
+                         {
+-                            _buttonPrefab = Addressables
+-                                .LoadAssetAsync<GameObject>("SettingTab/Button")
+-                                .WaitForCompletion();
++                            _buttonPrefab = YARG.WebAssets.Load<GameObject>("SettingTab/Button");
+                         }
+                         // Spawn the button
+                         var go = Object.Instantiate(_buttonPrefab, container);
+@@ -83,9 +79,7 @@ namespace YARG.Settings.Metadata
+                     {
+                         if (_textPrefab == null)
+                         {
+-                            _textPrefab = Addressables
+-                                .LoadAssetAsync<GameObject>("SettingTab/Text")
+-                                .WaitForCompletion();
++                            _textPrefab = YARG.WebAssets.Load<GameObject>("SettingTab/Text");
+                         }
+                         // Spawn in the header
+                         var go = Object.Instantiate(_textPrefab, container);
+diff --git a/Assets/Script/Settings/Metadata/Tabs/PresetSubTab.cs b/Assets/Script/Settings/Metadata/Tabs/PresetSubTab.cs
+index 6152499c..be168487 100644
+--- a/Assets/Script/Settings/Metadata/Tabs/PresetSubTab.cs
++++ b/Assets/Script/Settings/Metadata/Tabs/PresetSubTab.cs
+@@ -23,9 +23,7 @@ namespace YARG.Settings.Metadata
+         protected static void SpawnHeader(Transform container, string unlocalizedText)
+         {
+             if (_headerPrefab == null) {
+-                _headerPrefab = Addressables
+-                    .LoadAssetAsync<GameObject>("SettingTab/Header")
+-                    .WaitForCompletion();
++                _headerPrefab = YARG.WebAssets.Load<GameObject>("SettingTab/Header");
+             }
+             // Spawn in the header
+             var go = Object.Instantiate(_headerPrefab, container);
+diff --git a/Assets/Script/Settings/Metadata/Tabs/PresetsTab.cs b/Assets/Script/Settings/Metadata/Tabs/PresetsTab.cs
+index 534f8df7..9a2426ea 100644
+--- a/Assets/Script/Settings/Metadata/Tabs/PresetsTab.cs
++++ b/Assets/Script/Settings/Metadata/Tabs/PresetsTab.cs
+@@ -98,13 +98,16 @@ namespace YARG.Settings.Metadata
+         {
+             _ignoredPathUpdates.Clear();
+ 
++#if !UNITY_WEBGL
+             _watcher = new FileSystemWatcher(CustomContentManager.CustomizationDirectory, "*.json")
+             {
+                 EnableRaisingEvents = true,
+                 IncludeSubdirectories = true
+             };
++#endif
+ 
+             // This is async, so we must queue an action for the main thread
++#if !UNITY_WEBGL
+             _watcher.Changed += (_, args) =>
+             {
+                 YargLogger.LogDebug("Preset change detected!");
+@@ -115,6 +118,7 @@ namespace YARG.Settings.Metadata
+                     OnPresetChanged(args.FullPath);
+                 });
+             };
++#endif
+         }
+ 
+         private void OnPresetChanged(string path)
+@@ -162,27 +166,19 @@ namespace YARG.Settings.Metadata
+         {
+             if (_presetTypeDropdown == null)
+             {
+-                _presetTypeDropdown = Addressables
+-                    .LoadAssetAsync<GameObject>("SettingTab/PresetTypeDropdown")
+-                    .WaitForCompletion();
++                _presetTypeDropdown = YARG.WebAssets.Load<GameObject>("SettingTab/PresetTypeDropdown");
+             }
+             if (_presetDropdown == null)
+             {
+-                 _presetDropdown = Addressables
+-                    .LoadAssetAsync<GameObject>("SettingTab/PresetDropdown")
+-                    .WaitForCompletion();
++                 _presetDropdown = YARG.WebAssets.Load<GameObject>("SettingTab/PresetDropdown");
+             }
+             if (_presetActions == null)
+             {
+-                 _presetActions = Addressables
+-                    .LoadAssetAsync<GameObject>("SettingTab/PresetActions")
+-                    .WaitForCompletion();
++                 _presetActions = YARG.WebAssets.Load<GameObject>("SettingTab/PresetActions");
+             }
+             if (_presetDefaultText == null)
+             {
+-                 _presetDefaultText = Addressables
+-                    .LoadAssetAsync<GameObject>("SettingTab/PresetDefaultText")
+-                    .WaitForCompletion();
++                 _presetDefaultText = YARG.WebAssets.Load<GameObject>("SettingTab/PresetDefaultText");
+             }
+ 
+             // Try to get the preset, and if unsuccessful, load the default one instead
+diff --git a/Assets/Script/Settings/Metadata/Tabs/SongManagerTab.cs b/Assets/Script/Settings/Metadata/Tabs/SongManagerTab.cs
+index 4557e767..248496bc 100644
+--- a/Assets/Script/Settings/Metadata/Tabs/SongManagerTab.cs
++++ b/Assets/Script/Settings/Metadata/Tabs/SongManagerTab.cs
+@@ -19,15 +19,11 @@ namespace YARG.Settings.Metadata
+         {
+             if (_songManagerHeader == null)
+             {
+-                 _songManagerHeader = Addressables
+-                    .LoadAssetAsync<GameObject>("SettingTab/SongManagerHeader")
+-                    .WaitForCompletion();
++                 _songManagerHeader = YARG.WebAssets.Load<GameObject>("SettingTab/SongManagerHeader");
+             }
+             if (_songManagerDirectory == null)
+             {
+-                 _songManagerDirectory = Addressables
+-                    .LoadAssetAsync<GameObject>("SettingTab/SongManagerDirectory")
+-                    .WaitForCompletion();
++                 _songManagerDirectory = YARG.WebAssets.Load<GameObject>("SettingTab/SongManagerDirectory");
+             }
+ 
+             // Spawn in the special header
+diff --git a/Assets/Script/Settings/Metadata/Tabs/Tab.cs b/Assets/Script/Settings/Metadata/Tabs/Tab.cs
+index 206e4578..55eb6e98 100644
+--- a/Assets/Script/Settings/Metadata/Tabs/Tab.cs
++++ b/Assets/Script/Settings/Metadata/Tabs/Tab.cs
+@@ -71,8 +71,7 @@ namespace YARG.Settings.Metadata
+         protected static BaseSettingVisual SpawnSettingVisual(ISettingType setting, Transform container)
+         {
+             // Spawn the setting
+-            var settingPrefab = Addressables.LoadAssetAsync<GameObject>(setting.AddressableName)
+-                .WaitForCompletion();
++            var settingPrefab = YARG.WebAssets.Load<GameObject>(setting.AddressableName);
+             var go = Object.Instantiate(settingPrefab, container);
+ 
+             // Set the setting, and cache the object
+diff --git a/Assets/Script/Settings/Preview/CharacterPreview.cs b/Assets/Script/Settings/Preview/CharacterPreview.cs
+index 75baf248..8ce52974 100644
+--- a/Assets/Script/Settings/Preview/CharacterPreview.cs
++++ b/Assets/Script/Settings/Preview/CharacterPreview.cs
+@@ -1,6 +1,5 @@
+ ﻿using TMPro;
+ using UnityEngine;
+-using UniVRM10;
+ using YARG.Venue.Characters;
+ 
+ namespace YARG.Settings.Preview
+@@ -10,7 +9,6 @@ namespace YARG.Settings.Preview
+         [SerializeField]
+         private Transform _characterContainer;
+ 
+-        private Vrm10Instance _vrmInstance;
+         private VRMCharacter  _vrmCharacter;
+         private GameObject    _character; // The instance, not the prefab loaded from the AssetBundle
+ 
+diff --git a/Assets/Script/Settings/Preview/CharacterPreviewUI.cs b/Assets/Script/Settings/Preview/CharacterPreviewUI.cs
+index ff0a5fad..34ba5b40 100644
+--- a/Assets/Script/Settings/Preview/CharacterPreviewUI.cs
++++ b/Assets/Script/Settings/Preview/CharacterPreviewUI.cs
+@@ -1,6 +1,5 @@
+ ﻿using TMPro;
+ using UnityEngine;
+-using UniVRM10;
+ 
+ namespace YARG.Settings.Preview
+ {
+@@ -20,19 +19,8 @@ namespace YARG.Settings.Preview
+                 return;
+             }
+ 
+-            var vrmInstance = character.GetComponent<Vrm10Instance>();
+-
+-            var authors = vrmInstance.Vrm.Meta.Authors;
+-
+-            var author = authors.Count switch
+-            {
+-                0 => "",
+-                1 => authors[0],
+-                _ => string.Join(", ", authors)
+-            };
+-
+-            _characterName.SetText(vrmInstance.Vrm.Meta.Name);
+-            _characterAuthor.SetText(author);
++            _characterName.SetText(character.name);
++            _characterAuthor.SetText(string.Empty);
+         }
+ 
+         public void Disable()
+diff --git a/Assets/Script/Settings/SettingsManager.Settings.cs b/Assets/Script/Settings/SettingsManager.Settings.cs
+index bb9bf9c3..52ab0d2f 100644
+--- a/Assets/Script/Settings/SettingsManager.Settings.cs
++++ b/Assets/Script/Settings/SettingsManager.Settings.cs
+@@ -120,7 +120,7 @@ namespace YARG.Settings
+ 
+             public ToggleSetting DisableDefaultBackground  { get; } = new(false);
+             public ToggleSetting DisableGlobalBackgrounds  { get; } = new(false);
+-            public ToggleSetting DisablePerSongBackgrounds { get; } = new(false);
++            public ToggleSetting DisablePerSongBackgrounds { get; } = new(true);
+             public ToggleSetting WaitForSongVideo          { get; } = new(true);
+ 
+ 
+@@ -299,7 +299,7 @@ namespace YARG.Settings
+ 
+             public ToggleSetting AlwaysOnDrumSFX { get; } = new(false);
+ 
+-            public ToggleSetting UseWhammyFx { get; } = new(true, v => GlobalAudioHandler.UseWhammyFx = v);
++            public ToggleSetting UseWhammyFx { get; } = new(false, v => GlobalAudioHandler.UseWhammyFx = v);
+ 
+             public SliderSetting WhammyPitchShiftAmount { get; } = new(1, 1, 5, v => GlobalAudioHandler.WhammyPitchShiftAmount = v);
+ 
+@@ -362,13 +362,13 @@ namespace YARG.Settings
+                      YARG.VenueAntiAliasingMethod.TAA,
+                  };
+ 
+-            public ToggleSetting VenuePostProcessing { get; } = new(true);
++            public ToggleSetting VenuePostProcessing { get; } = new(false);
+             public ToggleSetting ReduceFlashingLights { get; } = new(false);
+             public ResolutionSetting Resolution { get; } = new(ResolutionCallback);
+             public ToggleSetting FpsStats { get; } = new(false, FpsCounterCallback);
+ 
+-            public ToggleSetting LowQuality { get; } = new(false, LowQualityCallback);
+-            public ToggleSetting DisableBloom { get; } = new(false, DisableBloomCallback);
++            public ToggleSetting LowQuality { get; } = new(true, LowQualityCallback);
++            public ToggleSetting DisableBloom { get; } = new(true, DisableBloomCallback);
+             public ToggleSetting DisableFilmGrain { get; } = new(false, DisableFilmGrainCallback);
+ 
+             public DropdownSetting<StarPowerHighwayFxMode> StarPowerHighwayFx { get; }
+@@ -703,7 +703,10 @@ namespace YARG.Settings
+                 {
+                     return;
+                 }
+-                DataStreamController.Instance.HandleEnabledChanged(value);
++                if (DataStreamController.Instance != null)
++                {
++                    DataStreamController.Instance.HandleEnabledChanged(value);
++                }
+             }
+ 
+             private static void FontScalingCallback(float value)
+@@ -753,7 +756,11 @@ namespace YARG.Settings
+ 
+             private static void FpsCapCallback(int value)
+             {
++                #if UNITY_WEBGL
++                Application.targetFrameRate = -1;
++#else
+                 Application.targetFrameRate = value;
++#endif
+             }
+ 
+             private static void FullscreenModeCallback(FullScreenMode value)
+@@ -944,11 +951,11 @@ namespace YARG.Settings
+             private static async Task metronomePreview(MetronomeSample sample)
+             {
+                 GlobalAudioHandler.PlayMetronomeSoundEffect(sample, MetronomePitch.Hi);
+-                await Task.Delay(200);
++                await Cysharp.Threading.Tasks.UniTask.Delay(200);
+                 GlobalAudioHandler.PlayMetronomeSoundEffect(sample, MetronomePitch.Lo);
+-                await Task.Delay(200);
++                await Cysharp.Threading.Tasks.UniTask.Delay(200);
+                 GlobalAudioHandler.PlayMetronomeSoundEffect(sample, MetronomePitch.Lo);
+-                await Task.Delay(200);
++                await Cysharp.Threading.Tasks.UniTask.Delay(200);
+                 GlobalAudioHandler.PlayMetronomeSoundEffect(sample, MetronomePitch.Lo);
+             }
+ 
+diff --git a/Assets/Script/Settings/SettingsManager.cs b/Assets/Script/Settings/SettingsManager.cs
+index f2aa85c2..3ead6da0 100644
+--- a/Assets/Script/Settings/SettingsManager.cs
++++ b/Assets/Script/Settings/SettingsManager.cs
+@@ -290,7 +290,14 @@ namespace YARG.Settings
+                     continue;
+                 }
+ 
+-                settingType.ForceInvokeCallback();
++                try
++                {
++                    settingType.ForceInvokeCallback();
++                }
++                catch (Exception e)
++                {
++                    YargLogger.LogException(e, $"Failed to apply setting {field.Name}!");
++                }
+             }
+         }
+ 
+diff --git a/Assets/Script/Settings/Types/CustomCharacterSetting.cs b/Assets/Script/Settings/Types/CustomCharacterSetting.cs
+index f0f2aac0..c42b09b4 100644
+--- a/Assets/Script/Settings/Types/CustomCharacterSetting.cs
++++ b/Assets/Script/Settings/Types/CustomCharacterSetting.cs
+@@ -2,7 +2,6 @@
+ using System.Collections.Generic;
+ using System.IO;
+ using UnityEngine;
+-using UniVRM10;
+ using YARG.Settings.Customization;
+ using YARG.Venue;
+ using YARG.Venue.Characters;
+@@ -44,51 +43,6 @@ namespace YARG.Settings.Types
+             _possibleValues.Add(string.Empty);
+ 
+             var folder = CustomCharacterPath;
+-            string[] files = Directory.Exists(folder) ? Directory.GetFiles(folder, "*.yargchar") : Array.Empty<string>();
+-
+-            // Load the AssetBundles and pull the character names from the VrmInstance (and use the filename as a fallback for the display name)
+-            foreach (var file in files)
+-            {
+-                var bundle = AssetBundle.LoadFromFile(file);
+-                if (bundle == null)
+-                {
+-                    continue;
+-                }
+-
+-                var character = bundle.LoadAsset<GameObject>(BundleBackgroundManager.CHARACTER_PREFAB_PATH.ToLowerInvariant());
+-                if (character == null)
+-                {
+-                    bundle.Unload(true);
+-                    continue;
+-                }
+-
+-                var vrmInstance = character.GetComponent<Vrm10Instance>();
+-                if (vrmInstance == null)
+-                {
+-                    bundle.Unload(true);
+-                    continue;
+-                }
+-
+-                string name;
+-
+-                if (vrmInstance.Vrm != null && vrmInstance.Vrm.Meta != null && string.IsNullOrEmpty(vrmInstance.Vrm.Meta.Name))
+-                {
+-                    name = vrmInstance.Vrm.Meta.Name;
+-                }
+-                else
+-                {
+-                    name = Path.GetFileNameWithoutExtension(file);
+-                }
+-
+-                var venueCharacter = character.GetComponent<VenueCharacter>();
+-                if (venueCharacter != null && venueCharacter.Type != _characterType)
+-                {
+-                    _possibleValues.Add(file);
+-                    _fileToName[file] = name;
+-                }
+-
+-                bundle.Unload(true);
+-            }
+         }
+ 
+         public override string ValueToString(string value)
+diff --git a/Assets/Script/Song/Genrelizer.cs b/Assets/Script/Song/Genrelizer.cs
+index 7635b17e..beafbeb8 100644
+--- a/Assets/Script/Song/Genrelizer.cs
++++ b/Assets/Script/Song/Genrelizer.cs
+@@ -333,7 +333,7 @@ namespace YARG.Song
+             {
+                 if (File.Exists(genreVersionPath))
+                 {
+-                    currentVersion = await File.ReadAllTextAsync(genreVersionPath);
++                    currentVersion = File.ReadAllText(genreVersionPath);
+                 }
+             }
+             catch (Exception e)
+@@ -430,7 +430,7 @@ namespace YARG.Song
+                 }
+ 
+                 // Create the version txt
+-                await File.WriteAllTextAsync(Path.Combine(GenresFolder, "version.txt"), newestVersion);
++                File.WriteAllText(Path.Combine(GenresFolder, "version.txt"), newestVersion);
+ 
+                 // Delete the zip
+                 File.Delete(zipPath);
+diff --git a/Assets/Script/Song/SongContainer.cs b/Assets/Script/Song/SongContainer.cs
+index f55a1e66..4203876d 100644
+--- a/Assets/Script/Song/SongContainer.cs
++++ b/Assets/Script/Song/SongContainer.cs
+@@ -148,8 +148,14 @@ namespace YARG.Song
+                 directories.Add(setlistPath);
+             }
+ 
++            // Songs the player added on the page
++            if (System.IO.Directory.Exists("/songs") && !directories.Contains("/songs"))
++            {
++                directories.Add("/songs");
++            }
++
+             var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+-            var task = UniTask.RunOnThreadPool(() =>
++            var task = YARG.WebTasks.Run(() =>
+             {
+                 _songCache =  CacheHandler.RunScan(quick,
+                     PathHelper.SongCachePath,
+@@ -184,6 +190,8 @@ namespace YARG.Song
+             stopwatch.Stop();
+ 
+             YargLogger.LogFormatInfo("Scan time: {0}s", stopwatch.Elapsed.TotalSeconds);
++            // The scan opened every chart; the page can let go of what it kept
++            YARG.Web.WebFiles.Purge();
+             MusicLibraryMenu.SetReload(MusicLibraryReloadState.Full);
+             SongSources.LoadSprites(context);
+         }
+diff --git a/Assets/Script/Song/SongSources.cs b/Assets/Script/Song/SongSources.cs
+index e52c6607..d8976841 100644
+--- a/Assets/Script/Song/SongSources.cs
++++ b/Assets/Script/Song/SongSources.cs
+@@ -90,7 +90,7 @@ namespace YARG.Song
+                     string file = Path.Combine(root, $"{IconName}.png");
+                     if (File.Exists(file))
+                     {
+-                        using var image = await UniTask.RunOnThreadPool(() => YARGImage.Load(file));
++                        using var image = await YARG.WebTasks.Run(() => YARGImage.Load(file));
+                         if (image == null)
+                         {
+                             YargLogger.LogFormatWarning("Failed to load source icon `{0}`!", file);
+@@ -187,7 +187,7 @@ namespace YARG.Song
+             try
+             {
+                 if (File.Exists(sourceVersionPath))
+-                    currentVersion = await File.ReadAllTextAsync(sourceVersionPath);
++                    currentVersion = File.ReadAllText(sourceVersionPath);
+             }
+             catch (Exception e)
+             {
+@@ -243,7 +243,7 @@ namespace YARG.Song
+                     await request.SendWebRequest();
+                     if (request.result == UnityWebRequest.Result.Success)
+                     {
+-                        await File.WriteAllBytesAsync(zipPath, request.downloadHandler.data);
++                        File.WriteAllBytes(zipPath, request.downloadHandler.data);
+                     }
+                     else
+                     {
+@@ -281,7 +281,7 @@ namespace YARG.Song
+                 }
+ 
+                 // Create the version txt
+-                await File.WriteAllTextAsync(Path.Combine(SourcesFolder, "version.txt"), newestVersion);
++                File.WriteAllText(Path.Combine(SourcesFolder, "version.txt"), newestVersion);
+ 
+                 // Delete the zip
+                 File.Delete(zipPath);
+@@ -306,6 +306,14 @@ namespace YARG.Song
+                 customSourcesRead = true;
+             }
+ 
++#if UNITY_WEBGL && !UNITY_EDITOR
++            if (!File.Exists(Path.Combine(SourcesFolder, SOURCE_REPO_FOLDER, "base", "index.json")))
++            {
++                CreateBackupSource();
++                return;
++            }
++#endif
++
+             // Read regular sources
+             foreach (var index in SourceTypes)
+             {
+diff --git a/Assets/Script/Themes/ThemeManager.cs b/Assets/Script/Themes/ThemeManager.cs
+index 0585e6a6..4338986d 100644
+--- a/Assets/Script/Themes/ThemeManager.cs
++++ b/Assets/Script/Themes/ThemeManager.cs
+@@ -18,8 +18,16 @@ namespace YARG.Themes
+         private readonly Dictionary<ThemePreset, ThemeContainer> _themeContainers = new();
+         private ThemeContainer _defaultTheme;
+ 
+-        private void Start()
++        private readonly Cysharp.Threading.Tasks.UniTaskCompletionSource _ready = new();
++
++        /// <summary>Done when the default themes are built.</summary>
++        public Cysharp.Threading.Tasks.UniTask Ready => _ready.Task;
++
++        private async void Start()
+         {
++            // The themes are prefabs, which load after the menu is up
++            await Cysharp.Threading.Tasks.UniTask.WaitUntil(() => WebAssets.AllLoaded);
++
+             // Populate all of the default themes
+             foreach (var defaultPreset in ThemePreset.Defaults)
+             {
+@@ -27,6 +35,7 @@ namespace YARG.Themes
+             }
+ 
+             _defaultTheme = _themeContainers[ThemePreset.Default];
++            _ready.TrySetResult();
+         }
+ 
+         public GameObject CreateNotePrefabFromTheme(ThemePreset preset, VisualStyle style, GameObject noModelPrefab)
+diff --git a/Assets/Script/Themes/ThemePreset.cs b/Assets/Script/Themes/ThemePreset.cs
+index d0888093..a29acf78 100644
+--- a/Assets/Script/Themes/ThemePreset.cs
++++ b/Assets/Script/Themes/ThemePreset.cs
+@@ -26,9 +26,7 @@ namespace YARG.Themes
+         {
+             if (DefaultPreset)
+             {
+-                var themePrefab = Addressables
+-                    .LoadAssetAsync<GameObject>(AssetBundleThemePath)
+-                    .WaitForCompletion();
++                var themePrefab = YARG.WebAssets.Load<GameObject>(AssetBundleThemePath);
+ 
+                 return new ThemeContainer(themePrefab, true);
+             }
+diff --git a/Assets/Script/Venue/Characters/VRMCharacter.cs b/Assets/Script/Venue/Characters/VRMCharacter.cs
+index 592c9470..8fea71a6 100644
+--- a/Assets/Script/Venue/Characters/VRMCharacter.cs
++++ b/Assets/Script/Venue/Characters/VRMCharacter.cs
+@@ -1,448 +1,12 @@
+-﻿using System;
+-using System.Collections.Generic;
+-using DG.Tweening;
+-using UnityEngine;
+-using UniVRM10;
+-using YARG.Core.Chart;
+-using YARG.Core.Logging;
+-using LipsyncType = YARG.Core.Chart.LipsyncEvent.LipsyncType;
+-using YARG.Gameplay;
+-using YARG.Venue.VenueCamera;
+-
+ namespace YARG.Venue.Characters
+ {
++    /// <summary>VRM avatars are not in the web build.</summary>
+     public class VRMCharacter : VenueCharacter
+     {
+-        private Vrm10RuntimeExpression _expression;
+-        private List<LipsyncEvent>     _lipsyncEvents;
+-
+-        private ExpressionKey _browAggressive;
+-        private ExpressionKey _browDown;
+-        private ExpressionKey _browOpenmouthed;
+-        private ExpressionKey _squint;
+-
+-        private readonly Dictionary<string, ExpressionKey> _customExpressions = new();
+-
+-        private int _lipsyncIndex;
+-
+-        [Header("Lipsync Settings")]
+-        [SerializeField]
+-        [Tooltip("The expression key to activate for basic lipsync.")]
+-        private ExpressionKeyKind _expressionKey = ExpressionKeyKind.Ou;
+-        [SerializeField]
+-        [Tooltip("Set to true if you have the full set of RB expressions implemented.\n\nOtherwise, lipsync will only use the selected VRM default expression key.")]
+-        private bool _useFullLipsync;
+-        [SerializeField]
+-        [Tooltip("Set to true if you want to use custom animations instead of the default ones.")]
+         public bool UseCustomAnimations;
+-
+-        private ExpressionKey _lipsyncKey;
+-        private bool          _hasVrmInstance;
+-
+-        private Vector3 _initialPosition;
+-
+-        // For checking visibility
+-        private MeshRenderer _visibilityRenderer;
+-        private MeshFilter   _visibilityFilter;
+-        private Bounds       _visibilityBounds;
+-        private bool         _hasBounds;
+-
+-        private bool _wasVisible;
+-
+-        private static Mesh     _unitCubeMesh;
+-        private static Material _invisibleMaterial;
+-
+-        private bool HasLipsyncEvents => _lipsyncEvents != null && _lipsyncEvents.Count > 0;
+-
+-        public int ActionsPerAnimationCycle
+-        {
+-            get => _actionsPerAnimationCycle;
+-            set => _actionsPerAnimationCycle = value;
+-        }
+-
+-        public int FramesToFirstHit
+-        {
+-            get => _framesToFirstHit;
+-            set => _framesToFirstHit = value;
+-        }
+-
+-        private CameraManager _cameraManager;
+-
+-        public override void Initialize(CharacterManager characterManager = null)
+-        {
+-            _initialPosition = transform.position;
+-
+-            // Find camera manager
+-            _cameraManager = FindFirstObjectByType<CameraManager>();
+-
+-            SetupBoundsCheck();
+-
+-            _lipsyncKey = GetExpressionKey(_expressionKey);
+-            _characterManager = characterManager;
+-            VrmInstance = GetComponent<Vrm10Instance>();
+-            _hasVrmInstance = VrmInstance != null;
+-            _expression = VrmInstance.Runtime.Expression;
+-
+-            if (_characterManager != null)
+-            {
+-                _lipsyncEvents = _characterManager.LipsyncEvents;
+-            }
+-
+-            var clips = VrmInstance.Vrm.Expression.CustomClips;
+-
+-            foreach (var clip in clips)
+-            {
+-                _customExpressions[clip.name] = VrmInstance.Vrm.Expression.CreateKey(clip);
+-            }
+-
+-            base.Initialize(characterManager);
+-        }
+-
+-        protected override void Update()
+-        {
+-            if (_characterManager != null)
+-            {
+-                ProcessLipsync(_characterManager.SongTime);
+-            }
+-
+-            base.Update();
+-        }
+-
+-        private void LateUpdate()
+-        {
+-            if (!Application.isPlaying)
+-            {
+-                return;
+-            }
+-
+-            UpdateBounds();
+-        }
+-
+-        private void ProcessLipsync(double time)
+-        {
+-            // We may have initialized too early, so we need to protect against null reference and hope it fixes itself later
+-            if (_characterManager.LipsyncEvents == null)
+-            {
+-                return;
+-            }
+-
+-            while (_lipsyncIndex < _characterManager.LipsyncEvents.Count && _characterManager.LipsyncEvents[_lipsyncIndex].Time <= time)
+-            {
+-                var lipsyncEvent = _characterManager.LipsyncEvents[_lipsyncIndex];
+-
+-                SetExpression(lipsyncEvent);
+-
+-                _lipsyncIndex++;
+-            }
+-        }
+-
+-        private void SetExpression(LipsyncEvent lipsyncEvent)
+-        {
+-            if (!_hasVrmInstance)
+-            {
+-                return;
+-            }
+-
+-            if (TryGetExpressionKey(lipsyncEvent.Type, out var key))
+-            {
+-                _expression.SetWeight(key, lipsyncEvent.Value);
+-                return;
+-            }
+-
+-            // Couldn't find a default expression, so look for customs
+-            if (TryGetExpressionKey(lipsyncEvent.Type.ToString(), out key))
+-            {
+-                _expression.SetWeight(key, lipsyncEvent.Value);
+-            }
+-        }
+-
+-        public override void OnNote<T>(Note<T> note)
+-        {
+-            // If _useFullLipsync is set, we don't use the default expression or the note-based trigger
+-            // ...unless the chart doesn't have lipsync events
+-            if (!_hasVrmInstance || (_useFullLipsync && HasLipsyncEvents))
+-            {
+-                return;
+-            }
+-
+-            if (note is VocalNote vocalNote)
+-            {
+-                // Animate in/out of expression for animLength time
+-                float animLength = (float) vocalNote.TotalTimeLength * 0.1f;
+-                float offDelay = (float) vocalNote.TotalTimeLength * 0.9f;
+-
+-                var currentWeight = _expression.GetWeight(_lipsyncKey);
+-                DOVirtual.Float(currentWeight, 1f, animLength, x => _expression.SetWeight(_lipsyncKey, x))
+-                    .SetAutoKill(true);
+-                DOVirtual.DelayedCall(offDelay, () => ExpressionOff(_lipsyncKey, animLength));
+-            }
+-        }
+-
+-        private void ExpressionOff(ExpressionKey key, float length)
+-        {
+-            if (length > 0)
+-            {
+-                DOVirtual.Float(_expression.GetWeight(key), 0f, length, x => _expression.SetWeight(key, x)).SetAutoKill(true);
+-                return;
+-            }
+-
+-            _expression.SetWeight(key, 0f);
+-        }
+-
+-        private void SetupBoundsCheck()
+-        {
+-            if (_visibilityRenderer != null)
+-            {
+-                return;
+-            }
+-
+-            SetupBoundsCheckResources();
+-
+-            var boundsObject = new GameObject("Bounds Checker");
+-            boundsObject.transform.SetParent(transform, false);
+-            boundsObject.AddComponent<VisibilityForwarder>().Initialize(this);
+-            boundsObject.layer = LayerMask.NameToLayer("Venue");
+-
+-            _visibilityRenderer = boundsObject.AddComponent<MeshRenderer>();
+-            _visibilityFilter = boundsObject.AddComponent<MeshFilter>();
+-
+-            _visibilityFilter.sharedMesh = _unitCubeMesh;
+-            _visibilityRenderer.sharedMaterial = _invisibleMaterial;
+-            _visibilityRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+-            _visibilityRenderer.receiveShadows = false;
+-            _visibilityRenderer.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
+-            _visibilityRenderer.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
+-            _visibilityRenderer.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
+-
+-            _visibilityRenderer.transform.localPosition = Vector3.zero;
+-            _visibilityRenderer.transform.localRotation = Quaternion.identity;
+-            _visibilityRenderer.transform.localScale = Vector3.one;
+-
+-            _wasVisible = false;
+-            _hasBounds = false;
+-            _visibilityBounds = default;
+-        }
+-
+-        private static void SetupBoundsCheckResources()
+-        {
+-            if (_unitCubeMesh == null)
+-            {
+-                var tmp = GameObject.CreatePrimitive(PrimitiveType.Cube);
+-                _unitCubeMesh = tmp.GetComponent<MeshFilter>().mesh;
+-                Destroy(tmp);
+-            }
+-
+-            if (_invisibleMaterial == null)
+-            {
+-                _invisibleMaterial = new Material(Shader.Find("Shader Graphs/LitFadeTransparent")) { color = Color.clear };
+-            }
+-        }
+-
+-        private void UpdateBounds()
+-        {
+-            if (_visibilityRenderer == null)
+-            {
+-                return;
+-            }
+-
+-            var renderers = GetComponentsInChildren<Renderer>(false);
+-
+-            bool hasAny = false;
+-            Bounds worldBounds = default;
+-
+-            for (int i = 0; i < renderers.Length; i++)
+-            {
+-                var r = renderers[i];
+-                if (r == null || r == _visibilityRenderer)
+-                {
+-                    continue;
+-                }
+-
+-                if (!hasAny)
+-                {
+-                    worldBounds = r.bounds;
+-                    hasAny = true;
+-                }
+-                else
+-                {
+-                    worldBounds.Encapsulate(r.bounds);
+-                }
+-            }
+-
+-            _hasBounds = hasAny;
+-            _visibilityBounds = worldBounds;
+-
+-            if (hasAny)
+-            {
+-                _visibilityRenderer.transform.position = worldBounds.center;
+-                _visibilityRenderer.transform.rotation = Quaternion.identity;
+-                _visibilityRenderer.transform.localScale = worldBounds.size;
+-            }
+-        }
+-
+-        private void OnBecameVisible()
+-        {
+-            if (!Application.isPlaying)
+-            {
+-                return;
+-            }
+-
+-            _wasVisible = true;
+-        }
+-
+-        private void OnBecameInvisible()
+-        {
+-            if (!Application.isPlaying)
+-            {
+-                return;
+-            }
+-
+-            if (!_wasVisible)
+-            {
+-                return;
+-            }
+-
+-            _wasVisible = false;
+-
+-            if (!_hasBounds)
+-            {
+-                return;
+-            }
+-
+-            var cam = _cameraManager?.CurrentCamera;
+-            if (cam == null)
+-            {
+-                return;
+-            }
+-
+-            Vector3 destination = new Vector3(_initialPosition.x, transform.position.y, _initialPosition.z);
+-
+-            if (WouldBeVisible(cam, _visibilityBounds))
+-            {
+-                return;
+-            }
+-
+-            // Reset X and Z pos to their initial values
+-            transform.position = destination;
+-        }
+-
+-        private static bool WouldBeVisible(Camera cam, Bounds bounds)
+-        {
+-            var planes = GeometryUtility.CalculateFrustumPlanes(cam);
+-            return GeometryUtility.TestPlanesAABB(planes, bounds);
+-        }
+-
+-        private static bool IsMouthShape(LipsyncType type)
+-        {
+-            return type switch
+-            {
+-                LipsyncType.Bump_hi    => true,
+-                LipsyncType.Bump_lo    => true,
+-                LipsyncType.Cage_hi    => true,
+-                LipsyncType.Cage_lo    => true,
+-                LipsyncType.Church_hi  => true,
+-                LipsyncType.Church_lo  => true,
+-                LipsyncType.Earth_hi   => true,
+-                LipsyncType.Earth_lo   => true,
+-                LipsyncType.Eat_hi     => true,
+-                LipsyncType.Eat_lo     => true,
+-                LipsyncType.Fave_hi    => true,
+-                LipsyncType.Fave_lo    => true,
+-                LipsyncType.If_hi      => true,
+-                LipsyncType.If_lo      => true,
+-                LipsyncType.Neutral_hi => true,
+-                LipsyncType.Neutral_lo => true,
+-                LipsyncType.New_hi     => true,
+-                LipsyncType.New_lo     => true,
+-                LipsyncType.Oat_hi     => true,
+-                LipsyncType.Oat_lo     => true,
+-                LipsyncType.Ox_hi      => true,
+-                LipsyncType.Ox_lo      => true,
+-                LipsyncType.Roar_hi    => true,
+-                LipsyncType.Roar_lo    => true,
+-                LipsyncType.Size_hi    => true,
+-                LipsyncType.Size_lo    => true,
+-                LipsyncType.Though_hi  => true,
+-                LipsyncType.Though_lo  => true,
+-                LipsyncType.Told_hi    => true,
+-                LipsyncType.Told_lo    => true,
+-                LipsyncType.Wet_hi     => true,
+-                LipsyncType.Wet_lo     => true,
+-                _                      => false
+-            };
+-        }
+-
+-        public enum ExpressionKeyKind
+-        {
+-            Aa,
+-            Ih,
+-            Ou,
+-            Ee,
+-            Oh,
+-        }
+-
+-        private static ExpressionKey GetExpressionKey(ExpressionKeyKind kind)
+-        {
+-            return kind switch
+-            {
+-                ExpressionKeyKind.Aa => ExpressionKey.Aa,
+-                ExpressionKeyKind.Ih => ExpressionKey.Ih,
+-                ExpressionKeyKind.Ee => ExpressionKey.Ee,
+-                ExpressionKeyKind.Ou => ExpressionKey.Ou,
+-                ExpressionKeyKind.Oh => ExpressionKey.Oh,
+-                _                    => throw new ArgumentException("Invalid expression key kind"),
+-            };
+-        }
+-
+-        private bool TryGetExpressionKey(string keyName, out ExpressionKey key)
+-        {
+-            key = default;
+-
+-            if (_customExpressions.TryGetValue(keyName, out key))
+-            {
+-                return true;
+-            }
+-
+-            return false;
+-        }
+-
+-        private static bool TryGetExpressionKey(LipsyncType type, out ExpressionKey key)
+-        {
+-            ExpressionKey? possibleKey = type switch
+-            {
+-                LipsyncType.Blink => ExpressionKey.Blink,
+-                _ => null
+-            };
+-
+-            if (possibleKey.HasValue)
+-            {
+-                key = possibleKey.Value;
+-                return true;
+-            }
+-
+-            key = default;
+-
+-            return false;
+-        }
+-
+-        private sealed class VisibilityForwarder : MonoBehaviour
+-        {
+-            private VRMCharacter _owner;
+-
+-            public void Initialize(VRMCharacter owner)
+-            {
+-                _owner = owner;
+-            }
+-
+-            private void OnBecameVisible()
+-            {
+-                _owner?.OnBecameVisible();
+-            }
+-
+-            private void OnBecameInvisible()
+-            {
+-                _owner?.OnBecameInvisible();
+-            }
+-        }
++        public int ActionsPerAnimationCycle { get; set; }
++        public int FramesToFirstHit { get; set; }
++        public void Initialize() { }
++        public void SetPreviewIdle() { }
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/Assets/Script/Venue/Characters/VenueCharacter.cs b/Assets/Script/Venue/Characters/VenueCharacter.cs
+index ad240188..b400862b 100644
+--- a/Assets/Script/Venue/Characters/VenueCharacter.cs
++++ b/Assets/Script/Venue/Characters/VenueCharacter.cs
+@@ -3,7 +3,6 @@ using System.Collections.Generic;
+ using DG.Tweening;
+ using UnityEngine;
+ using UnityEngine.Serialization;
+-using UniVRM10;
+ using YARG.Core.Chart;
+ using YARG.Core.Logging;
+ using YARG.Core.Song;
+@@ -118,7 +117,6 @@ namespace YARG.Venue.Characters
+ 
+         private bool _hasAnimationController;
+ 
+-        protected Vrm10Instance VrmInstance;
+ 
+         [NonSerialized]
+         public AnimationStateType CurrentGenericState;
+@@ -538,22 +536,6 @@ namespace YARG.Venue.Characters
+                 SetHandAnimationForNote(gNote);
+             }
+ 
+-            if (note is Note<VocalNote> vocalNote)
+-            {
+-                if (VrmInstance != null)
+-                {
+-                    var expression = VrmInstance.Runtime.Expression;
+-
+-                    expression.SetWeight(ExpressionKey.Oh, 1.0f);
+-
+-                    DOTween.Sequence().AppendInterval((float) vocalNote.TimeLength).AppendCallback(() =>
+-                    {
+-                        expression.SetWeight(ExpressionKey.Oh, 0.0f);
+-                        expression.SetWeight(ExpressionKey.Happy, 1.0f);
+-                    }).SetAutoKill(true);
+-                }
+-            }
+-
+             if (note is Note<ProKeysNote>)
+             {
+ 
+diff --git a/Assets/Settings/High_Renderer.asset b/Assets/Settings/High_Renderer.asset
+index 191df170..0a2b5ff9 100644
+--- a/Assets/Settings/High_Renderer.asset
++++ b/Assets/Settings/High_Renderer.asset
+@@ -52,7 +52,6 @@ MonoBehaviour:
+     probeVolumeBlendStatesCS: {fileID: 0}
+   m_RendererFeatures:
+   - {fileID: -7153464507104564842}
+-  - {fileID: 981081718673866635}
+   m_RendererFeatureMap: 96e9aa74eec9b99c8b7f2f09a0809d0d
+   m_UseNativeRenderPass: 0
+   xrSystemData: {fileID: 11400000, guid: 60e1133243b97e347b653163a8c01b64, type: 2}
+@@ -82,19 +81,6 @@ MonoBehaviour:
+   m_DepthTextureFormat: 0
+   m_AccurateGbufferNormals: 0
+   m_IntermediateTextureMode: 1
+---- !u!114 &981081718673866635
+-MonoBehaviour:
+-  m_ObjectHideFlags: 0
+-  m_CorrespondingSourceObject: {fileID: 0}
+-  m_PrefabInstance: {fileID: 0}
+-  m_PrefabAsset: {fileID: 0}
+-  m_GameObject: {fileID: 0}
+-  m_Enabled: 1
+-  m_EditorHideFlags: 0
+-  m_Script: {fileID: 11500000, guid: 5b6d00cd3f0249a2b4ee7dc86f9a8d63, type: 3}
+-  m_Name: MToonOutlineRenderFeature
+-  m_EditorClassIdentifier: VRM10.MToon10::VRM10.MToon10.MToonOutlineRenderFeature
+-  m_Active: 1
+ --- !u!114 &4316112640509092536
+ MonoBehaviour:
+   m_ObjectHideFlags: 0
+diff --git a/Assets/Settings/Low_Renderer.asset b/Assets/Settings/Low_Renderer.asset
+index cf47a7d9..20a322a7 100644
+--- a/Assets/Settings/Low_Renderer.asset
++++ b/Assets/Settings/Low_Renderer.asset
+@@ -1,18 +1,5 @@
+ %YAML 1.1
+ %TAG !u! tag:unity3d.com,2011:
+---- !u!114 &-6321395133830740071
+-MonoBehaviour:
+-  m_ObjectHideFlags: 0
+-  m_CorrespondingSourceObject: {fileID: 0}
+-  m_PrefabInstance: {fileID: 0}
+-  m_PrefabAsset: {fileID: 0}
+-  m_GameObject: {fileID: 0}
+-  m_Enabled: 1
+-  m_EditorHideFlags: 0
+-  m_Script: {fileID: 11500000, guid: 5b6d00cd3f0249a2b4ee7dc86f9a8d63, type: 3}
+-  m_Name: MToonOutlineRenderFeature
+-  m_EditorClassIdentifier: VRM10.MToon10::VRM10.MToon10.MToonOutlineRenderFeature
+-  m_Active: 1
+ --- !u!114 &11400000
+ MonoBehaviour:
+   m_ObjectHideFlags: 0
+@@ -37,9 +24,8 @@ MonoBehaviour:
+     probeSamplingDebugMesh: {fileID: 0}
+     probeSamplingDebugTexture: {fileID: 0}
+     probeVolumeBlendStatesCS: {fileID: 0}
+-  m_RendererFeatures:
+-  - {fileID: -6321395133830740071}
+-  m_RendererFeatureMap: 99c722339ee445a8
++  m_RendererFeatures: []
++  m_RendererFeatureMap: 
+   m_UseNativeRenderPass: 0
+   xrSystemData: {fileID: 11400000, guid: 60e1133243b97e347b653163a8c01b64, type: 2}
+   postProcessData: {fileID: 11400000, guid: 66f375f5df7dfc84ca908273b0038a93, type: 2}
+diff --git a/Assets/UniversalRenderPipelineGlobalSettings.asset b/Assets/UniversalRenderPipelineGlobalSettings.asset
+index accd3b07..48a22fdf 100644
+--- a/Assets/UniversalRenderPipelineGlobalSettings.asset
++++ b/Assets/UniversalRenderPipelineGlobalSettings.asset
+@@ -65,6 +65,8 @@ MonoBehaviour:
+       - rid: 4391374056746123264
+       - rid: 4391374056746123265
+       - rid: 4391374056746123266
++      - rid: 6960972956626059267
++      - rid: 6960972956626059268
+     m_RuntimeSettings:
+       m_List:
+       - rid: 8889647198755880962
+@@ -80,7 +82,9 @@ MonoBehaviour:
+       - rid: 8889647198755880984
+       - rid: 8889647198755880985
+       - rid: 8889647198755880986
+-  m_AssetVersion: 9
++      - rid: 4391374056746123265
++      - rid: 6960972956626059267
++  m_AssetVersion: 10
+   m_ObsoleteDefaultVolumeProfile: {fileID: 0}
+   m_RenderingLayerNames:
+   - Default
+@@ -126,6 +130,18 @@ MonoBehaviour:
+       data:
+         m_Version: 0
+         m_UberPostShader: {fileID: 4800000, guid: fe4f13c1004a07d4ea1e30bfd0326d9e, type: 3}
++    - rid: 6960972956626059267
++      type: {class: UniversalRenderPipelineRuntimeTerrainShaders, ns: UnityEngine.Rendering.Universal, asm: Unity.RenderPipelines.Universal.Runtime}
++      data:
++        m_Version: 0
++        m_TerrainDetailLit: {fileID: 4800000, guid: f6783ab646d374f94b199774402a5144, type: 3}
++        m_TerrainDetailGrassBillboard: {fileID: 4800000, guid: 29868e73b638e48ca99a19ea58c48d90, type: 3}
++        m_TerrainDetailGrass: {fileID: 4800000, guid: e507fdfead5ca47e8b9a768b51c291a1, type: 3}
++    - rid: 6960972956626059268
++      type: {class: URPTerrainShaderSetting, ns: UnityEngine.Rendering.Universal, asm: Unity.RenderPipelines.Universal.Runtime}
++      data:
++        m_Version: 0
++        m_IncludeTerrainShaders: 1
+     - rid: 8889647198755880960
+       type: {class: Renderer2DResources, ns: UnityEngine.Rendering.Universal, asm: Unity.RenderPipelines.Universal.Runtime}
+       data:
+@@ -219,9 +235,9 @@ MonoBehaviour:
+         m_CoreBlitPS: {fileID: 4800000, guid: 93446b5c5339d4f00b85c159e1159b7c, type: 3}
+         m_CoreBlitColorAndDepthPS: {fileID: 4800000, guid: d104b2fc1ca6445babb8e90b0758136b, type: 3}
+         m_SamplingPS: {fileID: 4800000, guid: 04c410c9937594faa893a11dceb85f7e, type: 3}
+-        m_TerrainDetailLit: {fileID: 4800000, guid: f6783ab646d374f94b199774402a5144, type: 3}
+-        m_TerrainDetailGrassBillboard: {fileID: 4800000, guid: 29868e73b638e48ca99a19ea58c48d90, type: 3}
+-        m_TerrainDetailGrass: {fileID: 4800000, guid: e507fdfead5ca47e8b9a768b51c291a1, type: 3}
++        m_TerrainDetailLit: {fileID: 0}
++        m_TerrainDetailGrassBillboard: {fileID: 0}
++        m_TerrainDetailGrass: {fileID: 0}
+     - rid: 8889647198755880970
+       type: {class: ScreenSpaceAmbientOcclusionDynamicResources, ns: UnityEngine.Rendering.Universal, asm: Unity.RenderPipelines.Universal.Runtime}
+       data:
+diff --git a/Packages/manifest.json b/Packages/manifest.json
+index 941a0be1..272733dc 100644
+--- a/Packages/manifest.json
++++ b/Packages/manifest.json
+@@ -23,35 +23,24 @@
+     }
+   ],
+   "dependencies": {
+-    "com.alexeyperov.unity-dependencies-hunter": "https://github.com/AlexeyPerov/Unity-Dependencies-Hunter.git#upm",
+     "com.coffee.softmask-for-ugui": "3.5.0",
+-    "com.cysharp.csprojmodifier": "https://github.com/Cysharp/CsprojModifier.git?path=src/CsprojModifier/Assets/CsprojModifier",
+     "com.cysharp.unitask": "2.5.3",
+-    "com.github-glitchenzo.nugetforunity": "4.5.0",
+     "com.lukestilson.openvat": "https://github.com/sharpen3d/openvat-unity.git",
+-    "com.marijnzwemmer.unity-toolbar-extender": "1.4.2",
+     "com.starasgames.tmpro-dynamic-data-cleaner": "1.0.0",
+-    "com.thenathannator.hidrogen": "0.5.3",
+     "com.thenathannator.plasticband": "0.9.0",
+     "com.unity.2d.sprite": "1.0.0",
+-    "com.unity.addressables": "2.8.0",
+-    "com.unity.ai.navigation": "2.0.9",
++    "com.unity.addressables": "2.9.1",
++    "com.unity.ai.navigation": "2.0.14",
+     "com.unity.animation.rigging": "1.4.1",
+-    "com.unity.cinemachine": "2.10.5",
+-    "com.unity.ide.rider": "3.0.40",
+-    "com.unity.ide.visualstudio": "2.0.27",
+-    "com.unity.inputsystem": "1.17.0",
+-    "com.unity.multiplayer.center": "1.0.1",
++    "com.unity.cinemachine": "2.10.7",
++    "com.unity.inputsystem": "1.20.0",
+     "com.unity.nuget.newtonsoft-json": "3.2.2",
+-    "com.unity.probuilder": "6.0.8",
++    "com.unity.probuilder": "6.1.2",
+     "com.unity.render-pipelines.universal": "17.3.0",
+-    "com.unity.timeline": "1.8.10",
++    "com.unity.timeline": "1.8.12",
+     "com.unity.ugui": "2.0.0",
+-    "com.vrmc.gltf": "https://github.com/vrm-c/UniVRM.git?path=/Packages/UniGLTF#v0.131.0",
+-    "com.vrmc.vrm": "https://github.com/vrm-c/UniVRM.git?path=/Packages/VRM10#v0.131.0",
+     "com.yasirkula.simplefilebrowser": "https://github.com/yasirkula/UnitySimpleFileBrowser.git",
+     "in.yarg.core": "file:../YARG.Core/YARG.Core",
+-    "jp.keijiro.minis": "https://github.com/TheNathannator/Minis.git?path=/Packages/jp.keijiro.minis#yarg",
+     "com.unity.modules.accessibility": "1.0.0",
+     "com.unity.modules.adaptiveperformance": "1.0.0",
+     "com.unity.modules.ai": "1.0.0",
+diff --git a/Packages/packages-lock.json b/Packages/packages-lock.json
+index dd6b0b94..4af0f4c2 100644
+--- a/Packages/packages-lock.json
++++ b/Packages/packages-lock.json
+@@ -1,12 +1,5 @@
+ {
+   "dependencies": {
+-    "com.alexeyperov.unity-dependencies-hunter": {
+-      "version": "https://github.com/AlexeyPerov/Unity-Dependencies-Hunter.git#upm",
+-      "depth": 0,
+-      "source": "git",
+-      "dependencies": {},
+-      "hash": "cc3272a399da40486beb953d838cb2a1e0db5408"
+-    },
+     "com.coffee.softmask-for-ugui": {
+       "version": "3.5.0",
+       "depth": 0,
+@@ -16,13 +9,6 @@
+       },
+       "url": "https://package.openupm.com"
+     },
+-    "com.cysharp.csprojmodifier": {
+-      "version": "https://github.com/Cysharp/CsprojModifier.git?path=src/CsprojModifier/Assets/CsprojModifier",
+-      "depth": 0,
+-      "source": "git",
+-      "dependencies": {},
+-      "hash": "e82080dac67f22fa0ef0b7c0aceadda92df76ec3"
+-    },
+     "com.cysharp.unitask": {
+       "version": "2.5.3",
+       "depth": 0,
+@@ -30,26 +16,12 @@
+       "dependencies": {},
+       "url": "https://package.openupm.com"
+     },
+-    "com.github-glitchenzo.nugetforunity": {
+-      "version": "4.5.0",
+-      "depth": 0,
+-      "source": "registry",
+-      "dependencies": {},
+-      "url": "https://package.openupm.com"
+-    },
+     "com.lukestilson.openvat": {
+       "version": "https://github.com/sharpen3d/openvat-unity.git",
+       "depth": 0,
+       "source": "git",
+       "dependencies": {},
+-      "hash": "515fb93d2933b13fd3a12c6b7776533bc1625eae"
+-    },
+-    "com.marijnzwemmer.unity-toolbar-extender": {
+-      "version": "1.4.2",
+-      "depth": 0,
+-      "source": "registry",
+-      "dependencies": {},
+-      "url": "https://package.openupm.com"
++      "hash": "e264f863ce29d7e3e081f81daf784a1fde02a661"
+     },
+     "com.starasgames.tmpro-dynamic-data-cleaner": {
+       "version": "1.0.0",
+@@ -58,15 +30,6 @@
+       "dependencies": {},
+       "url": "https://package.openupm.com"
+     },
+-    "com.thenathannator.hidrogen": {
+-      "version": "0.5.3",
+-      "depth": 0,
+-      "source": "registry",
+-      "dependencies": {
+-        "com.unity.inputsystem": "1.4.4"
+-      },
+-      "url": "https://package.openupm.com"
+-    },
+     "com.thenathannator.plasticband": {
+       "version": "0.9.0",
+       "depth": 0,
+@@ -83,7 +46,7 @@
+       "dependencies": {}
+     },
+     "com.unity.addressables": {
+-      "version": "2.8.0",
++      "version": "2.9.1",
+       "depth": 0,
+       "source": "registry",
+       "dependencies": {
+@@ -93,13 +56,13 @@
+         "com.unity.modules.jsonserialize": "1.0.0",
+         "com.unity.modules.imageconversion": "1.0.0",
+         "com.unity.modules.unitywebrequest": "1.0.0",
+-        "com.unity.scriptablebuildpipeline": "2.5.1",
++        "com.unity.scriptablebuildpipeline": "2.6.1",
+         "com.unity.modules.unitywebrequestassetbundle": "1.0.0"
+       },
+       "url": "https://packages.unity.com"
+     },
+     "com.unity.ai.navigation": {
+-      "version": "2.0.9",
++      "version": "2.0.14",
+       "depth": 0,
+       "source": "registry",
+       "dependencies": {
+@@ -119,7 +82,7 @@
+       "url": "https://packages.unity.com"
+     },
+     "com.unity.burst": {
+-      "version": "1.8.27",
++      "version": "1.8.30",
+       "depth": 1,
+       "source": "registry",
+       "dependencies": {
+@@ -129,7 +92,7 @@
+       "url": "https://packages.unity.com"
+     },
+     "com.unity.cinemachine": {
+-      "version": "2.10.5",
++      "version": "2.10.7",
+       "depth": 0,
+       "source": "registry",
+       "dependencies": {
+@@ -138,44 +101,26 @@
+       "url": "https://packages.unity.com"
+     },
+     "com.unity.collections": {
+-      "version": "2.6.2",
++      "version": "2.6.8",
+       "depth": 2,
+       "source": "registry",
+       "dependencies": {
+-        "com.unity.burst": "1.8.23",
++        "com.unity.burst": "1.8.29",
+         "com.unity.mathematics": "1.3.2",
+         "com.unity.test-framework": "1.4.6",
+-        "com.unity.nuget.mono-cecil": "1.11.5",
++        "com.unity.nuget.mono-cecil": "1.11.6",
+         "com.unity.test-framework.performance": "3.0.3"
+       },
+       "url": "https://packages.unity.com"
+     },
+     "com.unity.ext.nunit": {
+       "version": "2.0.5",
+-      "depth": 1,
++      "depth": 2,
+       "source": "builtin",
+       "dependencies": {}
+     },
+-    "com.unity.ide.rider": {
+-      "version": "3.0.40",
+-      "depth": 0,
+-      "source": "registry",
+-      "dependencies": {
+-        "com.unity.ext.nunit": "1.0.6"
+-      },
+-      "url": "https://packages.unity.com"
+-    },
+-    "com.unity.ide.visualstudio": {
+-      "version": "2.0.27",
+-      "depth": 0,
+-      "source": "registry",
+-      "dependencies": {
+-        "com.unity.test-framework": "1.1.33"
+-      },
+-      "url": "https://packages.unity.com"
+-    },
+     "com.unity.inputsystem": {
+-      "version": "1.17.0",
++      "version": "1.20.0",
+       "depth": 0,
+       "source": "registry",
+       "dependencies": {
+@@ -185,19 +130,11 @@
+     },
+     "com.unity.mathematics": {
+       "version": "1.3.3",
+-      "depth": 1,
++      "depth": 2,
+       "source": "registry",
+       "dependencies": {},
+       "url": "https://packages.unity.com"
+     },
+-    "com.unity.multiplayer.center": {
+-      "version": "1.0.1",
+-      "depth": 0,
+-      "source": "builtin",
+-      "dependencies": {
+-        "com.unity.modules.uielements": "1.0.0"
+-      }
+-    },
+     "com.unity.nuget.mono-cecil": {
+       "version": "1.11.6",
+       "depth": 3,
+@@ -213,7 +150,7 @@
+       "url": "https://packages.unity.com"
+     },
+     "com.unity.probuilder": {
+-      "version": "6.0.8",
++      "version": "6.1.2",
+       "depth": 0,
+       "source": "registry",
+       "dependencies": {
+@@ -264,7 +201,7 @@
+       }
+     },
+     "com.unity.scriptablebuildpipeline": {
+-      "version": "2.5.1",
++      "version": "2.6.1",
+       "depth": 1,
+       "source": "registry",
+       "dependencies": {
+@@ -307,7 +244,7 @@
+       }
+     },
+     "com.unity.test-framework.performance": {
+-      "version": "3.2.0",
++      "version": "3.5.0",
+       "depth": 3,
+       "source": "registry",
+       "dependencies": {
+@@ -317,7 +254,7 @@
+       "url": "https://packages.unity.com"
+     },
+     "com.unity.timeline": {
+-      "version": "1.8.10",
++      "version": "1.8.12",
+       "depth": 0,
+       "source": "registry",
+       "dependencies": {
+@@ -337,35 +274,12 @@
+         "com.unity.modules.imgui": "1.0.0"
+       }
+     },
+-    "com.vrmc.gltf": {
+-      "version": "https://github.com/vrm-c/UniVRM.git?path=/Packages/UniGLTF#v0.131.0",
+-      "depth": 0,
+-      "source": "git",
+-      "dependencies": {
+-        "com.unity.modules.animation": "1.0.0",
+-        "com.unity.modules.imgui": "1.0.0",
+-        "com.unity.modules.imageconversion": "1.0.0",
+-        "com.unity.test-framework": "1.4.6",
+-        "com.unity.mathematics": "1.2.6"
+-      },
+-      "hash": "3b99078d26b362733ad9bf463f98c83b8a1b4c9f"
+-    },
+-    "com.vrmc.vrm": {
+-      "version": "https://github.com/vrm-c/UniVRM.git?path=/Packages/VRM10#v0.131.0",
+-      "depth": 0,
+-      "source": "git",
+-      "dependencies": {
+-        "com.unity.timeline": "1.7.6",
+-        "com.vrmc.gltf": "0.131.0"
+-      },
+-      "hash": "3b99078d26b362733ad9bf463f98c83b8a1b4c9f"
+-    },
+     "com.yasirkula.simplefilebrowser": {
+       "version": "https://github.com/yasirkula/UnitySimpleFileBrowser.git",
+       "depth": 0,
+       "source": "git",
+       "dependencies": {},
+-      "hash": "e24fa529103603043f6dad1b66192ff72954ef6e"
++      "hash": "b9a2798fa5dbe92815dd6c9cb69e5c1ed69fff66"
+     },
+     "in.yarg.core": {
+       "version": "file:../YARG.Core/YARG.Core",
+@@ -373,23 +287,6 @@
+       "source": "local",
+       "dependencies": {}
+     },
+-    "jp.keijiro.minis": {
+-      "version": "https://github.com/TheNathannator/Minis.git?path=/Packages/jp.keijiro.minis#yarg",
+-      "depth": 0,
+-      "source": "git",
+-      "dependencies": {
+-        "jp.keijiro.rtmidi": "1.0.4",
+-        "com.unity.inputsystem": "1.0.1"
+-      },
+-      "hash": "29dee9f786d99cfae145d1972a39fb79117c1b8f"
+-    },
+-    "jp.keijiro.rtmidi": {
+-      "version": "1.0.4",
+-      "depth": 1,
+-      "source": "registry",
+-      "dependencies": {},
+-      "url": "https://registry.npmjs.com"
+-    },
+     "com.unity.modules.accessibility": {
+       "version": "1.0.0",
+       "depth": 0,
+diff --git a/ProjectSettings/EditorBuildSettings.asset b/ProjectSettings/EditorBuildSettings.asset
+index af2ed9b5..115e1332 100644
+--- a/ProjectSettings/EditorBuildSettings.asset
++++ b/ProjectSettings/EditorBuildSettings.asset
+@@ -21,9 +21,7 @@ EditorBuildSettings:
+     path: Assets/Scenes/ScoreScene.unity
+     guid: 1f8e472b7f899644ab72f4a2ade8a941
+   m_configObjects:
+-    com.unity.addressableassets: {fileID: 11400000, guid: 1d91d74c53e2e92468f3b6d5fcfa8bdf,
+-      type: 2}
+-    com.unity.input.settings: {fileID: 11400000, guid: 8efbce013f4e1c34895851b7038c76e9,
+-      type: 2}
+-    com.unity.localization.settings: {fileID: 11400000, guid: 2ffed9dcd47320f4986a850f05ff2ad5,
+-      type: 2}
++    com.unity.addressableassets: {fileID: 11400000, guid: 1d91d74c53e2e92468f3b6d5fcfa8bdf, type: 2}
++    com.unity.input.settings: {fileID: 11400000, guid: 8efbce013f4e1c34895851b7038c76e9, type: 2}
++    com.unity.localization.settings: {fileID: 11400000, guid: 2ffed9dcd47320f4986a850f05ff2ad5, type: 2}
++  m_UseUCBPForAssetBundles: 0
+diff --git a/ProjectSettings/ProjectSettings.asset b/ProjectSettings/ProjectSettings.asset
+index 174e9d99..cab8c383 100644
+--- a/ProjectSettings/ProjectSettings.asset
++++ b/ProjectSettings/ProjectSettings.asset
+@@ -66,6 +66,9 @@ PlayerSettings:
+   useOSAutorotation: 1
+   use32BitDisplayBuffer: 1
+   preserveFramebufferAlpha: 0
++  adjustIOSFPSUsingThermalState: 1
++  thermalStateSeriousIOSFPS: 30
++  thermalStateCriticalIOSFPS: 15
+   disableDepthAndStencilBuffers: 0
+   androidStartInFullscreen: 1
+   androidRenderOutsideSafeArea: 1
+@@ -114,6 +117,7 @@ PlayerSettings:
+   xboxEnableGuest: 0
+   xboxEnablePIXSampling: 0
+   metalFramebufferOnly: 0
++  metalUseMetalDisplayLink: 0
+   xboxOneResolution: 0
+   xboxOneSResolution: 0
+   xboxOneXResolution: 3
+@@ -570,6 +574,9 @@ PlayerSettings:
+   - m_BuildTarget: Standalone
+     m_StaticBatching: 1
+     m_DynamicBatching: 0
++  - m_BuildTarget: WebGL
++    m_StaticBatching: 0
++    m_DynamicBatching: 0
+   m_BuildTargetShaderSettings: []
+   m_BuildTargetGraphicsJobs: []
+   m_BuildTargetGraphicsJobMode: []
+@@ -589,6 +596,9 @@ PlayerSettings:
+   - m_BuildTarget: LinuxStandaloneSupport
+     m_APIs: 1500000011000000
+     m_Automatic: 0
++  - m_BuildTarget: WebGLSupport
++    m_APIs: 0b000000
++    m_Automatic: 0
+   m_BuildTargetVRSettings: []
+   m_DefaultShaderChunkSizeInMB: 16
+   m_DefaultShaderChunkCount: 0
+@@ -844,22 +854,22 @@ PlayerSettings:
+   blurSplashScreenBackground: 0
+   spritePackerPolicy: 
+   webGLMemorySize: 32
+-  webGLExceptionSupport: 1
++  webGLExceptionSupport: 2
+   webGLNameFilesAsHashes: 0
+   webGLShowDiagnostics: 0
+-  webGLDataCaching: 1
++  webGLDataCaching: 0
+   webGLDebugSymbols: 0
+   webGLEmscriptenArgs: 
+   webGLModulesDirectory: 
+-  webGLTemplate: APPLICATION:Default
++  webGLTemplate: APPLICATION:Minimal
+   webGLAnalyzeBuildSize: 0
+   webGLUseEmbeddedResources: 0
+-  webGLCompressionFormat: 0
++  webGLCompressionFormat: 2
+   webGLWasmArithmeticExceptions: 0
+   webGLLinkerTarget: 1
+   webGLThreadsSupport: 0
+   webGLDecompressionFallback: 0
+-  webGLInitialMemorySize: 32
++  webGLInitialMemorySize: 128
+   webGLMaximumMemorySize: 2048
+   webGLMemoryGrowthMode: 2
+   webGLMemoryLinearGrowthStep: 16
+@@ -873,14 +883,19 @@ PlayerSettings:
+   webEnableSubmoduleStrippingCompatibility: 0
+   scriptingDefineSymbols:
+     Standalone: ZSTRING_TEXTMESHPRO_SUPPORT
++    WebGL: ZSTRING_TEXTMESHPRO_SUPPORT
+   additionalCompilerArguments: {}
+   platformArchitecture: {}
+   scriptingBackend:
+     Android: 0
+-  il2cppCompilerConfiguration: {}
+-  il2cppCodeGeneration: {}
++    WebGL: 1
++  il2cppCompilerConfiguration:
++    WebGL: 1
++  il2cppCodeGeneration:
++    WebGL: 1
+   il2cppStacktraceInformation: {}
+-  managedStrippingLevel: {}
++  managedStrippingLevel:
++    WebGL: 4
+   incrementalIl2cppBuild: {}
+   suppressCommonWarnings: 1
+   allowUnsafeCode: 1
+diff --git a/ProjectSettings/ProjectVersion.txt b/ProjectSettings/ProjectVersion.txt
+index ee8469e9..bed7306b 100644
+--- a/ProjectSettings/ProjectVersion.txt
++++ b/ProjectSettings/ProjectVersion.txt
+@@ -1,2 +1,2 @@
+-m_EditorVersion: 6000.3.5f2
+-m_EditorVersionWithRevision: 6000.3.5f2 (3fa8bc678cb0)
++m_EditorVersion: 6000.3.21f1
++m_EditorVersionWithRevision: 6000.3.21f1 (c02631ffc030)
+diff --git a/Assets/Plugins/WebGL/yargaudio.jslib b/Assets/Plugins/WebGL/yargaudio.jslib
+new file mode 100644
+index 00000000..ba33c016
+--- /dev/null
++++ b/Assets/Plugins/WebGL/yargaudio.jslib
+@@ -0,0 +1,401 @@
++// Web Audio back end for YARG.Core's audio classes (replaces BASS).
++// Decoded audio lives in JS memory, never in the wasm heap.
++var YargAudioLib = {
++  $YA: {
++    ctx: null, master: null, decodeRate: 44100, low: false, next: 1, pending: 0,
++    buffers: {}, mixers: {}, channels: {}, voices: {},
++    // Decoding waits in a line: only a few files decode at once, so a small device never holds
++    // every stem's raw and decoded audio at the same moment (that is what ran it out of memory).
++    queue: [], running: 0, limit: 2,
++
++    init: function () {
++      if (YA.ctx) return;
++      var C = window.AudioContext || window.webkitAudioContext;
++      YA.ctx = new C({ latencyHint: 'interactive' });
++      YA.master = YA.ctx.createGain();
++      YA.master.connect(YA.ctx.destination);
++      // A small machine keeps less audio in memory: lower rates, and mono for instrument stems.
++      // (play/perf.js decides, and the player can override it)
++      YA.low = window.yargLowEnd !== undefined ? !!window.yargLowEnd : !!((navigator.deviceMemory && navigator.deviceMemory <= 4) || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4));
++      YA.decodeRate = YA.low ? 32000 : 44100;
++      var cores = navigator.hardwareConcurrency || 4;
++      YA.limit = YA.low ? (cores <= 2 ? 1 : 2) : 3;
++      var resume = function () { if (YA.ctx.state !== 'running') YA.ctx.resume(); };
++      window.addEventListener('pointerdown', resume, true);
++      window.addEventListener('keydown', resume, true);
++      window.yargAudio = YA;
++    },
++
++    // A decoded buffer. `refs` counts the mixers and samples that hold it.
++    // How a stem is kept: kind 0 backing track, 1 an instrument's stem, 2 a menu preview.
++    policy: function (kind) {
++      if (kind === 3) return { rate: YA.low ? 22050 : YA.decodeRate, mono: YA.low }; // a short sound effect
++      if (kind === 2) return { rate: YA.low ? 16000 : 32000, mono: true };
++      if (kind === 1 && YA.low) return { rate: 22050, mono: true };
++      return { rate: YA.decodeRate, mono: false };
++    },
++
++    // Averages a buffer's channels into one, so it takes half the memory or less.
++    // (Done by the browser's own audio renderer, off the page's thread: nothing stutters while it runs.)
++    toMono: function (buffer) {
++      if (buffer.numberOfChannels < 2) return Promise.resolve(buffer);
++      try {
++        var off = new OfflineAudioContext(1, buffer.length, buffer.sampleRate);
++        var src = off.createBufferSource();
++        src.buffer = buffer;
++        src.connect(off.destination);
++        src.start();
++        return off.startRendering();
++      } catch (e) {
++        return Promise.resolve(YA.toMonoSlow(buffer));
++      }
++    },
++
++    toMonoSlow: function (buffer) {
++      var out = new AudioBuffer({ length: buffer.length, numberOfChannels: 1, sampleRate: buffer.sampleRate });
++      var mixed = out.getChannelData(0), n = buffer.numberOfChannels, k = 1 / n;
++      for (var c = 0; c < n; c++) {
++        var data = buffer.getChannelData(c);
++        for (var i = 0; i < data.length; i++) mixed[i] += data[i] * k;
++      }
++      return out;
++    },
++
++    // `getBytes` runs only when its turn comes, so a file waiting in line holds no memory.
++    // kind 3 (a short sound effect) goes last and isn't counted by YA_Pending.
++    addBuffer: function (getBytes, kind) {
++      var id = YA.next++;
++      kind = kind || 0;
++      var entry = { buffer: null, failed: false, cancelled: false, started: false, kind: kind, getBytes: getBytes, counted: kind !== 3 };
++      YA.buffers[id] = entry;
++      if (entry.counted) YA.pending++;
++      YA.queue.push({ id: id, entry: entry });
++      YA.pump();
++      return id;
++    },
++
++    // The song's own stems first, then a menu preview (the newest one: the player has moved on from
++    // the older ones), then sound effects.
++    pump: function () {
++      while (YA.running < YA.limit && YA.queue.length) {
++        var best = 0, bestRank = 9;
++        for (var i = 0; i < YA.queue.length; i++) {
++          var kind = YA.queue[i].entry.kind;
++          var rank = kind === 3 ? 2 : (kind === 2 ? 1 : 0);
++          if (rank < bestRank || (rank === bestRank && rank === 1)) { best = i; bestRank = rank; }
++        }
++        var item = YA.queue.splice(best, 1)[0];
++        YA.run(item.id, item.entry);
++      }
++    },
++
++    run: function (id, entry) {
++      entry.started = true;
++      YA.running++;
++      var policy = YA.policy(entry.kind);
++      var getBytes = entry.getBytes;
++      entry.getBytes = null;
++      Promise.resolve().then(getBytes).then(function (bytes) {
++        var off = new OfflineAudioContext(2, 1, policy.rate);
++        return new Promise(function (ok, bad) { off.decodeAudioData(bytes, ok, bad); });
++      }).then(function (buffer) {
++        return policy.mono ? YA.toMono(buffer) : buffer;
++      }).then(function (buffer) {
++        if (!entry.cancelled) entry.buffer = buffer;
++      }).catch(function (err) {
++        if (!entry.cancelled) console.error('[yarg audio] decode failed', err);
++        entry.failed = true;
++      }).then(function () {
++        YA.running--;
++        if (entry.counted) YA.pending--;
++        // A mixer already playing picks the stem up as soon as it's ready.
++        if (entry.buffer) Object.keys(YA.mixers).forEach(function (key) {
++          var m = YA.mixers[key];
++          if (!m.playing) return;
++          m.channels.forEach(function (c) {
++            var ch = YA.channels[c];
++            if (ch.buffer === id) YA.startChannel(m, ch, Math.max(YA.ctx.currentTime, m.startAt), YA.position(m));
++          });
++        });
++        YA.pump();
++      });
++    },
++
++    // A buffer let go of before its turn is never decoded; one already decoding is dropped when it ends.
++    release: function (id) {
++      var entry = YA.buffers[id];
++      if (!entry) return;
++      entry.cancelled = true;
++      delete YA.buffers[id];
++      if (entry.started) return;
++      for (var i = 0; i < YA.queue.length; i++) {
++        if (YA.queue[i].id === id) {
++          YA.queue.splice(i, 1);
++          if (entry.counted) YA.pending--;
++          return;
++        }
++      }
++    },
++
++    position: function (m) {
++      if (!m.playing) return m.offset;
++      var t = YA.ctx.currentTime - m.startAt;
++      return m.offset + Math.max(0, t) * m.rate;
++    },
++
++    startChannel: function (m, ch, when, offset) {
++      YA.stopChannel(ch);
++      var entry = YA.buffers[ch.buffer];
++      if (!entry || !entry.buffer || offset >= entry.buffer.duration) return;
++      var src = YA.ctx.createBufferSource();
++      src.buffer = entry.buffer;
++      src.playbackRate.value = m.rate;
++      var nodes = [src];
++      if (ch.indices && ch.indices.length) {
++        var splitter = YA.ctx.createChannelSplitter(Math.max(1, entry.buffer.numberOfChannels));
++        var merger = YA.ctx.createChannelMerger(2);
++        src.connect(splitter);
++        nodes.push(splitter, merger);
++        for (var i = 0; i < ch.indices.length; i++) {
++          var index = ch.indices[i];
++          if (index >= entry.buffer.numberOfChannels) continue;
++          for (var side = 0; side < 2; side++) {
++            var level = ch.pan ? ch.pan[2 * i + side]
++              : (ch.indices.length === 1 ? 1 : (i % 2 === side ? 1 : 0));
++            if (!level) continue;
++            var g = YA.ctx.createGain();
++            g.gain.value = level;
++            splitter.connect(g, index);
++            g.connect(merger, 0, side);
++            nodes.push(g);
++          }
++        }
++        merger.connect(ch.gain);
++      } else {
++        src.connect(ch.gain);
++      }
++      src.start(when, Math.max(0, offset));
++      ch.nodes = nodes;
++    },
++
++    stopChannel: function (ch) {
++      if (!ch.nodes) return;
++      try { ch.nodes[0].stop(); } catch (e) {}
++      ch.nodes.forEach(function (n) { n.disconnect(); });
++      ch.nodes = null;
++    },
++
++    play: function (m) {
++      if (m.playing) return;
++      if (YA.ctx.state !== 'running') YA.ctx.resume();
++      var when = YA.ctx.currentTime + 0.01;
++      m.startAt = when;
++      m.playing = true;
++      m.channels.forEach(function (id) { YA.startChannel(m, YA.channels[id], when, m.offset); });
++    },
++
++    pause: function (m) {
++      if (!m.playing) return;
++      m.offset = YA.position(m);
++      m.playing = false;
++      m.channels.forEach(function (id) { YA.stopChannel(YA.channels[id]); });
++    },
++
++    startVoice: function (v, offset) {
++      var entry = YA.buffers[v.buffer];
++      if (!entry || !entry.buffer) return;
++      var src = YA.ctx.createBufferSource();
++      src.buffer = entry.buffer;
++      src.loop = v.loop;
++      src.connect(v.gain);
++      src.onended = function () { if (v.src === src) { v.src = null; v.playing = false; } };
++      src.start(0, offset);
++      v.src = src;
++      v.startAt = YA.ctx.currentTime - offset;
++      v.playing = true;
++    },
++
++    stopVoice: function (v, fade) {
++      if (!v.src) { v.playing = false; return; }
++      var src = v.src;
++      v.src = null;
++      v.playing = false;
++      try {
++        if (fade > 0) {
++          v.gain.gain.setTargetAtTime(0, YA.ctx.currentTime, fade / 4);
++          src.stop(YA.ctx.currentTime + fade);
++        } else {
++          src.stop();
++        }
++      } catch (e) {}
++    }
++  },
++
++  YA_Init: function () { YA.init(); },
++  YA_LatencyMs: function () {
++    return Math.round(((YA.ctx.baseLatency || 0) + (YA.ctx.outputLatency || 0)) * 1000);
++  },
++  YA_SetMaster: function (volume) { YA.master.gain.value = volume; },
++  YA_Pending: function () { return YA.pending; },
++
++  YA_Decode: function (ptr, length, kind) {
++    var copy = HEAPU8.slice(ptr, ptr + length).buffer;
++    return YA.addBuffer(function () { return copy; }, kind);
++  },
++  // The audio file stayed in the browser's song store; only its key came through C#.
++  YA_DecodeStored: function (keyPtr, kind) {
++    var key = UTF8ToString(keyPtr);
++    return YA.addBuffer(function () { return window.yargSongs.read(key); }, kind);
++  },
++  YA_BufferState: function (id) {
++    var e = YA.buffers[id];
++    return !e || e.failed ? -1 : (e.buffer ? 1 : 0);
++  },
++  YA_BufferDuration: function (id) {
++    var e = YA.buffers[id];
++    return e && e.buffer ? e.buffer.duration : 0;
++  },
++  YA_BufferFree: function (id) { YA.release(id); },
++
++  YA_MixerCreate: function () {
++    var id = YA.next++;
++    var gain = YA.ctx.createGain();
++    gain.connect(YA.master);
++    YA.mixers[id] = { gain: gain, channels: [], playing: false, offset: 0, startAt: 0, rate: 1 };
++    return id;
++  },
++  YA_ChannelCreate: function (mixerId, bufferId, indicesPtr, count, panPtr) {
++    var id = YA.next++;
++    var m = YA.mixers[mixerId];
++    var gain = YA.ctx.createGain();
++    gain.connect(m.gain);
++    var indices = count ? Array.from(HEAP32.subarray(indicesPtr >> 2, (indicesPtr >> 2) + count)) : null;
++    var pan = count && panPtr ? Array.from(HEAPF32.subarray(panPtr >> 2, (panPtr >> 2) + count * 2)) : null;
++    var ch = { mixer: mixerId, buffer: bufferId, gain: gain, indices: indices, pan: pan, nodes: null };
++    YA.channels[id] = ch;
++    m.channels.push(id);
++    if (m.playing) YA.startChannel(m, ch, YA.ctx.currentTime, YA.position(m));
++    return id;
++  },
++  YA_ChannelVolume: function (id, volume) {
++    var ch = YA.channels[id];
++    if (ch) ch.gain.gain.setTargetAtTime(volume, YA.ctx.currentTime, 0.008);
++  },
++  YA_ChannelFree: function (id) {
++    var ch = YA.channels[id];
++    if (!ch) return;
++    YA.stopChannel(ch);
++    ch.gain.disconnect();
++    var m = YA.mixers[ch.mixer];
++    if (m) m.channels = m.channels.filter(function (c) { return c !== id; });
++    delete YA.channels[id];
++  },
++
++  YA_MixerPlay: function (id) { YA.play(YA.mixers[id]); },
++  YA_MixerPause: function (id) { YA.pause(YA.mixers[id]); },
++  YA_MixerPosition: function (id) { return YA.position(YA.mixers[id]); },
++  YA_MixerSeek: function (id, position) {
++    var m = YA.mixers[id];
++    var was = m.playing;
++    YA.pause(m);
++    m.offset = Math.max(0, position);
++    if (was) YA.play(m);
++  },
++  YA_MixerRate: function (id, rate) {
++    var m = YA.mixers[id];
++    if (m.rate === rate) return;
++    if (m.playing) {
++      var now = Math.max(YA.ctx.currentTime, m.startAt);
++      m.offset = YA.position(m);
++      m.startAt = now;
++    }
++    m.rate = rate;
++    m.channels.forEach(function (c) {
++      var ch = YA.channels[c];
++      if (ch.nodes) ch.nodes[0].playbackRate.value = rate;
++    });
++  },
++  YA_MixerVolume: function (id, volume, seconds) {
++    var g = YA.mixers[id].gain.gain;
++    var now = YA.ctx.currentTime;
++    g.cancelScheduledValues(now);
++    if (seconds > 0) {
++      g.setValueAtTime(g.value, now);
++      g.linearRampToValueAtTime(volume, now + seconds);
++    } else {
++      g.setValueAtTime(volume, now);
++    }
++  },
++  YA_MixerFree: function (id) {
++    var m = YA.mixers[id];
++    if (!m) return;
++    YA.pause(m);
++    m.channels.forEach(function (c) {
++      YA.channels[c].gain.disconnect();
++      delete YA.channels[c];
++    });
++    m.gain.disconnect();
++    delete YA.mixers[id];
++  },
++
++  YA_VoiceCreate: function (bufferId, loop) {
++    var id = YA.next++;
++    var gain = YA.ctx.createGain();
++    gain.connect(YA.master);
++    YA.voices[id] = { buffer: bufferId, gain: gain, volume: 1, loop: !!loop, src: null, playing: false, paused: -1, startAt: 0 };
++    return id;
++  },
++  YA_VoicePlay: function (id, fadeIn) {
++    var v = YA.voices[id];
++    if (!v) return;
++    YA.stopVoice(v, 0);
++    var now = YA.ctx.currentTime;
++    v.gain.gain.cancelScheduledValues(now);
++    if (fadeIn > 0) {
++      v.gain.gain.setValueAtTime(0, now);
++      v.gain.gain.linearRampToValueAtTime(v.volume, now + fadeIn);
++    } else {
++      v.gain.gain.setValueAtTime(v.volume, now);
++    }
++    v.paused = -1;
++    YA.startVoice(v, 0);
++  },
++  YA_VoiceStop: function (id, fade) {
++    var v = YA.voices[id];
++    if (v) { v.paused = -1; YA.stopVoice(v, fade); }
++  },
++  YA_VoicePause: function (id) {
++    var v = YA.voices[id];
++    if (!v || !v.playing) return;
++    var duration = v.src.buffer.duration;
++    var at = (YA.ctx.currentTime - v.startAt) % duration;
++    YA.stopVoice(v, 0);
++    v.paused = at;
++  },
++  YA_VoiceResume: function (id) {
++    var v = YA.voices[id];
++    if (!v || v.paused < 0) return;
++    var at = v.paused;
++    v.paused = -1;
++    YA.startVoice(v, at);
++  },
++  YA_VoiceVolume: function (id, volume) {
++    var v = YA.voices[id];
++    if (!v) return;
++    v.volume = volume;
++    v.gain.gain.setValueAtTime(volume, YA.ctx.currentTime);
++  },
++  YA_VoicePlaying: function (id) {
++    var v = YA.voices[id];
++    return v && v.playing ? 1 : 0;
++  },
++  YA_VoiceFree: function (id) {
++    var v = YA.voices[id];
++    if (!v) return;
++    YA.stopVoice(v, 0);
++    v.gain.disconnect();
++    delete YA.voices[id];
++  }
++};
++autoAddDeps(YargAudioLib, '$YA');
++mergeInto(LibraryManager.library, YargAudioLib);
+diff --git a/Assets/Script/Audio/Web/WebAudio.cs b/Assets/Script/Audio/Web/WebAudio.cs
+new file mode 100644
+index 00000000..c3cfc4d1
+--- /dev/null
++++ b/Assets/Script/Audio/Web/WebAudio.cs
+@@ -0,0 +1,104 @@
++using System;
++using System.IO;
++using System.Runtime.InteropServices;
++using System.Text;
++using Cysharp.Threading.Tasks;
++
++namespace YARG.Audio.Web
++{
++    /// <summary>P/Invoke surface of Plugins/WebGL/yargaudio.jslib.</summary>
++    internal static class WebAudio
++    {
++        private const string LIB = "__Internal";
++
++        [DllImport(LIB)] public static extern void YA_Init();
++        [DllImport(LIB)] public static extern int YA_LatencyMs();
++        [DllImport(LIB)] public static extern void YA_SetMaster(float volume);
++        [DllImport(LIB)] public static extern int YA_Pending();
++        [DllImport(LIB)] private static extern int YA_Decode(byte[] data, int length, int kind);
++        [DllImport(LIB)] private static extern int YA_DecodeStored(string key, int kind);
++        [DllImport(LIB)] public static extern int YA_BufferState(int id);
++        [DllImport(LIB)] public static extern double YA_BufferDuration(int id);
++        [DllImport(LIB)] public static extern void YA_BufferFree(int id);
++        [DllImport(LIB)] public static extern int YA_MixerCreate();
++        [DllImport(LIB)] public static extern int YA_ChannelCreate(int mixer, int buffer, int[] indices, int count, float[] pan);
++        [DllImport(LIB)] public static extern void YA_ChannelVolume(int channel, float volume);
++        [DllImport(LIB)] public static extern void YA_ChannelFree(int channel);
++        [DllImport(LIB)] public static extern void YA_MixerPlay(int mixer);
++        [DllImport(LIB)] public static extern void YA_MixerPause(int mixer);
++        [DllImport(LIB)] public static extern double YA_MixerPosition(int mixer);
++        [DllImport(LIB)] public static extern void YA_MixerSeek(int mixer, double position);
++        [DllImport(LIB)] public static extern void YA_MixerRate(int mixer, float rate);
++        [DllImport(LIB)] public static extern void YA_MixerVolume(int mixer, float volume, double seconds);
++        [DllImport(LIB)] public static extern void YA_MixerFree(int mixer);
++        [DllImport(LIB)] public static extern int YA_VoiceCreate(int buffer, bool loop);
++        [DllImport(LIB)] public static extern void YA_VoicePlay(int voice, double fadeIn);
++        [DllImport(LIB)] public static extern void YA_VoiceStop(int voice, double fade);
++        [DllImport(LIB)] public static extern void YA_VoicePause(int voice);
++        [DllImport(LIB)] public static extern void YA_VoiceResume(int voice);
++        [DllImport(LIB)] public static extern void YA_VoiceVolume(int voice, float volume);
++        [DllImport(LIB)] public static extern int YA_VoicePlaying(int voice);
++        [DllImport(LIB)] public static extern void YA_VoiceFree(int voice);
++
++        /// <summary>First bytes of the stand-in files the song importer leaves in place of audio.</summary>
++        private static readonly byte[] STORED_MAGIC = Encoding.ASCII.GetBytes("YARGIDB1\n");
++
++        /// <summary>Starts decoding the rest of a stream. Returns a buffer id at once.</summary>
++        /// <summary>
++        /// How a decoded stem is kept: the backing track in stereo, an instrument's stem as mono
++        /// (so a song takes less memory on a small device), a menu preview smaller still.
++        /// </summary>
++        public const int KIND_BACKING = 0, KIND_INSTRUMENT = 1, KIND_PREVIEW = 2, KIND_SFX = 3;
++
++        public static int Decode(Stream stream, int kind)
++        {
++            if (YARG.Core.Audio.AudioHints.Previewing && kind != KIND_SFX)
++            {
++                kind = KIND_PREVIEW;
++            }
++
++            long start = stream.Position;
++            int length = checked((int) (stream.Length - start));
++
++            if (length > STORED_MAGIC.Length && length < 4096)
++            {
++                var small = ReadAll(stream, length);
++                if (small.AsSpan(0, STORED_MAGIC.Length).SequenceEqual(STORED_MAGIC))
++                {
++                    return YA_DecodeStored(
++                        Encoding.UTF8.GetString(small, STORED_MAGIC.Length, length - STORED_MAGIC.Length), kind);
++                }
++                return YA_Decode(small, small.Length, kind);
++            }
++
++            var data = ReadAll(stream, length);
++            return YA_Decode(data, data.Length, kind);
++        }
++
++        private static byte[] ReadAll(Stream stream, int length)
++        {
++            var data = new byte[length];
++            int done = 0;
++            while (done < length)
++            {
++                int read = stream.Read(data, done, length - done);
++                if (read <= 0)
++                {
++                    break;
++                }
++                done += read;
++            }
++            return data;
++        }
++
++        /// <summary>Waits until every started decode has finished.</summary>
++        public static async UniTask WaitForDecodes()
++        {
++            while (YA_Pending() > 0)
++            {
++                await UniTask.Yield();
++            }
++            WebAudioTicker.TickAll();
++        }
++    }
++}
+diff --git a/Assets/Script/Audio/Web/WebAudioManager.cs b/Assets/Script/Audio/Web/WebAudioManager.cs
+new file mode 100644
+index 00000000..04a64997
+--- /dev/null
++++ b/Assets/Script/Audio/Web/WebAudioManager.cs
+@@ -0,0 +1,273 @@
++using System;
++using System.Collections.Generic;
++using System.IO;
++using UnityEngine;
++using YARG.Core.Audio;
++using YARG.Core.Logging;
++
++namespace YARG.Audio.Web
++{
++    public sealed class WebAudioManager : AudioManager
++    {
++        private static readonly string[] FORMATS =
++        {
++            ".ogg", ".mogg", ".wav", ".mp3", ".opus",
++        };
++
++        protected override ReadOnlySpan<string> SupportedFormats => FORMATS;
++
++        public WebAudioManager()
++        {
++            WebAudio.YA_Init();
++            PlaybackLatency = WebAudio.YA_LatencyMs();
++            MinimumBufferLength = 0;
++            MaximumBufferLength = 5000;
++
++            LoadSfx();
++            LoadDrumSfx();
++            LoadVox();
++            LoadMetronome();
++        }
++
++        protected override StemMixer? CreateMixer(string name, float speed, double mixerVolume, bool clampStemVolume, bool normalize)
++        {
++            return new WebStemMixer(name, this, speed, mixerVolume, clampStemVolume);
++        }
++
++        // No microphones in the web build.
++        protected override MicDevice? GetInputDevice(string name) => null;
++        protected override List<(int id, string name)> GetAllInputDevices() => new();
++        protected override MicDevice? CreateInputDevice(int deviceId, string name) => null;
++
++        // The browser picks the output device.
++        protected override OutputChannel? CreateOutputChannel(int channelId) => null;
++        protected override OutputDevice? CreateOutputDevice(int deviceId, string name) => new WebOutputDevice(name);
++        protected override List<(int id, string name)> GetAllOutputDevices() => new() { (1, "Default") };
++        protected override int GetOutputChannelCount() => 2;
++        protected override OutputDevice? GetOutputDevice(string name) => new WebOutputDevice("Default");
++        protected override bool SetOutputDevice(string name) => true;
++
++        protected override void SetMasterVolume(double volume) => WebAudio.YA_SetMaster((float) volume);
++
++        protected override void SetBufferLength_Internal(int length) { }
++
++        internal static double ExponentialVolume(double volume) => Math.Pow(2, volume) - 1;
++
++        private static string? Find(string folder, string file)
++        {
++            string stem = Path.Combine(Helpers.PathHelper.StreamingAssetsPath, folder, file);
++            foreach (string format in FORMATS)
++            {
++                if (File.Exists(stem + format))
++                {
++                    return stem + format;
++                }
++            }
++            return null;
++        }
++
++        private static int DecodeFile(string path)
++        {
++            using var stream = File.OpenRead(path);
++            return WebAudio.Decode(stream, WebAudio.KIND_SFX);
++        }
++
++        private void LoadSfx()
++        {
++            SfxSamples = new SampleChannel[AudioHelpers.SfxSamples.Count];
++            foreach (var sample in AudioHelpers.SfxSamples)
++            {
++                string path = Find("sfx", sample.File);
++                if (path != null)
++                {
++                    SfxSamples[(int) sample.Kind] = new WebSampleChannel(sample.Kind, path, DecodeFile(path), sample.CanLoop);
++                }
++            }
++        }
++
++        private void LoadDrumSfx()
++        {
++            DrumSfxSamples = new DrumSampleChannel[AudioHelpers.DrumSamples.Count];
++            foreach (var sample in AudioHelpers.DrumSamples)
++            {
++                string path = Find("drumSfx", sample.File);
++                if (path != null)
++                {
++                    DrumSfxSamples[(int) sample.Kind] = new WebDrumSampleChannel(sample.Kind, path, DecodeFile(path));
++                }
++            }
++        }
++
++        private void LoadVox()
++        {
++            VoxSamples = new VoxSampleChannel[AudioHelpers.VoxSamples.Count];
++            foreach (var sample in AudioHelpers.VoxSamples)
++            {
++                string path = Find("vox", sample.File);
++                if (path != null)
++                {
++                    VoxSamples[(int) sample.Kind] = new WebVoxSampleChannel(sample.Kind, path, DecodeFile(path));
++                }
++            }
++        }
++
++        private void LoadMetronome()
++        {
++            MetronomeSamples = new MetronomeSampleChannel[AudioHelpers.MetronomeSamples.Count];
++            foreach (var sample in AudioHelpers.MetronomeSamples)
++            {
++                string hi = Find("metronome", sample.File);
++                string lo = Find("metronome", sample.AlternateFile);
++                if (hi != null && lo != null)
++                {
++                    MetronomeSamples[(int) sample.Kind] =
++                        new WebMetronomeSampleChannel(sample.Kind, hi, lo, DecodeFile(hi), DecodeFile(lo));
++                }
++            }
++        }
++    }
++
++    internal sealed class WebOutputDevice : OutputDevice
++    {
++        public WebOutputDevice(string name) : base(name) { }
++    }
++
++    /// <summary>A one-shot sound. The voice is made on first use, once the buffer is decoded.</summary>
++    internal sealed class WebVoice
++    {
++        private readonly int  _buffer;
++        private readonly bool _loop;
++        private          int  _handle;
++
++        public WebVoice(int buffer, bool loop)
++        {
++            _buffer = buffer;
++            _loop = loop;
++        }
++
++        public int Handle => _handle != 0 ? _handle : _handle = WebAudio.YA_VoiceCreate(_buffer, _loop);
++
++        public void Play(double volume, double fadeIn = 0)
++        {
++            WebAudio.YA_VoiceVolume(Handle, (float) volume);
++            WebAudio.YA_VoicePlay(Handle, fadeIn);
++        }
++
++        public void Free()
++        {
++            if (_handle != 0)
++            {
++                WebAudio.YA_VoiceFree(_handle);
++                _handle = 0;
++            }
++            WebAudio.YA_BufferFree(_buffer);
++        }
++    }
++
++    internal sealed class WebSampleChannel : SampleChannel
++    {
++        private readonly WebVoice _voice;
++        private          double   _volumeSetting;
++        private          float    _lastPlayed = -1;
++
++        public WebSampleChannel(SfxSample sample, string path, int buffer, bool loop) : base(sample, path, 1)
++        {
++            _voice = new WebVoice(buffer, loop);
++            _volumeSetting = GlobalAudioHandler.GetTrueVolume(SongStem.Sfx);
++        }
++
++        private double Volume => _volumeSetting * AudioHelpers.SfxSamples[(int) Sample].Volume;
++
++        protected override void Play_Internal(double duration)
++        {
++            if (Time.unscaledTime - _lastPlayed < PLAYBACK_SUPPRESS_THRESHOLD)
++            {
++                return;
++            }
++            _lastPlayed = Time.unscaledTime;
++            _voice.Play(Volume, duration);
++            AudioHelpers.SfxSamples[(int) Sample].IsPlaying = true;
++        }
++
++        protected override void Stop_Internal(double duration)
++        {
++            WebAudio.YA_VoiceStop(_voice.Handle, duration);
++            AudioHelpers.SfxSamples[(int) Sample].IsPlaying = false;
++        }
++
++        protected override void Pause_Internal() => WebAudio.YA_VoicePause(_voice.Handle);
++        protected override void Resume_Internal() => WebAudio.YA_VoiceResume(_voice.Handle);
++
++        protected override void SetVolume_Internal(double volume)
++        {
++            _volumeSetting = volume;
++            WebAudio.YA_VoiceVolume(_voice.Handle, (float) Volume);
++        }
++
++        protected override void SetEndCallback_Internal() { }
++        protected override void EndCallback_Internal(int _, int __, int ___, IntPtr ____) { }
++        protected override void SetOutputChannel_Internal(OutputChannel? channel) { }
++        protected override void DisposeUnmanagedResources() => _voice.Free();
++    }
++
++    internal sealed class WebDrumSampleChannel : DrumSampleChannel
++    {
++        private readonly WebVoice _voice;
++        private          double   _level = 1;
++
++        public WebDrumSampleChannel(DrumSfxSample sample, string path, int buffer) : base(sample, path, 1)
++        {
++            _voice = new WebVoice(buffer, false);
++        }
++
++        protected override void Play_Internal() => _voice.Play(_level);
++        protected override void SetVolume_Internal(double volume) => _level = volume;
++        protected override void SetOutputChannel_Internal(OutputChannel? channel) { }
++        protected override void DisposeUnmanagedResources() => _voice.Free();
++    }
++
++    internal sealed class WebVoxSampleChannel : VoxSampleChannel
++    {
++        private readonly WebVoice _voice;
++
++        public WebVoxSampleChannel(VoxSample sample, string path, int buffer) : base(sample, path)
++        {
++            _voice = new WebVoice(buffer, false);
++        }
++
++        protected override void Play_Internal() => _voice.Play(GlobalAudioHandler.GetTrueVolume(SongStem.VoxSample));
++
++        protected override void SetVolume_Internal(double volume) =>
++            WebAudio.YA_VoiceVolume(_voice.Handle, (float) volume);
++
++        protected override bool IsPlaying_Internal() => WebAudio.YA_VoicePlaying(_voice.Handle) != 0;
++        protected override void SetOutputChannel_Internal(OutputChannel? channel) { }
++        protected override void DisposeUnmanagedResources() => _voice.Free();
++    }
++
++    internal sealed class WebMetronomeSampleChannel : MetronomeSampleChannel
++    {
++        private readonly WebVoice _hi;
++        private readonly WebVoice _lo;
++
++        public WebMetronomeSampleChannel(MetronomeSample sample, string hiPath, string loPath, int hi, int lo)
++            : base(sample, hiPath, loPath)
++        {
++            _hi = new WebVoice(hi, false);
++            _lo = new WebVoice(lo, false);
++        }
++
++        private double Volume => GlobalAudioHandler.GetTrueVolume(SongStem.Metronome);
++
++        protected override void PlayHi_Internal() => _hi.Play(Volume);
++        protected override void PlayLo_Internal() => _lo.Play(Volume);
++        protected override void SetVolume_Internal(double volume) { }
++        protected override void SetOutputChannel_Internal(OutputChannel? channel) { }
++
++        protected override void DisposeUnmanagedResources()
++        {
++            _hi.Free();
++            _lo.Free();
++        }
++    }
++}
+diff --git a/Assets/Script/Audio/Web/WebStemMixer.cs b/Assets/Script/Audio/Web/WebStemMixer.cs
+new file mode 100644
+index 00000000..bfb7a33b
+--- /dev/null
++++ b/Assets/Script/Audio/Web/WebStemMixer.cs
+@@ -0,0 +1,328 @@
++using System;
++using System.Collections.Generic;
++using System.IO;
++using System.Linq;
++using UnityEngine;
++using YARG.Core.Audio;
++using YARG.Core.Logging;
++
++namespace YARG.Audio.Web
++{
++    public sealed class WebStemMixer : StemMixer
++    {
++        private readonly int       _handle;
++        private readonly List<int> _buffers = new();
++        private          double    _volume;
++        private          bool      _endRaised;
++
++        public override event Action SongEnd
++        {
++            add => _songEnd += value;
++            remove => _songEnd -= value;
++        }
++
++        internal WebStemMixer(string name, WebAudioManager manager, float speed, double volume, bool clampStemVolume)
++            : base(name, manager, clampStemVolume)
++        {
++            _handle = WebAudio.YA_MixerCreate();
++            SetVolume_Internal(volume);
++            SetSpeed_Internal(speed, true);
++            WebAudioTicker.Add(this);
++        }
++
++        /// <summary>
++        /// True once every stem is decoded (or failed). It cannot go back, so after the first time
++        /// neither it nor the song's length asks the browser again: nothing is asked or allocated per frame.
++        /// </summary>
++        private bool _settled;
++
++        /// <summary>False while any stem is still being decoded by the browser.</summary>
++        public override bool IsReady
++        {
++            get
++            {
++                if (_settled)
++                {
++                    return true;
++                }
++
++                for (int i = 0; i < _buffers.Count; i++)
++                {
++                    if (WebAudio.YA_BufferState(_buffers[i]) == 0)
++                    {
++                        return false;
++                    }
++                }
++
++                RefreshLength();
++                _settled = true;
++                return true;
++            }
++        }
++
++        private void RefreshLength()
++        {
++            double length = 0;
++            for (int i = 0; i < _buffers.Count; i++)
++            {
++                length = Math.Max(length, WebAudio.YA_BufferDuration(_buffers[i]));
++            }
++            _length = length;
++        }
++
++        internal void Tick()
++        {
++            if (!_settled)
++            {
++                // Still decoding: the length grows as stems arrive. (IsReady settles it once they all have.)
++                RefreshLength();
++                _ = IsReady;
++            }
++
++            if (_length <= 0 || IsPaused)
++            {
++                return;
++            }
++
++            bool ended = WebAudio.YA_MixerPosition(_handle) >= _length;
++            if (ended && !_endRaised)
++            {
++                _songEnd?.Invoke();
++            }
++            _endRaised = ended;
++        }
++
++        protected override int Play_Internal()
++        {
++            WebAudio.YA_MixerPlay(_handle);
++            return 0;
++        }
++
++        protected override int Pause_Internal()
++        {
++            WebAudio.YA_MixerPause(_handle);
++            return 0;
++        }
++
++        protected override void FadeIn_Internal(double maxVolume, double duration)
++        {
++            _volume = maxVolume;
++            WebAudio.YA_MixerVolume(_handle, (float) WebAudioManager.ExponentialVolume(maxVolume), duration);
++        }
++
++        protected override void FadeOut_Internal(double duration)
++        {
++            _volume = 0;
++            WebAudio.YA_MixerVolume(_handle, 0, duration);
++        }
++
++        protected override double GetPosition_Internal() => WebAudio.YA_MixerPosition(_handle);
++
++        protected override double GetVolume_Internal() => _volume;
++
++        protected override void SetPosition_Internal(double position)
++        {
++            _endRaised = false;
++            WebAudio.YA_MixerSeek(_handle, position);
++        }
++
++        protected override void SetVolume_Internal(double volume)
++        {
++            _volume = volume;
++            WebAudio.YA_MixerVolume(_handle, (float) WebAudioManager.ExponentialVolume(volume), 0);
++        }
++
++        // Web Audio has no tempo stretch: speeding up also raises the pitch.
++        protected override void SetSpeed_Internal(float speed, bool shiftPitch)
++        {
++            WebAudio.YA_MixerRate(_handle, Mathf.Clamp(speed, 0.07f, 15f));
++        }
++
++        // Nothing reads the output back in this build (the venue visualisers are off).
++        protected override int GetSampleData_Internal(float[] buffer)
++        {
++            Array.Clear(buffer, 0, buffer.Length);
++            return buffer.Length * sizeof(float);
++        }
++
++        protected override int GetFFTData_Internal(float[] buffer, int fftSize, bool complex)
++        {
++            Array.Clear(buffer, 0, buffer.Length);
++            return buffer.Length * sizeof(float);
++        }
++
++        protected override int GetLevel_Internal(float[] level)
++        {
++            Array.Clear(level, 0, level.Length);
++            return 0;
++        }
++
++        protected override bool AddChannels_Internal(Stream stream, params StemInfo[] stemInfos)
++        {
++            // Several channels in one file (a Rock Band mogg) are picked out by number, so those
++            // keep every channel. A plain stem file is the backing track or one instrument.
++            int kind = stemInfos.Any(info => info.Indices != null) || stemInfos.Any(info => info.Stem is SongStem.Song or SongStem.Crowd)
++                ? WebAudio.KIND_BACKING
++                : WebAudio.KIND_INSTRUMENT;
++
++            int buffer;
++            try
++            {
++                buffer = WebAudio.Decode(stream, kind);
++            }
++            catch (Exception e)
++            {
++                YargLogger.LogException(e, "Failed to read a stem");
++                return false;
++            }
++            _buffers.Add(buffer);
++            _settled = false;
++
++            foreach (var group in stemInfos.GroupBy(info => info.Stem))
++            {
++                var indices = new List<int>();
++                var pan = new List<float>();
++                bool hasPan = true;
++                foreach (var info in group)
++                {
++                    if (info.Indices == null)
++                    {
++                        continue;
++                    }
++                    indices.AddRange(info.Indices);
++                    if (info.Panning == null)
++                    {
++                        hasPan = false;
++                    }
++                    else
++                    {
++                        pan.AddRange(info.Panning);
++                    }
++                }
++
++                int channel = WebAudio.YA_ChannelCreate(_handle, buffer, indices.ToArray(), indices.Count,
++                    hasPan && pan.Count > 0 ? pan.ToArray() : null);
++                var stem = new WebStemChannel(_manager, group.Key, _clampStemVolume, channel);
++                stem.ApplyCurrentVolume();
++                _channels.Add(stem);
++            }
++
++            return true;
++        }
++
++        protected override bool RemoveChannel_Internal(SongStem stemToRemove)
++        {
++            int index = _channels.FindIndex(channel => channel.Stem == stemToRemove);
++            if (index == -1)
++            {
++                return false;
++            }
++            ((WebStemChannel) _channels[index]).Free();
++            _channels[index].Dispose();
++            _channels.RemoveAt(index);
++            return true;
++        }
++
++        protected override void SetBufferLength_Internal(int length) { }
++        protected override void SetOutputChannel_Internal(OutputChannel? channel) { }
++        protected override void SetOutputDevice_Internal(OutputDevice device) { }
++
++        protected override void DisposeManagedResources()
++        {
++            WebAudioTicker.Remove(this);
++            foreach (var channel in _channels)
++            {
++                channel.Dispose();
++            }
++        }
++
++        protected override void DisposeUnmanagedResources()
++        {
++            WebAudio.YA_MixerFree(_handle);
++            foreach (int buffer in _buffers)
++            {
++                WebAudio.YA_BufferFree(buffer);
++            }
++            _buffers.Clear();
++        }
++    }
++
++    public sealed class WebStemChannel : StemChannel
++    {
++        private readonly int  _handle;
++        private readonly bool _clamp;
++        private          bool _freed;
++
++        internal WebStemChannel(AudioManager manager, SongStem stem, bool clampVolume, int handle)
++            : base(manager, stem, clampVolume)
++        {
++            _handle = handle;
++            _clamp = clampVolume;
++        }
++
++        internal void ApplyCurrentVolume()
++        {
++            double volume = GlobalAudioHandler.GetTrueVolume(Stem);
++            SetVolume_Internal(_clamp ? Math.Max(volume, MINIMUM_STEM_VOLUME) : volume);
++        }
++
++        internal void Free()
++        {
++            if (!_freed)
++            {
++                _freed = true;
++                WebAudio.YA_ChannelFree(_handle);
++            }
++        }
++
++        // This is what mutes a stem when the player misses a note.
++        protected override void SetVolume_Internal(double newVolume)
++        {
++            if (!_freed)
++            {
++                WebAudio.YA_ChannelVolume(_handle, (float) WebAudioManager.ExponentialVolume(newVolume));
++            }
++        }
++
++        // No whammy pitch bend or star power reverb in the web build.
++        protected override void SetWhammyPitch_Internal(float percent) { }
++        protected override float GetWhammyPitch_Internal() => 0f;
++        protected override void SetReverb_Internal(bool reverb) { }
++
++        // Stems share the mixer's clock; the mixer does the seeking.
++        protected override void SetPosition_Internal(double position) { }
++    }
++
++    /// <summary>Raises song-end events and keeps mixer lengths current.</summary>
++    internal sealed class WebAudioTicker : MonoBehaviour
++    {
++        private static readonly List<WebStemMixer> MIXERS = new();
++        private static WebAudioTicker _instance;
++
++        public static void Add(WebStemMixer mixer)
++        {
++            if (_instance == null)
++            {
++                var obj = new GameObject(nameof(WebAudioTicker));
++                DontDestroyOnLoad(obj);
++                _instance = obj.AddComponent<WebAudioTicker>();
++            }
++            MIXERS.Add(mixer);
++        }
++
++        public static void Remove(WebStemMixer mixer) => MIXERS.Remove(mixer);
++
++        public static void TickAll()
++        {
++            for (int i = MIXERS.Count - 1; i >= 0; --i)
++            {
++                if (i < MIXERS.Count)
++                {
++                    MIXERS[i].Tick();
++                }
++            }
++        }
++
++        private void Update() => TickAll();
++    }
++}

@@ -5,6 +5,7 @@ import com.oracle.svm.webimage.wasmgc.annotation.WasmExport;
 import com.google.common.collect.ArrayListMultimap;
 import com.mojang.authlib.GameProfile;
 import com.mojang.authlib.SignatureState;
+import com.mojang.authlib.minecraft.MinecraftProfileTexture;
 import com.mojang.authlib.minecraft.MinecraftProfileTextures;
 import com.mojang.authlib.properties.Property;
 import com.mojang.authlib.properties.PropertyMap;
@@ -52,12 +53,16 @@ public final class BrowserSkinTextureCompat {
     private static final Map<Integer, Pending<?>> PENDING = new HashMap<>();
     private static final Map<Integer, CompletableFuture<Boolean>> SIGNATURE_PENDING =
             new HashMap<>();
+    private static final Map<Integer, CompletableFuture<MinecraftProfileTextures>> SKIN_LOOKUPS =
+            new HashMap<>();
 
     private static int nextRequestId;
     private static int nextSignatureRequestId;
     private static int nextProbeId;
     private static boolean callbacksInstalled;
     private static boolean signatureCallbacksInstalled;
+    private static int nextSkinLookupId;
+    private static boolean skinLookupCallbackInstalled;
     private static String lastLivePlayerState;
 
     private BrowserSkinTextureCompat() {
@@ -393,6 +398,53 @@ public final class BrowserSkinTextureCompat {
         });
     }
 
+    /**
+     * The same unpack, with the profile's UUID as extra context. Offline
+     * profiles carry no {@code textures} property, so vanilla would settle on
+     * a default skin. Instead the launcher page is asked which skin that
+     * player's launcher account wears (the account name is the player name,
+     * and the UUID is its offline-mode UUID). The answer is a same-origin,
+     * content-addressed PNG URL that then goes through Mojang's normal
+     * download, legacy conversion and registration. The launcher server is
+     * the authority for its own accounts, so the skin counts as SIGNED. No
+     * answer, or any failure, leaves the vanilla default skin.
+     */
+    public static CompletableFuture<MinecraftProfileTextures> supplyUnpackedAsync(
+            Supplier<MinecraftProfileTextures> supplier,
+            Executor executor,
+            Property packedTextures,
+            UUID profileId
+    ) {
+        if (packedTextures != null || profileId == null) {
+            return supplyUnpackedAsync(supplier, executor, packedTextures);
+        }
+        return lookupAccountSkin(profileId).handle((textures, failure) ->
+                failure == null && textures != null ? textures : MinecraftProfileTextures.EMPTY
+        );
+    }
+
+    private static CompletableFuture<MinecraftProfileTextures> lookupAccountSkin(UUID profileId) {
+        CompletableFuture<MinecraftProfileTextures> result = new CompletableFuture<>();
+        try {
+            int requestId;
+            synchronized (SKIN_LOOKUPS) {
+                if (!skinLookupCallbackInstalled) {
+                    installSkinLookupHandler();
+                    skinLookupCallbackInstalled = true;
+                }
+                requestId = ++nextSkinLookupId;
+                SKIN_LOOKUPS.put(requestId, result);
+            }
+            startSkinLookup(requestId, profileId.toString());
+        } catch (Throwable failure) {
+            synchronized (SKIN_LOOKUPS) {
+                SKIN_LOOKUPS.values().remove(result);
+            }
+            result.completeExceptionally(failure);
+        }
+        return result;
+    }
+
     private static CompletableFuture<Boolean> verifyProfileProperty(Property property) {
         CompletableFuture<Boolean> result = new CompletableFuture<>();
         int requestId;
@@ -435,6 +487,16 @@ public final class BrowserSkinTextureCompat {
     @JS("globalThis.mcWebSkinFetch.onSignatureFailure((id,message)=>"
             + "getExport('mcweb.skin.signature.failure')(id|0,toJavaString(String(message))));")
     private static native void installSignatureFailureHandler();
+
+    @JSRawCall
+    @JS("globalThis.mcWebSkinFetch.onSkinResult((id,model,url)=>"
+            + "getExport('mcweb.skin.lookup.result')(id|0,toJavaString(String(model)),"
+            + "toJavaString(String(url))));")
+    private static native void installSkinLookupHandler();
+
+    @JS.Coerce
+    @JS(value = "globalThis.mcWebSkinFetch.lookupSkin(id,uuid);", args = {"id", "uuid"})
+    private static native void startSkinLookup(int id, String uuid);
 
     @JS.Coerce
     @JS(value = "globalThis.mcWebSkinFetch.start(id,url);", args = {"id", "url"})
@@ -501,6 +563,30 @@ public final class BrowserSkinTextureCompat {
                     "Profile texture signature verification failed: " + message
             ));
         }
+    }
+
+    @WasmExport(value = "mcweb.skin.lookup.result",
+            comment = "Finish a launcher account skin lookup (empty url: no custom skin)")
+    public static void dispatchSkinLookup(int requestId, String model, String url) {
+        CompletableFuture<MinecraftProfileTextures> pending;
+        synchronized (SKIN_LOOKUPS) {
+            pending = SKIN_LOOKUPS.remove(requestId);
+        }
+        if (pending == null) {
+            return;
+        }
+        if (url == null || url.isEmpty()) {
+            pending.complete(MinecraftProfileTextures.EMPTY);
+            return;
+        }
+        Map<String, String> metadata = "slim".equals(model) ? Map.of("model", "slim") : Map.of();
+        dev.mcweb.graal.webgpu.BrowserGpu.reportProgress("skin-lookup:account-skin");
+        pending.complete(new MinecraftProfileTextures(
+                new MinecraftProfileTexture(url, metadata),
+                null,
+                null,
+                SignatureState.SIGNED
+        ));
     }
 
     private static Pending<?> take(int requestId) {

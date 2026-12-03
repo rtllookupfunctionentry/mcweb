@@ -5,7 +5,7 @@ import { join } from "node:path";
 // build.gradle is part of the executable source distribution. Keep its digest
 // pinned so a truncated or binary GitHub upload fails before Gradle parses it.
 // CRLF checkouts are normalized to LF before hashing for Windows Git clients.
-export const EXPECTED_BUILD_GRADLE_SHA256 = "a585114d6a57b0fafa7439ce2f7a536b6191784a7149118114fe8a4ac0220978";
+export const EXPECTED_BUILD_GRADLE_SHA256 = "66bf5c8302a431f2d3adcb10cd7ac682a67045fcf71230da101f1488ea72bd6d";
 
 const SOURCE_URL = "https://github.com/vano04/mcweb";
 

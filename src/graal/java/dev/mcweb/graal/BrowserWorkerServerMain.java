@@ -64,6 +64,22 @@ public final class BrowserWorkerServerMain {
             BrowserWorkerTransport.onPacket(BrowserWorkerServerMain::onPacket);
             BrowserWorkerTransport.onCommand(BrowserWorkerServerMain::startWorld);
             BrowserWorkerTransport.onState(BrowserWorkerServerMain::onState);
+            BrowserWorkerTransport.onPeer(new BrowserWorkerTransport.PeerHandler() {
+                @Override
+                public void open(int peerId) {
+                    openPeer(peerId);
+                }
+
+                @Override
+                public void packet(int peerId, byte[] bytes) {
+                    net.minecraft.network.Connection.receivePeerFrame(peerId, bytes);
+                }
+
+                @Override
+                public void close(int peerId) {
+                    net.minecraft.network.Connection.closePeerServer(peerId, "Connection lost");
+                }
+            });
 
             stage = "server:ready";
             BrowserWorkerTransport.reportProgress(stage);
@@ -176,31 +192,72 @@ public final class BrowserWorkerServerMain {
             BrowserWorkerTransport.sendSnapshot("");
             return;
         }
+        // Build 24: raw file entries when server-worker.js has the bytes bridge
+        // (no Base64, JSON or coerced string: ~2 s less Worker stall per 10 MB
+        // of world on a desktop); the JSON snapshot otherwise.
+        boolean raw = BrowserBytes.isAvailable();
+        boolean answered = false;
         try {
             BrowserWorkerTransport.reportProgress("server:snapshot-saving");
             long started = System.nanoTime();
             server.saveEverything(true, true, true);
             long saved = System.nanoTime();
-            String snapshot = BrowserWorldSnapshot.capture(
-                    BrowserWorkerWorldLoader.levelId(),
-                    worldDirectory
-            );
+            String size;
+            if (raw) {
+                int files = BrowserWorldSnapshot.pushFiles(worldDirectory);
+                BrowserBytes.push(BrowserBytes.SINK_SNAPSHOT_END, files,
+                        BrowserWorkerWorldLoader.levelId().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                answered = true;
+                size = "files=" + files;
+            } else {
+                String snapshot = BrowserWorldSnapshot.capture(
+                        BrowserWorkerWorldLoader.levelId(),
+                        worldDirectory
+                );
+                answered = true;
+                BrowserWorkerTransport.sendSnapshot(snapshot);
+                size = "chars=" + snapshot.length();
+            }
             long captured = System.nanoTime();
-            BrowserWorkerTransport.sendSnapshot(snapshot);
-            BrowserWorkerTransport.reportProgress("server:snapshot-sent chars=" + snapshot.length()
+            BrowserWorkerTransport.reportProgress("server:snapshot-sent " + size
                     + " saveMs=" + (saved - started) / 1_000_000L
                     + " captureMs=" + (captured - saved) / 1_000_000L
                     + " totalMs=" + (captured - started) / 1_000_000L);
         } catch (Throwable failure) {
             // Send the empty answer rather than none, so a failed save cannot be
             // mistaken for one still in flight, and report the cause separately.
-            BrowserWorkerTransport.sendSnapshot("");
+            if (!answered) {
+                try {
+                    if (raw) {
+                        BrowserBytes.push(BrowserBytes.SINK_SNAPSHOT_END, -1, new byte[0]);
+                    } else {
+                        BrowserWorkerTransport.sendSnapshot("");
+                    }
+                } catch (Throwable unanswerable) {
+                    // The page's snapshot wait times out instead.
+                }
+            }
             BrowserWorkerTransport.reportFailure(
                     "server:snapshot",
                     failure.getClass().getName(),
                     describeFailure(failure)
             );
         }
+    }
+
+    /**
+     * A friend connected to this hosted world. Players have offline profiles,
+     * so the server must not ask Mojang's session service about them; the
+     * integrated server turns authentication on in initServer.
+     */
+    private static void openPeer(int peerId) {
+        if (server == null || !transportAttached) {
+            BrowserWorkerTransport.closePeer(peerId);
+            return;
+        }
+        server.setUsesAuthentication(false);
+        net.minecraft.network.Connection.openPeerServer(peerId, server);
+        BrowserWorkerTransport.reportProgress("server:friend-connected#" + peerId);
     }
 
     private static void onPacket(byte[] data) {

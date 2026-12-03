@@ -76,3 +76,47 @@ source tree and `build.gradle` are the authoritative local build description.
 - **postject** (MIT) — the Windows bootstrap invokes one exact npm version to
   embed the local `cl.exe` and `vswhere.exe` JavaScript facades into copies of
   the verified Node executable.
+
+Launcher site (loaded by the browser, not bundled):
+
+- **Twemoji** graphics (CC-BY 4.0, Copyright Twitter, Inc. and other
+  contributors; maintained at jdecked/twemoji) — emoji pictures in chat,
+  loaded from jsDelivr.
+- **emojibase-data** (MIT) — emoji names and `:shortcodes:`, loaded from
+  jsDelivr only when the picker or autocomplete is used.
+- **Inter** (SIL Open Font License 1.1, The Inter Project Authors) — UI font,
+  loaded from jsDelivr via @fontsource-variable/inter.
+- UI icons in `web/social/icons.js` are drawn after **Feather Icons** (MIT)
+  and **Lucide** (ISC).
+- The block art in `web/launcher/blockart.js` is original and copies no game
+  textures.
+
+Gardendless page (`web/games/gardendless/`):
+
+- **brotli** decoder (MIT, Copyright 2017 Google Inc.) — `brotli-decode.js`
+  is `js/decode.js` from google/brotli v1.1.0, used to unpack the game from
+  the player's own download in their browser. Full MIT text:
+
+  > Permission is hereby granted, free of charge, to any person obtaining a copy
+  > of this software and associated documentation files (the "Software"), to deal
+  > in the Software without restriction, including without limitation the rights
+  > to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  > copies of the Software, and to permit persons to whom the Software is
+  > furnished to do so, subject to the following conditions:
+  >
+  > The above copyright notice and this permission notice shall be included in
+  > all copies or substantial portions of the Software.
+  >
+  > THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  > IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  > FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  > AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  > LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+  > THE SOFTWARE.
+- PvZ2 Gardendless itself is not hosted here: each player loads it from their
+  own download, and it is unpacked into that browser only.
+- The game logos in `web/launcher/logos/` are the Minecraft logo (Mojang
+  Studios / Microsoft) and the PvZ2 Gardendless logo (its developers; Plants vs.
+  Zombies is a trademark of Electronic Arts). They are shown only to name the
+  games and belong to their owners.

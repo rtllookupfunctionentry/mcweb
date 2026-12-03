@@ -1,0 +1,24 @@
+name = "mcweb"
+pages_build_output_dir = "dist/site"
+compatibility_date = "2026-09-01"
+
+# Runs the API near the database (D1) instead of near each player: a page's
+# API calls make several database queries each, and those are the slow part.
+[placement]
+mode = "smart"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "mcweb-friends"
+database_id = "e87e4415-3687-404a-9be6-92b181f6cfdd"
+
+[[durable_objects.bindings]]
+name = "RT"
+class_name = "Hub"
+script_name = "mcweb-rt"
+
+# Game files the site hosts (functions/api/files/), for games whose makers allow it.
+# tools/host-files.mjs uploads them. Create the bucket once: npx wrangler r2 bucket create mcweb-games
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "mcweb-games"

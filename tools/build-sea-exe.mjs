@@ -11,6 +11,7 @@ const die = (message) => { console.error(`sea: ${message}`); process.exit(1); };
 const nodeDir = resolve(flag("node-dir") || die("--node-dir is required"));
 const shim = resolve(flag("shim") || die("--shim is required"));
 const out = resolve(flag("out") || die("--out is required"));
+const injector = flag("postject");
 const node = join(nodeDir, process.platform === "win32" ? "node.exe" : "node");
 const exists = async (path) => !!(await stat(path).catch(() => null));
 
@@ -54,8 +55,10 @@ try {
   // Keep the injector version exact. It is needed only to add the SEA resource
   // to a copy of the already verified Node executable.
   await run(node, [
-    join(nodeDir, "node_modules", "npm", "bin", "npx-cli.js"),
-    "--yes", "--package=postject@1.0.0-alpha.6", "postject",
+    ...(injector ? [resolve(injector)] : [
+      join(nodeDir, "node_modules", "npm", "bin", "npx-cli.js"),
+      "--yes", "--package=postject@1.0.0-alpha.6", "postject",
+    ]),
     out, "NODE_SEA_BLOB", join(work, "sea.blob"),
     "--sentinel-fuse", "NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2",
   ], {

@@ -1,0 +1,20 @@
+-- 2026-10-19 round 2: passwords + sessions, blocks, limits, world presence, chat tools, images, parties.
+ALTER TABLE users ADD COLUMN pw_hash TEXT;
+ALTER TABLE users ADD COLUMN pw_salt TEXT;
+ALTER TABLE users ADD COLUMN req_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN req_window INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN fail_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN fail_window INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN playing_with TEXT;
+CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
+CREATE TABLE IF NOT EXISTS blocks (a INTEGER NOT NULL, b INTEGER NOT NULL, PRIMARY KEY (a, b));
+ALTER TABLE messages ADD COLUMN party_id INTEGER;
+ALTER TABLE messages ADD COLUMN updated INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS messages_party ON messages(party_id, id);
+CREATE TABLE IF NOT EXISTS reactions (msg_id INTEGER NOT NULL, user_id INTEGER NOT NULL, emoji TEXT NOT NULL, PRIMARY KEY (msg_id, user_id, emoji));
+CREATE TABLE IF NOT EXISTS images (id TEXT PRIMARY KEY, owner INTEGER NOT NULL, data TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS parties (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, owner INTEGER NOT NULL, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS party_members (party_id INTEGER NOT NULL, user_id INTEGER NOT NULL, last_read INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (party_id, user_id));
+CREATE INDEX IF NOT EXISTS party_members_user ON party_members(user_id);

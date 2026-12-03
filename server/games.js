@@ -5,6 +5,8 @@ import { adminPerms, prefsOf } from "./auth.js";
 import { END_KEY, endFrom } from "./mcserver.js";
 import { HZ_END_KEY } from "./hzserver.js";
 import { nametagWhoStep, nametagsFrom } from "./nametags.js";
+import { streamingAccess } from "./streaming.js";
+import { SECRET_GAMES, huntBoot, huntFinishers } from "./hunt.js";
 import { HEAD_ADMIN_ID, avatarUrl, displayNamesFrom, displayNamesStep, gameName, json } from "./util.js";
 
 export const GAME_ID_RE = /^[a-z0-9-]{2,32}$/;
@@ -41,11 +43,14 @@ function gamesFrom([games, access, builds], early) {
   const now = Date.now();
   return games.results
     .filter((g) => g.state !== "hidden")
+    // (the secret hunt's prize, server/hunt.js: only in the library of players who finished it, and admins)
+    .filter((g) => !SECRET_GAMES.has(g.id) || override[g.id] === true || early)
     .map((g) => {
       const allowed = override[g.id] ?? !!g.open_to_all;
       const state = stateOf(g, now);
       return {
         id: g.id, name: g.name, tagline: g.tagline, art: g.art || null, state, tag: g.tag || null, rebuild: !!g.rebuild,
+        tags: g.tags ? g.tags.split(",") : [], fixing: !!g.fixing, fixNote: g.fixing ? g.fix_note || null : null,
         unlocks: state === "soon" && g.unlocks ? g.unlocks : null,
         allowed, path: (state === "live" || (early && state === "soon")) && allowed ? g.path : null, gameFileBuild: needs[g.id] || 0,
         optionalUpdate: optional[g.id]?.build > (needs[g.id] || 0) ? optional[g.id] : null,
@@ -74,7 +79,7 @@ export const gameRoutes = {
     const head = user.id === HEAD_ADMIN_ID;
     const out = await db.batch([
       ...gameSteps(db, user.id),
-      db.prepare("SELECT k, v FROM settings WHERE k IN ('banner', 'downloads_url', 'update_url', 'gif_klipy', 'gif_giphy', 'nametags', 'mcserver.url', 'mcserver.seen', 'hzserver.url', 'hzserver.seen', ?, ?) OR k LIKE 'banner:%'").bind(END_KEY, HZ_END_KEY),
+      db.prepare("SELECT k, v FROM settings WHERE k IN ('banner', 'downloads_url', 'backups_url', 'update_url', 'gif_klipy', 'gif_giphy', 'nametags', 'mcserver.url', 'mcserver.seen', 'hzserver.url', 'hzserver.seen', ?, ?) OR k LIKE 'banner:%'").bind(END_KEY, HZ_END_KEY),
       // (Feedback: how many of your submissions an admin has answered since you last looked)
       db.prepare("SELECT COUNT(*) AS n FROM feedback WHERE user_id = ? AND player_unread = 1").bind(user.id),
       ...(head ? [] : [db.prepare("SELECT perm FROM admin_grants WHERE user_id = ?").bind(user.id)]),
@@ -86,23 +91,26 @@ export const gameRoutes = {
     const set = Object.fromEntries(out[3].results.map((r) => [r.k, r.v]));
     const games = gamesFrom(out, isAdmin(perms));
     const serverUp = (s, key) => !!s[`${key}.url`] && Date.now() - Number(s[`${key}.seen`] || 0) < 3 * 60_000;
-    const [banner, downloads, update] = [set.banner, set.downloads_url, set.update_url];
+    const [banner, downloads, backups, update] = [set.banner, set.downloads_url, set.backups_url, set.update_url];
     const hzEnd = endFrom(set[HZ_END_KEY] ?? null); // (the Horizon Server's End, server/hzserver.js)
     // A game's own banner (Admin > Site), shown on that game's page instead of the main one.
     const gameBanners = Object.fromEntries(games.filter((g) => set[`banner:${g.id}`]).map((g) => [g.id, set[`banner:${g.id}`]]));
     return json({
-      me: { id: user.id, name: user.name, gameName: gameName(user), avatar: avatarUrl(user.name, user.avatar), created: user.created, status: user.status, displayName: user.display_name || null },
+      me: { id: user.id, name: user.name, gameName: gameName(user), avatar: avatarUrl(user.name, user.avatar), created: user.created, status: user.status, displayName: user.display_name || null, test: !!user.test_of },
       head: user.id === HEAD_ADMIN_ID,
       admin: perms === null ? "all" : perms,
+      streaming: await streamingAccess(c),
       prefs: prefsOf(user),
       feedbackUnread,
+      // The secret hunt (server/hunt.js): null for anyone who hasn't entered the code.
+      vx: await huntBoot(db, user.id),
       games,
       now: Date.now(), // the server's clock, for unlock countdowns
       // update: where "Update Needed" links (launcher/builds.js); the Downloads link when unset.
       // mcEnd: always null now (the MC-Web Server's End banner was removed 2026-11-13; the pages hide it).
       // gifs: the chat's GIF search keys (Admin > Site), which the browser uses directly.
       // hzEnd: whether the End is open on the Horizon Server (server/hzserver.js), for the Horizon pages.
-      site: { banner: banner || null, gameBanners, downloads: downloads || null, update: update || downloads || null, mcEnd: null, hzEnd,
+      site: { vxFinish: await huntFinishers(db), banner: banner || null, gameBanners, downloads: downloads || null, backups: backups || null, update: update || downloads || null, mcEnd: null, hzEnd,
         gifs: { klipy: set.gif_klipy || null, giphy: set.gif_giphy || null },
         // nametags: the admin-made name tags and who wears them (server/nametags.js)
         nametags: nametagsFrom(set.nametags, out[out.length - 1].results),

@@ -579,6 +579,27 @@ public final class BrowserNativeMemory {
      * {@link #set} resolve per byte, and a copy between two blocks misses the one-entry
      * cache on every single byte, so the scan ran once per byte over hundreds of blocks.
      */
+    /** Backing array of the block holding {@code address} (WebGL2 uploads read it directly). */
+    public static byte[] storageAt(long address) {
+        return block(address).data;
+    }
+
+    /** Offset of {@code address} inside {@link #storageAt}. */
+    public static int offsetAt(long address) {
+        Block found = block(address);
+        return (int) (address - found.base);
+    }
+
+    /** Drops a view registered by {@link #wrapByte}, so a freed block's array is not kept alive. */
+    public static void unregister(Buffer buffer) {
+        if (buffer == null) {
+            return;
+        }
+        synchronized (BUFFER_ADDRESSES) {
+            BUFFER_ADDRESSES.remove(buffer);
+        }
+    }
+
     private static Block block(long address) {
         Block hit = cache;
         if (hit != null && address >= hit.base && address < hit.base + hit.data.length) {

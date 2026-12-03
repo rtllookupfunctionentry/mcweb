@@ -1,0 +1,18 @@
+{
+  "version": "ffmpeg version 9.0.1-essentials_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers",
+  "size": 102856192,
+  "sha256": "72a489eccd008c2ec2c0a5856c5c75bc3d8bbfa90166c4566865c246445e6aa3",
+  "packedSize": 38363872,
+  "parts": [
+    {
+      "file": "ffmpeg-72a489eccd00.gz.0.bin",
+      "size": 20971520,
+      "sha256": "b9ca5252b2614e084e689ae898aeb35fb1e2998fb0ac2f8fa269f047b0f413d0"
+    },
+    {
+      "file": "ffmpeg-72a489eccd00.gz.1.bin",
+      "size": 17392352,
+      "sha256": "e3aec4e280f8ded570b23e496ea7686ad5a759f8779d39b3c01a4c52ba217891"
+    }
+  ]
+}

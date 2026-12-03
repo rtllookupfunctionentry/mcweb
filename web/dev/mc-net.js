@@ -162,7 +162,12 @@ globalThis.mcWebNet = globalThis.mcWebNet || (() => {
   }
 
   /** Mirrors the serving process's advertised policy for immediate UI feedback. */
+  // A friend's hosted world: the "socket" is the WebRTC data channel that
+  // lan-peer.js opened when the two players swapped codes.
+  const PEER_HOST = "friend.mcweb";
+
   function targetAllowed(host, port) {
+    if (String(host).trim().toLowerCase() === PEER_HOST) return true;
     const target = targetKey(host, port);
     if (!target) return false;
     const gateway = globalThis.mcWebConfig?.gateway;
@@ -194,6 +199,7 @@ globalThis.mcWebNet = globalThis.mcWebNet || (() => {
   }
 
   function socketUrl(_relayUrl, host, port) {
+    if (String(host).trim().toLowerCase() === PEER_HOST) return "mcweb-peer://friend/";
     // The local Node process is the only gateway in this distribution. Ignore
     // the legacy relay argument rather than allowing Java/query state to select
     // a different origin.
@@ -211,23 +217,31 @@ globalThis.mcWebNet = globalThis.mcWebNet || (() => {
   }
 
   function openGatewaySocket(url, host, port) {
+    if (url.startsWith("mcweb-peer:")) {
+      const peerSocket = globalThis.mcWebLan?.joinSocket?.();
+      if (!peerSocket) throw new Error("Not connected to a friend's world. Press Join next to a friend in the Friends panel.");
+      return peerSocket;
+    }
     return new WebSocket(url);
   }
 
   async function loadLauncherIdentity() {
-    if (globalThis.mcWebConfig?.auth?.mode !== "online") return null;
+    const mode = globalThis.mcWebConfig?.auth?.mode;
+    if (mode !== "online" && mode !== "offline") return null;
     const authSession = globalThis.mcWebAuthGate?.session?.();
-    const authenticated = authSession?.authenticated === true ? authSession.profile : null;
+    const authenticated = authSession?.authenticated === true || mode === "offline"
+      ? authSession?.profile : null;
     if (authSession?.cached) return null;
     if (authenticated) {
       const id = String(authenticated.id || "").replace(/-/g, "").toLowerCase();
       const name = String(authenticated.name || "");
       if (/^[0-9a-f]{32}$/.test(id) && name.length >= 1 && name.length <= 16) {
         launcherIdentity = { name, id };
-        console.log(`[mcweb-net] authenticated profile ${name}`);
+        console.log(`[mcweb-net] ${mode} profile ${name}`);
         return launcherIdentity;
       }
     }
+    if (mode === "offline") return null;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 200);
     try {
@@ -262,6 +276,28 @@ globalThis.mcWebNet = globalThis.mcWebNet || (() => {
   const launcherIdentityReady = loadLauncherIdentity();
 
   function bytesToBase64(bytes) {
+    if (typeof bytes.toBase64 === "function") return bytes.toBase64();
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(binary);
+  }
+
+  function base64ToBytes(text) {
+    try {
+      if (typeof Uint8Array.fromBase64 === "function") return Uint8Array.fromBase64(text);
+      const binary = atob(text);
+      const out = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+      return out;
+    } catch {
+      return base64ToBytesTolerant(text);
+    }
+  }
+
+  /** The original per-character encoder, kept for reference and tests. */
+  function bytesToBase64Slow(bytes) {
     let out = "";
     for (let i = 0; i < bytes.length; i += 3) {
       const a = bytes[i];
@@ -275,7 +311,7 @@ globalThis.mcWebNet = globalThis.mcWebNet || (() => {
     return out;
   }
 
-  function base64ToBytes(text) {
+  function base64ToBytesTolerant(text) {
     const clean = text.replace(/[^A-Za-z0-9+/]/g, "");
     const out = new Uint8Array((clean.length * 3) >> 2);
     let o = 0;

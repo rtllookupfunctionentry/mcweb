@@ -2,6 +2,13 @@
 <html lang="en" class="btd6-locked" data-game="btd6" data-lock="btd6">
 <head>
   <meta charset="utf-8">
+  <!-- The Launcher loading screen (covers the game until it is really showing): launcher/loading.js -->
+  <script src="/launcher/loading.js"></script>
+  <!-- Controllers on the page and in the game (a controller mouse for games without their own controls): launcher/gamepad.js -->
+  <script src="/launcher/gamepad.js" defer></script>
+  <!-- Fullscreen, screen awake, overlay mute, FPS, controls, maintenance: launcher/gameshell.js -->
+  <script src="/launcher/controls.js" defer></script>
+  <script src="/launcher/gameshell.js" defer></script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex, nofollow, noarchive">
@@ -13,7 +20,6 @@
     (() => {
       const root = document.documentElement, { game, lock } = root.dataset, KEY = `gp-page:${game}`;
       const read = () => { try { return JSON.parse(localStorage.getItem(KEY)) || null; } catch { return null; } };
-      try { if (localStorage.getItem("ls-light") === "1") root.classList.add("ls-light"); } catch {}
       // (a Chromebook or a small machine: no idle motion here, the games need the GPU)
       try { if (/CrOS/.test(navigator.userAgent) || (navigator.deviceMemory || 8) <= 4 || (navigator.hardwareConcurrency || 8) <= 4) root.classList.add("gp-lite"); } catch {}
       const look = (state) => {
@@ -105,12 +111,14 @@
   </script>
   <link rel="stylesheet" href="/site.css">
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-  <link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/launcher-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/social/social.css">
   <link rel="stylesheet" href="/games/btd6/btd6.css">
   <link rel="icon" href="/mcweb-icon.svg" type="image/svg+xml">
-  <meta name="description" content="Bloons TD 6 rebuilt for the browser, with the art, maps and numbers from your own copy of the game.">
+  <meta name="description" content="Bloons TD 6 rebuilt for the browser.">
   <title>Bloons TD 6 · Launcher</title>
+  <!-- The console layouts' look for this page (only with Row or Tiles on): launcher/gamepage-console.css -->
+  <link rel="stylesheet" href="/launcher/gamepage-console.css">
 </head>
 <body>
   <div id="btd6-stage" class="btd6-stage" hidden>
@@ -145,7 +153,7 @@
       <header class="hero btd6-hero">
         <div class="hero-text">
           <h1><img class="hero-logo" src="/launcher/logos/btd6.webp" alt="Bloons TD 6" draggable="false"></h1>
-          <p>Pop every bloon before it gets through, in your browser, from your own copy of the game.</p>
+          <p>Pop every bloon before it gets through.</p>
         </div>
       </header>
 
@@ -165,13 +173,13 @@
         <h2><span class="step-n">1</span>Get the game</h2>
         <div id="btd6-get-help">
           <ol class="howto">
-            <li>On a Windows PC with Bloons TD 6 installed from Steam, build your game file with the MC-Web tools: <code>.\tools\btd6\build.ps1</code>. It makes one file, <code>BTD6_&lt;build&gt;.btd6game</code>, from your own copy. No other programs are needed.</li>
-            <li>Carry that file to this device (USB stick, Google Drive), then click <strong>LOAD GAME FILE</strong> and pick it.</li>
+            <li>Download this game's file (<code>BTD6_&lt;build&gt;.btd6game</code>) from the Downloads folder on Google Drive.</li>
+            <li>Click <strong>LOAD GAME FILE</strong> and pick it.</li>
           </ol>
-          <p class="fine-print">The file is yours: keep it private, don't share or upload it anywhere. This page unpacks it into this browser; nothing is uploaded. Once it's loaded you can delete the file. Do this once on each device. The file is about 400 MB, and the game needs about 950 MB of space in this browser.</p>
+          <p class="fine-print">It's installed in this browser, and your saves stay here. Once it's loaded you can delete the downloaded file. Do this once on each device.</p>
         </div>
         <div id="btd6-update-help">
-          <p class="fine-print">To update after the game or the MC-Web tools update, build a new game file on your PC (<code>.\tools\btd6\build.ps1</code>) and load it here with <strong>LOAD GAME FILE</strong>. It replaces the old version.</p>
+          <p class="fine-print">To update, download the new game file from the Downloads folder on Google Drive and load it here with <strong>LOAD GAME FILE</strong>. It replaces the old version; your saves stay.</p>
           <p class="fine-print">If loading stops because this browser is out of space (its storage quota), open <strong>More</strong> at the bottom of this page, press <strong>REMOVE FROM THIS BROWSER</strong>, then load the new file again.</p>
         </div>
         <input id="game-file-input" type="file" accept=".btd6game" hidden>
@@ -200,7 +208,7 @@
 
       <footer class="site-footer">
         <p class="disclaimer">NOT AN OFFICIAL BLOONS TD 6 PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH NINJA KIWI.</p>
-        <p class="credit"><span>A rebuild of the game for the browser, using each player's own copy, built on their own PC and unpacked in their browser. The game itself is not hosted here.</span></p>
+        <p class="credit"><span>The game runs in each player's own browser, with saves kept there for each account.</span></p>
       </footer>
     </div>
   </main>
@@ -211,6 +219,7 @@
   <script src="/social/voice.js"></script>
   <script src="/social/ui.js"></script>
   <script src="/social/manage.js"></script>
+  <script src="/social/extras.js"></script>
   <script src="/social/achievements.js"></script>
   <script src="/launcher/builds.js"></script>
   <script src="/games/btd6/btd6.js"></script>

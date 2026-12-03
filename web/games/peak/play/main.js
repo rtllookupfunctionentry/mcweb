@@ -96,6 +96,9 @@ const codeInput = document.getElementById("join-code");
 const joinError = document.getElementById("join-error");
 let answer = null;
 function openJoin(reply) {
+	// A code from a friend's Join button or invite: use it straight away.
+	const ready = host?.pendingCode?.();
+	if (ready) { answer?.(null); answer = null; reply(ready); return; }
 	answer?.(null);
 	answer = reply;
 	joinError.textContent = "";
@@ -147,6 +150,8 @@ try {
 		productName: "PEAK",
 		productVersion: host?.version || "1",
 		devicePixelRatio: pixelRatio,
+		// The game's own Quit (Application.Quit -> Unity's QuitCleanup): back to the launcher.
+		onQuit: () => host?.quit?.(),
 		// Saves (persistentDataPath) go to the browser's storage as soon as they're written.
 		autoSyncPersistentDataPath: true,
 		showBanner: (message, type) => { if (type === "error") fail(message); else console.warn("[peak]", message); },

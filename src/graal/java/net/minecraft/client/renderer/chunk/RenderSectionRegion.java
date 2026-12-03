@@ -68,6 +68,11 @@ public class RenderSectionRegion implements BlockAndTintGetter {
         this.snapshot = snapshot;
     }
 
+    /** True for the worker-side region built from a byte snapshot (no level). */
+    public boolean mcwebIsSnapshot() {
+        return snapshot != null;
+    }
+
     @Override
     public BlockState getBlockState(BlockPos pos) {
         if (snapshot != null) {

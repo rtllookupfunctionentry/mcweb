@@ -3,7 +3,8 @@
 //   sim space = (x, -z) of Unity's world (Vector3.ToSimulationSpace)
 import { mat4FromTRS, mat4Mul, mat4Point } from "./math.mjs";
 
-export function exportMap(A, P, bundleName) {
+// opts.graph: the map's graph number already in a pack (the graph is not built again: tools/btd6/repack-maps.mjs)
+export function exportMap(A, P, bundleName, opts = {}) {
 	const b = A.bundle(bundleName);
 	const node = b.nodes.find((n) => n.flags & 4 && !n.name.endsWith(".sharedAssets"));
 	const sf = A.file(node.name);
@@ -48,20 +49,35 @@ export function exportMap(A, P, bundleName) {
 				// (every node's PointInfo: its PathPointInfo, else the defaults; PointSource.CreatePointInfo)
 				let anyInfo = false;
 				const mark = (at, tp) => { const pi = scriptsOn(trs.get(tp).m_GameObject.m_PathID).find((x) => x.name === "PathPointInfo"); if (pi) anyInfo = true; marks.push([at, pi ? pi.d : null]); };
-				for (const ch of trs.get(trPid).m_Children) {
-					const cpid = ch.m_PathID, cgo = trs.get(cpid).m_GameObject.m_PathID, cs = scriptsOn(cgo);
-					const kids = trs.get(cpid).m_Children.map((k) => k.m_PathID), cp = kids.map(pos), at = pts.length;
-					const curved = cs.find((x) => x.name === "CurvedLineNodes");
-					if (cs.some((x) => x.name === "BezierLineNodes")) {
+				// The Path's own *LineNodes script turns its plain point children (no nested group) into
+				// the line: PolyLineNodes straight, BezierLineNodes a cubic every 3, CurvedLineNodes a
+				// spline (Four Circles, High Finance, In The Loop… hold their curves this way). A child
+				// that is itself a group (its own script and points) is one segment as before.
+				const ownS = scriptsOn(goPid), ownBez = ownS.some((x) => x.name === "BezierLineNodes"), ownCurved = ownS.find((x) => x.name === "CurvedLineNodes");
+				const run = (kids, bez, curved) => {
+					const cp = kids.map(pos), at = pts.length;
+					if (bez) {
 						for (let i = 0; i + 3 < cp.length; i += 3) for (let k = 0; k < 60; k++) pts.push(bezier(cp[i], cp[i + 1], cp[i + 2], cp[i + 3], k / 59));
 						kids.forEach((k, j) => mark(Math.min(pts.length - 1, at + Math.round((j / 3) * 60)), k));
 					} else if (curved) {
 						const starts = [];
 						pts.push(...curve(cp, curved.d.samplesPer100Units || 100, starts));
 						kids.forEach((k, j) => mark(at + starts[j], k));
-					} else if (cp.length && cs.some((x) => /LineNodes$/.test(x.name))) { pts.push(...cp); kids.forEach((k, j) => mark(at + j, k)); }
-					else { mark(at, cpid); pts.push(pos(cpid)); }
-				}
+					} else { pts.push(...cp); kids.forEach((k, j) => mark(at + j, k)); }
+				};
+				// (groups nest: Encrypted's polyline holds curve groups that hold more points)
+				const walk = (kidPids, bez, curved) => {
+					let plain = [];
+					const flush = () => { if (plain.length) run(plain, bez, curved); plain = []; };
+					for (const cpid of kidPids) {
+						const cs = scriptsOn(trs.get(cpid).m_GameObject.m_PathID), kids = trs.get(cpid).m_Children.map((k) => k.m_PathID);
+						if (!(kids.length > 0 && cs.some((x) => /LineNodes$/.test(x.name)))) { plain.push(cpid); continue; }
+						flush();
+						walk(kids, cs.some((x) => x.name === "BezierLineNodes"), cs.find((x) => x.name === "CurvedLineNodes"));
+					}
+					flush();
+				};
+				walk(trs.get(trPid).m_Children.map((c) => c.m_PathID), ownBez, ownCurved);
 				const sp = pts.map(sim), cum = [0];
 				for (let i = 1; i < sp.length; i++) cum[i] = cum[i - 1] + Math.hypot(sp[i][0] - sp[i - 1][0], sp[i][1] - sp[i - 1][1]);
 				// info (only when a node has a PathPointInfo): each node's [distance, bloon scale, MOAB scale,
@@ -231,8 +247,8 @@ export function exportMap(A, P, bundleName) {
 	});
 	// the whole scene as one graph (roots in file order)
 	const roots = [...trs.entries()].filter(([, t]) => t.m_Father.m_PathID === 0n).map(([, t]) => A.ref(sf, t.m_GameObject));
-	const graph = P.graph(null, roots);
-	const gn = P.index?.graphs?.[graph]?.nodes;
+	const graph = opts.graph ?? P.graph(null, roots);
+	const gn = opts.graph === undefined ? P.index?.graphs?.[graph]?.nodes : null;
 	if (gn) for (const [g, k] of nodeOf) if (gn[k]?.name !== name(g)) throw new Error(`map graph order: node ${k} is ${gn[k]?.name}, counted ${name(g)}`);
 	return { paths, areas, splitters, spawner: spawner && spawner.fwd >= 0 ? spawner : null, removables, events, ...(ships ? { ships } : {}), map: { ...mapInfo, base }, graph };
 }

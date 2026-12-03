@@ -1,0 +1,24 @@
+angrybirds-grid: steamgriddb asset 134707 by Onyx8011
+angrybirds-hero: steamgriddb asset 50280 by Pisces Iscλriøt
+angrybirds-icon: steamgriddb asset 403 by Kam
+angrybirds-logo: steamgriddb asset 11142 by Besli
+angrybirdsgo-grid: steamgriddb asset 172278 by fraiak
+angrybirdsgo-hero: steamgriddb asset 32009 by Elke1131
+angrybirdsgo-icon: steamgriddb asset 14913 by Løan47
+angrybirdsgo-logo: steamgriddb asset 34421 by Elke1131
+angrybirdsspace-grid: steamgriddb asset 391954 by cadeharrison
+angrybirdsspace-hero: steamgriddb asset 111000 by JaydonKing4K
+angrybirdsspace-icon: steamgriddb asset 23139 by snik_lmao
+angrybirdsspace-logo: steamgriddb asset 11143 by Besli
+angrybirdsstarwars-grid: steamgriddb asset 118116 by yst
+angrybirdsstarwars-hero: steamgriddb asset 19488 by Varimarthas
+angrybirdsstarwars-icon: steamgriddb asset 3384 by thecal
+angrybirdsstarwars-logo: steamgriddb asset 10302 by Onyx8011
+angrybirdsstarwars2-grid: steamgriddb asset 131875 by Nalejandro3
+angrybirdsstarwars2-hero: steamgriddb asset 31851 by Nalejandro3
+angrybirdsstarwars2-icon: steamgriddb asset 127300 by MegaCrashFan96
+angrybirdsstarwars2-logo: steamgriddb asset 33481 by CocoJV
+badpiggies-grid: steamgriddb asset 107375 by Marcos44
+badpiggies-hero: steamgriddb asset 111105 by JaydonKing4K
+badpiggies-icon: steamgriddb asset 32573 by heatray
+badpiggies-logo: steamgriddb asset 22072 by heatray

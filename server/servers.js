@@ -2,6 +2,7 @@
 // position hierarchy, per-channel permission overwrites, direct invites to
 // friends, kicks and bans, nicknames, pins and a per-server audit log.
 import { deleteServer } from "./admin.js";
+import { addNotice } from "./notices.js";
 import { ALL, DEFAULT_EVERYONE, P, SERVER_ONLY, basePerms, channelPerms, topOf } from "./perms.js";
 import { fail, findMentions, int, json, limit, text, userByName } from "./util.js";
 
@@ -24,16 +25,22 @@ const channelName = (kind, raw) => {
 };
 
 /** Loads a server and everything permission maths needs. `full` adds members. */
-export async function loadServer(db, id, full = true) {
+export async function loadServer(db, id, full = true, onlyUser = null) {
   const sid = int(id);
   const steps = [
     db.prepare("SELECT * FROM servers WHERE id = ?").bind(sid),
     db.prepare("SELECT * FROM roles WHERE server_id = ? ORDER BY position DESC").bind(sid),
     db.prepare("SELECT * FROM channels WHERE server_id = ? ORDER BY position, id").bind(sid),
     db.prepare("SELECT o.* FROM overwrites o JOIN channels c ON c.id = o.channel_id WHERE c.server_id = ?").bind(sid),
-    db.prepare("SELECT user_id, role_id FROM member_roles WHERE server_id = ?").bind(sid),
+    onlyUser != null
+      ? db.prepare("SELECT user_id, role_id FROM member_roles WHERE server_id = ? AND user_id = ?").bind(sid, onlyUser)
+      : db.prepare("SELECT user_id, role_id FROM member_roles WHERE server_id = ?").bind(sid),
   ];
-  if (full) {
+  // onlyUser: just what that one member's permissions need (no member list: the General
+  // Server's is everyone on the site, read on every social refresh before)
+  if (onlyUser != null) {
+    steps.push(db.prepare("SELECT user_id AS id FROM server_members WHERE server_id = ? AND user_id = ?").bind(sid, onlyUser));
+  } else if (full) {
     steps.push(db.prepare("SELECT sm.nick, sm.joined, u.* FROM server_members sm JOIN users u ON u.id = sm.user_id WHERE sm.server_id = ?").bind(sid));
   } else {
     steps.push(db.prepare("SELECT user_id AS id FROM server_members WHERE server_id = ?").bind(sid));
@@ -119,11 +126,15 @@ export async function serverSummaries(c) {
   const [mine, invites, unread, mentions] = await db.batch([
     db.prepare("SELECT s.id, s.name, s.icon, s.owner, s.general FROM server_members sm JOIN servers s ON s.id = sm.server_id WHERE sm.user_id = ? ORDER BY s.general DESC, sm.joined").bind(user.id),
     db.prepare("SELECT s.id, s.name, s.icon, u.name AS by_name, i.created FROM server_invites i JOIN servers s ON s.id = i.server_id JOIN users u ON u.id = i.by WHERE i.user_id = ? ORDER BY i.created DESC").bind(user.id),
-    db.prepare("SELECT m.channel_id, ch.server_id, COUNT(*) AS n FROM messages m JOIN channels ch ON ch.id = m.channel_id "
-      + "JOIN server_members sm ON sm.server_id = ch.server_id AND sm.user_id = ? "
-      + "LEFT JOIN channel_reads cr ON cr.channel_id = m.channel_id AND cr.user_id = ? "
-      + "WHERE m.channel_id IS NOT NULL AND m.id > COALESCE(cr.last_read, 0) AND m.created > sm.joined AND m.deleted = 0 AND m.from_id != ? GROUP BY m.channel_id")
-      .bind(user.id, user.id, user.id),
+    // A channel is unread when its newest message from someone else is past where this
+    // member read to (and came after they joined): one message per channel, from the index,
+    // instead of counting every unread message on the site each time.
+    db.prepare("SELECT x.channel_id, x.server_id FROM (SELECT ch.id AS channel_id, ch.server_id, sm.joined, "
+      + "(SELECT cr.last_read FROM channel_reads cr WHERE cr.channel_id = ch.id AND cr.user_id = ?1) AS read_to, "
+      + "(SELECT m.id FROM messages m WHERE m.channel_id = ch.id AND m.deleted = 0 AND m.from_id != ?1 ORDER BY m.id DESC LIMIT 1) AS newest "
+      + "FROM server_members sm JOIN channels ch ON ch.server_id = sm.server_id WHERE sm.user_id = ?1 AND ch.kind = 'text') x "
+      + "JOIN messages n ON n.id = x.newest WHERE x.newest > COALESCE(x.read_to, 0) AND n.created > x.joined")
+      .bind(user.id),
     db.prepare("SELECT mn.channel_id, ch.server_id, COUNT(*) AS n FROM mentions mn JOIN channels ch ON ch.id = mn.channel_id "
       + "LEFT JOIN channel_reads cr ON cr.channel_id = mn.channel_id AND cr.user_id = mn.user_id "
       + "WHERE mn.user_id = ? AND mn.msg_id > COALESCE(cr.last_read, 0) GROUP BY mn.channel_id").bind(user.id),
@@ -133,7 +144,7 @@ export async function serverSummaries(c) {
   // Only servers with something unread need their channels and permissions, read together.
   const busy = new Set([...unread.results, ...mentions.results].map((r) => r.server_id));
   const loaded = new Map(await Promise.all(mine.results.filter((s) => busy.has(s.id))
-    .map(async (s) => [s.id, await loadServer(db, s.id, false)])));
+    .map(async (s) => [s.id, await loadServer(db, s.id, false, user.id)])));
   const out = [];
   for (const s of mine.results) {
     let hasUnread = false;
@@ -215,7 +226,7 @@ export const serverRoutes = {
       top: topOf(ctx, uid) === Infinity ? 1e9 : topOf(ctx, uid),
       roles: ctx.roles.map((r) => ({ id: r.id, name: r.name, color: r.color, position: r.position, perms: r.perms, hoist: !!r.hoist, mentionable: !!r.mentionable, everyone: !!r.everyone })),
       channels: visible.map((ch) => ({
-        id: ch.id, kind: ch.kind, name: ch.name, topic: ch.topic || "", parent: ch.parent, position: ch.position,
+        id: ch.id, kind: ch.kind, name: ch.name, topic: ch.topic || "", parent: ch.parent, position: ch.position, game: ch.game || null,
         perms: ch.kind === "category" ? base : channelPerms(ctx, uid, ch),
         unread: unreadBy.get(ch.id) || 0, mentions: mentionBy.get(ch.id) || 0,
         overwrites: canManage ? ctx.overwrites.filter((o) => o.channel_id === ch.id).map((o) => ({
@@ -302,6 +313,7 @@ export const serverRoutes = {
     }
     if (!(await limit(c, `sinvite:${c.user.id}`, 40, 86_400_000))) return fail("That's a lot of invites today. Try again tomorrow.", 429);
     await c.db.prepare("INSERT OR REPLACE INTO server_invites (server_id, user_id, by, created) VALUES (?, ?, ?, ?)").bind(ctx.server.id, u.id, c.user.id, c.now).run();
+    await addNotice(c, [u.id], "invite", `${c.user.name} invited you to the server ${ctx.server.name}`, "#/social");
     c.notes.push({ ids: [u.id], event: { t: "sync", invite: ctx.server.name, from: c.user.name } });
     return json({ ok: true });
   },
@@ -419,7 +431,12 @@ export const serverRoutes = {
     if (body.parent !== undefined && ch.kind !== "category") {
       parent = body.parent === null ? null : ctx.channels.some((x) => x.id === int(body.parent) && x.kind === "category") ? int(body.parent) : ch.parent;
     }
-    await c.db.prepare("UPDATE channels SET name = ?, topic = ?, parent = ? WHERE id = ?").bind(name, topic, parent, ch.id).run();
+    // Q: the game a text channel is linked to (members hosting it get a Join card there).
+    let game = ch.game || null;
+    if (body.game !== undefined && ch.kind === "text") {
+      game = body.game && await c.db.prepare("SELECT 1 FROM games WHERE id = ?").bind(String(body.game)).first() ? String(body.game) : null;
+    }
+    await c.db.prepare("UPDATE channels SET name = ?, topic = ?, parent = ?, game = ? WHERE id = ?").bind(name, topic, parent, game, ch.id).run();
     await log(c, ctx, "channel.update", { channel: ch.name, name: name !== ch.name ? name : undefined, topic: topic !== ch.topic ? "changed" : undefined });
     sync(c, ctx);
     return json({ ok: true });

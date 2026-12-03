@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MC-Web Game Porter</title>
+<link rel="icon" href="/icon.ico">
+<link rel="stylesheet" href="/app.css">
+<body>
+  <header><button class="brand" id="home">MC-Web Game Porter</button><nav><button id="settings">Settings</button><button id="quit">Quit</button></nav></header>
+  <main>
+    <div id="screen"></div>
+    <p id="message" role="status"></p>
+    <progress id="progress" aria-label="Task progress" hidden></progress>
+    <details id="details"><summary>Details / log</summary><pre id="log" tabindex="0"></pre></details>
+  </main>
+  <dialog id="confirm"><form method="dialog"><h2>Confirm release</h2><p>These steps will run in order.</p><ol id="steps"></ol><div class="actions"><button value="cancel">Cancel</button><button value="confirm" class="primary">Run selected steps</button></div></form></dialog>
+  <script src="/app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,26 @@
+/* The Stardew Valley page: /site.css plus its header colour and the game frame. */
+/* The banner art: the header and the glow behind the top of the page (site.css). */
+:root { --hero-art: url(/launcher/art/stardew-hero.webp); }
+.sv-hero { --hero-tint: #2c5d9e; }
+
+.step-get .howto { color: var(--text); }
+/* LOAD GAME FILE's look before and after the first install is shared in site.css. */
+.sv-ready #sv-get-help { display: none; }
+.sv-locked #sv-update-help { display: none; }
+
+/* The game: a full-window frame above the page. */
+.sv-stage { position: fixed; inset: 0; z-index: 10; background: #000; }
+.sv-stage iframe { display: block; width: 100%; height: 100%; border: 0; background: #000; }
+/* The game has buttons in every corner, so the Social button steps aside while it runs; P still opens it. */
+body[data-game-active] .ls-fab { display: none; }
+.sv-window-quit { position: absolute; top: 10px; left: 10px; z-index: 2; display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px 6px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.16); border-radius: calc(10px * var(--sq, 1));  background: rgba(8, 12, 18, 0.8); color: #f4f7fa; font-weight: 650; font-size: 13px;
+  cursor: pointer; opacity: 0.55; transition: opacity 0.15s; }
+.sv-window-quit:hover, .sv-window-quit:focus-visible { opacity: 1; }
+.sv-return-row { display: flex; justify-content: center; gap: 22px; flex-wrap: wrap; }
+.sv-quit-link { color: var(--bad); }
+
+/* Locked until the game is unpacked (stardew.js lifts it). */
+/* (More stays while a half-unpacked file is left over, for its Remove button.) */
+.sv-locked .mc-steps > section:not(.step-get), .sv-locked:not(.sv-leftovers) .mc-steps > details { display: none !important; }
+

@@ -217,6 +217,14 @@ public final class PngDecoder {
     /**
      * Reverse the five PNG filters per row and expand every supported color
      * type to 8-bit RGBA.
+     *
+     * <p>Build 24: the filter is selected once per row (it is a per-row byte)
+     * instead of once per byte, filter 0 and the first pixel of filter 1 are
+     * plain copies, and 8-bit RGBA (colour type 6, where stride == width * 4)
+     * returns the unfiltered rows directly instead of copying them byte by byte
+     * into a second array. Same bytes and same exceptions as before (parity:
+     * every PNG in the 26.2 jar for desired channels 0..4, plus seeded corrupt
+     * inputs).</p>
      */
     private static byte[] unfilterAndNormalize(
             byte[] raw,
@@ -244,72 +252,100 @@ public final class PngDecoder {
             int filter = raw[rowStart] & 0xFF;
             int in = rowStart + 1;
             int out = y * stride;
-            for (int x = 0; x < stride; x++) {
-                int value = raw[in + x] & 0xFF;
-                int a = x >= bytesPerPixel ? (pixels[out + x - bytesPerPixel] & 0xFF) : 0;
-                int b = y > 0 ? (pixels[out - stride + x] & 0xFF) : 0;
-                int c = (x >= bytesPerPixel && y > 0) ? (pixels[out - stride + x - bytesPerPixel] & 0xFF) : 0;
-                pixels[out + x] = (byte) switch (filter) {
-                    case 0 -> value;
-                    case 1 -> value + a;
-                    case 2 -> value + b;
-                    case 3 -> value + ((a + b) >> 1);
-                    case 4 -> value + paeth(a, b, c);
-                    default -> throw new IOException("unsupported PNG filter " + filter);
-                };
+            int up = out - stride;
+            switch (filter) {
+                case 0 -> System.arraycopy(raw, in, pixels, out, stride);
+                case 1 -> {
+                    int head = Math.min(bytesPerPixel, stride);
+                    System.arraycopy(raw, in, pixels, out, head);
+                    for (int x = head; x < stride; x++) {
+                        pixels[out + x] = (byte) (raw[in + x] + pixels[out + x - bytesPerPixel]);
+                    }
+                }
+                case 2 -> {
+                    if (y == 0) {
+                        System.arraycopy(raw, in, pixels, out, stride);
+                    } else {
+                        for (int x = 0; x < stride; x++) {
+                            pixels[out + x] = (byte) (raw[in + x] + pixels[up + x]);
+                        }
+                    }
+                }
+                case 3 -> {
+                    for (int x = 0; x < stride; x++) {
+                        int a = x >= bytesPerPixel ? (pixels[out + x - bytesPerPixel] & 0xFF) : 0;
+                        int b = y > 0 ? (pixels[up + x] & 0xFF) : 0;
+                        pixels[out + x] = (byte) ((raw[in + x] & 0xFF) + ((a + b) >> 1));
+                    }
+                }
+                case 4 -> {
+                    for (int x = 0; x < stride; x++) {
+                        int a = x >= bytesPerPixel ? (pixels[out + x - bytesPerPixel] & 0xFF) : 0;
+                        int b = y > 0 ? (pixels[up + x] & 0xFF) : 0;
+                        int c = (x >= bytesPerPixel && y > 0) ? (pixels[up + x - bytesPerPixel] & 0xFF) : 0;
+                        pixels[out + x] = (byte) ((raw[in + x] & 0xFF) + paeth(a, b, c));
+                    }
+                }
+                default -> throw new IOException("unsupported PNG filter " + filter);
             }
         }
 
+        if (colorType == 6) {
+            // 8-bit RGBA (the only depth accepted for type 6): the unfiltered
+            // rows already are the RGBA output, byte for byte.
+            return pixels;
+        }
         byte[] rgba = new byte[width * height * 4];
         int dst = 0;
-        for (int y = 0; y < height; y++) {
-            int row = y * stride;
-            for (int x = 0; x < width; x++, dst += 4) {
-                switch (colorType) {
-                    case 0 -> {
+        switch (colorType) {
+            case 0 -> {
+                // tRNS stores the key as a 16-bit big-endian value in range
+                // 0..2^bitdepth-1, so it must be compared against the *raw*
+                // sample, not the widened one.
+                boolean keyed = transparency != null && transparency.length == 2;
+                int key = keyed ? transparency[1] & 0xFF : -1;
+                for (int y = 0; y < height; y++) {
+                    int row = y * stride;
+                    for (int x = 0; x < width; x++, dst += 4) {
                         int gray = sampleLowDepth(pixels, row, x, bitDepth);
-                        int alpha = 255;
-                        if (transparency != null && transparency.length == 2) {
-                            // tRNS stores the key as a 16-bit big-endian value
-                            // in range 0..2^bitdepth-1, so it must be compared
-                            // against the *raw* sample, not the widened one.
-                            int key = transparency[1] & 0xFF;
-                            if (rawSample(pixels, row, x, bitDepth) == key) {
-                                alpha = 0;
-                            }
-                        }
+                        int alpha = keyed && rawSample(pixels, row, x, bitDepth) == key ? 0 : 255;
                         rgba[dst] = (byte) gray;
                         rgba[dst + 1] = (byte) gray;
                         rgba[dst + 2] = (byte) gray;
                         rgba[dst + 3] = (byte) alpha;
                     }
-                    case 2 -> {
-                        int base = row + x * 3;
-                        int alpha = 255;
-                        if (transparency != null && transparency.length == 6) {
-                            int r = pixels[base] & 0xFF;
-                            int g = pixels[base + 1] & 0xFF;
-                            int b = pixels[base + 2] & 0xFF;
-                            if (r == (transparency[1] & 0xFF)
-                                    && g == (transparency[3] & 0xFF)
-                                    && b == (transparency[5] & 0xFF)) {
-                                alpha = 0;
-                            }
-                        }
-                        rgba[dst] = pixels[base];
-                        rgba[dst + 1] = pixels[base + 1];
-                        rgba[dst + 2] = pixels[base + 2];
+                }
+            }
+            case 2 -> {
+                boolean keyed = transparency != null && transparency.length == 6;
+                int kr = keyed ? transparency[1] & 0xFF : -1;
+                int kg = keyed ? transparency[3] & 0xFF : -1;
+                int kb = keyed ? transparency[5] & 0xFF : -1;
+                for (int y = 0; y < height; y++) {
+                    int base = y * stride;
+                    for (int x = 0; x < width; x++, dst += 4, base += 3) {
+                        byte r = pixels[base];
+                        byte g = pixels[base + 1];
+                        byte b = pixels[base + 2];
+                        int alpha = keyed && (r & 0xFF) == kr && (g & 0xFF) == kg && (b & 0xFF) == kb ? 0 : 255;
+                        rgba[dst] = r;
+                        rgba[dst + 1] = g;
+                        rgba[dst + 2] = b;
                         rgba[dst + 3] = (byte) alpha;
                     }
-                    case 3 -> {
+                }
+            }
+            case 3 -> {
+                int entries = palette.length / 3;
+                if (entries == 0) {
+                    throw new IOException("PNG palette is empty");
+                }
+                for (int y = 0; y < height; y++) {
+                    int row = y * stride;
+                    for (int x = 0; x < width; x++, dst += 4) {
                         int index = rawSample(pixels, row, x, bitDepth);
-                        int entries = palette.length / 3;
-                        if (entries == 0) {
-                            throw new IOException("PNG palette is empty");
-                        }
                         // Tolerate out-of-range indices like STB does.
-                        int clamped = Math.min(index, entries - 1);
-                        int entry = clamped * 3;
+                        int entry = Math.min(index, entries - 1) * 3;
                         int alpha = transparency != null && index < transparency.length
                                 ? transparency[index] & 0xFF
                                 : 255;
@@ -318,20 +354,17 @@ public final class PngDecoder {
                         rgba[dst + 2] = palette[entry + 2];
                         rgba[dst + 3] = (byte) alpha;
                     }
-                    case 4 -> {
-                        int base = row + x * 2;
+                }
+            }
+            default -> { // 4: gray + alpha, 8-bit
+                for (int y = 0; y < height; y++) {
+                    int base = y * stride;
+                    for (int x = 0; x < width; x++, dst += 4, base += 2) {
                         byte gray = pixels[base];
                         rgba[dst] = gray;
                         rgba[dst + 1] = gray;
                         rgba[dst + 2] = gray;
                         rgba[dst + 3] = pixels[base + 1];
-                    }
-                    default -> {
-                        int base = row + x * 4;
-                        rgba[dst] = pixels[base];
-                        rgba[dst + 1] = pixels[base + 1];
-                        rgba[dst + 2] = pixels[base + 2];
-                        rgba[dst + 3] = pixels[base + 3];
                     }
                 }
             }

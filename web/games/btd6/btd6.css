@@ -15,7 +15,7 @@
 body[data-game-active] .ls-fab { display: none; }
 /* Top right: the game's dev line sits bottom left. */
 .btd6-window-quit { position: absolute; top: 10px; right: 10px; z-index: 2; display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px 6px 9px;
-  border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 999px; background: rgba(8, 12, 18, 0.8); color: #f4f7fa; font-weight: 650; font-size: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.16); border-radius: calc(10px * var(--sq, 1));  background: rgba(8, 12, 18, 0.8); color: #f4f7fa; font-weight: 650; font-size: 13px;
   cursor: pointer; opacity: 0.55; transition: opacity 0.15s; }
 .btd6-window-quit:hover, .btd6-window-quit:focus-visible { opacity: 1; }
 .btd6-return-row { display: flex; justify-content: center; gap: 22px; flex-wrap: wrap; }

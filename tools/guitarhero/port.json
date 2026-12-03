@@ -1,0 +1,19 @@
+{
+	"id": "guitarhero",
+	"name": "YARG",
+	"developer": "YARC",
+	"engine": "unity",
+	"route": "unity",
+	"template": "unity",
+	"game": "C:/Users/matts/Downloads/Claude/yarg-web",
+	"main": null,
+	"pck": null,
+	"exe": null,
+	"ext": "ghgame",
+	"magic": "GTRHERO1",
+	"dbVar": "GUITARHERO_DB",
+	"host": "GuitarHeroHost",
+	"file": "YARG",
+	"appid": null,
+	"created": "2026-11-30"
+}

@@ -1,0 +1,6 @@
+# The Jackbox player proxy: its own Pages project, so it lives at the root of
+# its own address (jackbox.tv's page routes on location.pathname).
+# Deploy: wrangler pages deploy . --project-name partylobby --branch main  (from this folder)
+name = "partylobby"
+pages_build_output_dir = "."
+compatibility_date = "2026-11-01"

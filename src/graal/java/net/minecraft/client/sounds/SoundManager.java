@@ -98,9 +98,7 @@ public class SoundManager extends net.minecraft.server.packs.resources.SimplePre
     }
 
     public void queueTickingSound(TickableSoundInstance sound) {
-        if (play(sound) != SoundEngine.PlayResult.NOT_STARTED) {
-            tickingSounds.add(sound);
-        }
+        play(sound);
     }
 
     public SoundEngine.PlayResult play(SoundInstance sound) {
@@ -150,6 +148,16 @@ public class SoundManager extends net.minecraft.server.packs.resources.SimplePre
             }
 
             handles.put(sound, handle);
+            // As in vanilla SoundEngine.play: a tickable instance (underwater
+            // loop, minecart, bee, music fades) is ticked until it stops
+            // itself. Without this the underwater loop never heard that the
+            // player left the water and played forever.
+            if (sound instanceof TickableSoundInstance tickable && !tickingSounds.contains(tickable)) {
+                tickingSounds.add(tickable);
+            }
+            if (!volumesSynced) {
+                syncCategoryVolumes();
+            }
             return SoundEngine.PlayResult.STARTED;
         } catch (Throwable failure) {
             // Audio must never take down a frame, but a swallowed failure here
@@ -210,6 +218,17 @@ public class SoundManager extends net.minecraft.server.packs.resources.SimplePre
                 tickingSounds.remove(index);
             } else if (!paused) {
                 sound.tick();
+                Integer handle = handles.get(sound);
+                if (handle != null && !sound.isStopped()) {
+                    try {
+                        dev.mcweb.graal.BrowserAudio.updateInstance(handle, sound.getVolume(), sound.getPitch());
+                        if (!sound.isRelative()) {
+                            dev.mcweb.graal.BrowserAudio.positionInstance(
+                                    handle, sound.getX(), sound.getY(), sound.getZ());
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
             }
         }
 
@@ -222,6 +241,29 @@ public class SoundManager extends net.minecraft.server.packs.resources.SimplePre
     }
 
     public void refreshCategoryVolume(SoundSource source) {
+        syncCategoryVolumes();
+    }
+
+    private boolean volumesSynced;
+
+    /** Pushes the options' slider values to the host's master and category gains. */
+    private void syncCategoryVolumes() {
+        try {
+            net.minecraft.client.Options options = net.minecraft.client.Minecraft.getInstance().options;
+            if (options == null) {
+                return;
+            }
+            for (SoundSource source : SoundSource.values()) {
+                float volume = options.getSoundSourceVolume(source);
+                if (source == SoundSource.MASTER) {
+                    dev.mcweb.graal.BrowserAudio.setMasterVolume(volume);
+                } else {
+                    dev.mcweb.graal.BrowserAudio.setCategoryVolume(source.getName(), volume);
+                }
+            }
+            volumesSynced = true;
+        } catch (Throwable ignored) {
+        }
     }
 
     public void stop(SoundInstance sound) {
@@ -236,7 +278,11 @@ public class SoundManager extends net.minecraft.server.packs.resources.SimplePre
 
     public void updateCategoryVolume(SoundSource source, float volume) {
         try {
-            dev.mcweb.graal.BrowserAudio.setCategoryVolume(source.getName(), volume);
+            if (source == SoundSource.MASTER) {
+                dev.mcweb.graal.BrowserAudio.setMasterVolume(volume);
+            } else {
+                dev.mcweb.graal.BrowserAudio.setCategoryVolume(source.getName(), volume);
+            }
         } catch (Throwable ignored) {
         }
     }

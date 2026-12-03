@@ -1,0 +1,22 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 9e42872..b2f282b 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -51,7 +51,7 @@ endif()
+ add_definitions(
+ 	-DFNA3D_DRIVER_OPENGL
+ )
+-if(BUILD_SDL3)
++if(BUILD_SDL3 AND NOT EMSCRIPTEN)
+ 	add_definitions(-DFNA3D_DRIVER_SDL)
+ endif()
+ add_definitions(
+@@ -124,7 +124,7 @@ add_library(mojoshader STATIC
+ 	MojoShader/mojoshader_common.c
+ 	MojoShader/mojoshader_d3d11.c
+ 	MojoShader/mojoshader_opengl.c
+-	MojoShader/mojoshader_sdlgpu.c
++
+ 	MojoShader/profiles/mojoshader_profile_common.c
+ 	MojoShader/profiles/mojoshader_profile_glsl.c
+ 	MojoShader/profiles/mojoshader_profile_hlsl.c

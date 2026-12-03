@@ -5,9 +5,8 @@ development lane.
 
 | Tool | Purpose |
 | --- | --- |
-| `dev-server.mjs` | Serves `build/web-graal` (or the source `web/` fallback), `/mcweb/*`, and the integrated gateway. |
-| `mc-relay.mjs` | Target-policy WebSocket-to-TCP gateway with official Launcher online auth. |
-| `profile-property-verifier.mjs` | Verifies signed Minecraft profile properties locally. |
+| `game-file.mjs` | Exports the built runtime plus staged audio as one verified `.mcweb` game file for devices with no local server (also served at `/mcweb/game-file` to loopback host names only). |
+| `dev-server.mjs` | Serves `build/web-graal` (or the source `web/` fallback) and the local build/status routes. No sign-in, no relay. |
 | `build.mjs` | Downloads or validates 26.2 inputs from official Mojang CDNs (or accepts `--mc-dir`), stages title assets, then builds and packages the image. |
 | `native-image-preflight.mjs` | Starts the selected GraalVM `native-image --version` launcher and turns Windows loader failures into actionable MSVC/SDK diagnostics before Gradle. |
 | `oss-toolchain.mjs` | On Windows, prepares the pinned llvm-mingw compiler behind the Visual Studio-shaped `cl.exe`/`vswhere.exe` facade GraalVM expects. No Visual Studio install or Windows SDK is required. |
@@ -32,12 +31,8 @@ Run the server from this directory with:
 MC_WEB_PORT=4199 node tools/dev-server.mjs
 ```
 
-The Node process owns the page, local auth-aware routes, and the configured
-Minecraft TCP destination. By default `MC_RELAY_ALLOW=*` permits public
-Minecraft targets; set an exact comma-separated `host:port` list to restrict
-it. The process remains loopback-bound and same-origin by default, and wildcard
-mode rejects local, link-local, metadata, and other unsafe destinations unless
-that exact private target is explicitly allowlisted.
+The Node process serves the page and stays loopback-bound. It has no account
+sign-in and no Minecraft TCP relay; WebSocket upgrades are refused.
 
 For a clean machine, run `./install` followed by `./build.sh` (or
 `.\install.ps1` followed by `.\build.ps1` on Windows). The lower-level

@@ -37,7 +37,8 @@ for (const path of [javac, java, pointstoJar]) {
   if (!(await exists(path))) throw new Error(`required GraalVM file not found: ${path}`);
 }
 
-const asmRoot = join(homedir(), ".gradle", "caches", "modules-2", "files-2.1", "org.ow2.asm");
+const gradleUserHome = process.env.GRADLE_USER_HOME || join(homedir(), ".gradle");
+const asmRoot = join(gradleUserHome, "caches", "modules-2", "files-2.1", "org.ow2.asm");
 const asmJars = await walk(asmRoot, (name) => /^asm(-tree)?-9.*\.jar$/.test(name));
 if (asmJars.length === 0) throw new Error("ASM is not present in the Gradle cache");
 const asmClasspath = asmJars.join(delimiter);

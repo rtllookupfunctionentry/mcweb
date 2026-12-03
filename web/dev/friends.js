@@ -185,7 +185,7 @@
     ws = sock;
     sock.onopen = () => { wsUp = true; wsDelay = 2000; sync(); loadChat(); };
     sock.onmessage = (e) => {
-      if (e.data === "pong") return;
+      if (e.data === "pong" || e.data === '{"type":"PONG"}') return;
       try { onEvent(JSON.parse(e.data)); } catch {}
     };
     sock.onclose = () => {
@@ -194,7 +194,8 @@
       wsDelay = Math.min(wsDelay * 2, 60_000);
     };
   }
-  setInterval(() => { if (wsUp) try { ws.send("ping"); } catch {} }, 30_000);
+  // (the hub answers this itself without waking: no Durable Object request)
+  setInterval(() => { if (wsUp) try { ws.send('{"type":"HEARTBEAT"}'); } catch {} }, 30_000);
   const chatKey = (c) => c ? (c.dm ? "u:" + c.dm : "p:" + c.party) : "";
   const evKey = (ev) => ev.dm ? "u:" + ev.dm : ev.party != null ? "p:" + ev.party : "";
   function onEvent(ev) {

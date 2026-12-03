@@ -299,6 +299,7 @@
   const windowQuit = $("horizon-window-quit");
   const inFullscreen = () => !!document.fullscreenElement;
   async function enterFullscreen() {
+    if (globalThis.LauncherShell) return globalThis.LauncherShell.fullscreen(); // (the same on every game page)
     if (!inFullscreen() && document.documentElement.requestFullscreen) {
       // Some browsers never settle the request; play on in a window then.
       await Promise.race([
@@ -315,6 +316,7 @@
   // frame as its first step; the frame's load event is a fallback.
   const editable = (t) => !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ""));
   function forwardKey(e) {
+    if (e.type === "keydown" && !editable(e.target)) ui.noteKey?.(e);
     if (e.code !== core.pref("hotkey") || editable(e.target)) return;
     const copy = new KeyboardEvent(e.type, {
       key: e.key, code: e.code, repeat: e.repeat, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey, shiftKey: e.shiftKey,
@@ -343,9 +345,14 @@
   if (touchpadBox) {
     let saved = null;
     try { saved = localStorage.getItem("mcweb.touchpadMode"); } catch {}
-    touchpadBox.checked = saved === "1";
+    // A Chromebook with no choice made yet starts with it on. (Same test as launcher/touchpad.js:
+    // the user agent, or the client hints when a school extension changed the user agent text.)
+    const chromebook = /\bCrOS\b/.test(navigator.userAgent || "") || /chrome ?os/i.test(navigator.userAgentData?.platform || "");
+    const auto = saved === null && chromebook;
+    touchpadBox.checked = saved === "1" || auto;
+    if (auto) try { localStorage.setItem("mcweb.touchpadMode", "1"); } catch {}
     const hint = $("touchpad-hint");
-    if (hint && saved === null && /\bCrOS\b/.test(navigator.userAgent)) hint.hidden = false;
+    if (hint && auto) { hint.textContent = "Turned on because this is a Chromebook. Turn it off if you play with a mouse."; hint.hidden = false; }
     touchpadBox.addEventListener("change", () => {
       if (hint) hint.hidden = true;
       try { localStorage.setItem("mcweb.touchpadMode", touchpadBox.checked ? "1" : "0"); } catch {}
@@ -642,6 +649,7 @@
       started: () => { running = true; focusGame(); core.sync(); },
       // (kind: "fatal" or "lost" from the game; none when the browser can't run it at all)
       failed: (message, kind) => {
+        globalThis.LauncherShell?.failed(message);
         if (kind) { crashed(h, kind, "frame", message); return; }
         stop(true);
         status(`Minecraft: Horizon stopped: ${message}`, "locked");

@@ -6,6 +6,11 @@
 // form or image can't send) and, when the browser says where it came from,
 // a same-origin Origin / Sec-Fetch-Site.
 import { adminRoutes } from "./admin.js";
+import { adminXRoutes, testRoutes } from "./adminx.js";
+import { featureRoutes, publicFeatureRoutes } from "./features.js";
+import { inviteRoutes, publicInviteRoutes } from "./invites.js";
+import { noticeRoutes } from "./notices.js";
+import { publicStatusRoutes } from "./status.js";
 import { nametagRoutes } from "./nametags.js";
 import { embedRoutes } from "./embeds.js";
 import { accountBlock, authRoutes, authed, sessionCookie, sessionRoutes } from "./auth.js";
@@ -13,23 +18,50 @@ import { feedbackRoutes } from "./feedback.js";
 import { gameRoutes } from "./games.js";
 import { mcRoutes } from "./mcserver.js";
 import { hzRoutes } from "./hzserver.js";
+import { hostingRoutes, publicHostingRoutes } from "./hosting.js";
+import { balatroModRoutes } from "./balatromods.js";
+import { yargSongRoutes } from "./yargsongs.js";
 import { sequelRoutes } from "./sequel.js";
 import { meter, meteredDb } from "./meter.js";
 import { patchNoteRoutes } from "./patchnotes.js";
+import { searchRoutes } from "./search.js";
 import { serverRoutes } from "./servers.js";
 import { skinForUuid, skinPng, skinRoutes } from "./skins.js";
 import { statRoutes } from "./stats.js";
+import { streamingRoutes } from "./streaming.js";
 import { presence, socialRoutes } from "./social.js";
 import { timeRoutes } from "./times.js";
 import { turnRoutes } from "./turn.js";
 import { avatarTag, fail, json, sha256 } from "./util.js";
 import { voiceRoutes } from "./voice.js";
+import { huntRoutes } from "./hunt.js";
+import { jackboxRoutes } from "./jackbox.js";
+import { casinoRoutes } from "./casino.js";
 
-const PUBLIC = authRoutes;
-const PRIVATE = { ...sessionRoutes, ...gameRoutes, ...patchNoteRoutes, ...skinRoutes, ...socialRoutes, ...serverRoutes, ...statRoutes, ...timeRoutes, ...voiceRoutes, ...turnRoutes, ...adminRoutes, ...nametagRoutes, ...embedRoutes, ...feedbackRoutes, ...mcRoutes, ...hzRoutes, ...sequelRoutes };
+const PUBLIC = { ...authRoutes, ...publicFeatureRoutes, ...publicInviteRoutes, ...publicStatusRoutes, ...publicHostingRoutes };
+const PRIVATE = { ...balatroModRoutes, ...yargSongRoutes, ...sessionRoutes, ...gameRoutes, ...patchNoteRoutes, ...skinRoutes, ...socialRoutes, ...serverRoutes, ...searchRoutes, ...statRoutes, ...timeRoutes, ...voiceRoutes, ...turnRoutes, ...adminRoutes, ...nametagRoutes, ...embedRoutes, ...feedbackRoutes, ...mcRoutes, ...hzRoutes, ...sequelRoutes, ...streamingRoutes, ...featureRoutes, ...inviteRoutes, ...noticeRoutes, ...adminXRoutes, ...testRoutes, ...hostingRoutes, ...huntRoutes, ...jackboxRoutes, ...casinoRoutes };
 const WHILE_SUSPENDED = new Set(["logout", "boot"]);
 
 const hub = (env) => env.RT.get(env.RT.idFromName("hub"));
+// Every open tab heartbeats at least every few minutes (even a throttled background
+// tab), so nobody quiet for this long has a live connection to push to.
+const PUSH_WINDOW_MS = 15 * 60_000;
+/**
+ * Live pushes for this request, sent to the hub as one call, to the people who
+ * could be connected only. Each hub call is a billed Durable Object request, so
+ * one whose people are all offline is skipped (a cheap D1 lookup instead).
+ */
+async function sendNotes(env, notes, self, now) {
+  const ids = [...new Set(notes.flatMap((n) => (Array.isArray(n.ids) ? n.ids : [])))].filter((id) => id !== self && Number.isInteger(id));
+  const on = new Set([self]);
+  for (let i = 0; i < ids.length; i += 90) {
+    const part = ids.slice(i, i + 90);
+    const rows = (await env.DB.prepare(`SELECT id FROM users WHERE id IN (${part.map(() => "?").join(",")}) AND last_seen > ?`).bind(...part, now - PUSH_WINDOW_MS).all()).results;
+    for (const r of rows) on.add(r.id);
+  }
+  const live = notes.map((n) => (Array.isArray(n.ids) ? { ...n, ids: n.ids.filter((id) => on.has(id)) } : n)).filter((n) => !Array.isArray(n.ids) || n.ids.length);
+  if (live.length) await hub(env).fetch("https://hub/notify", { method: "POST", body: JSON.stringify(live) });
+}
 
 function sameOrigin(request) {
   const own = new URL(request.url).origin;
@@ -157,9 +189,7 @@ export async function onRequest({ request, env, params, waitUntil }) {
       if (block && route === "boot") return finish(c, fail(block.error, 403, block));
     }
     const res = await handler(c, body);
-    if (c.notes.length && env.RT) {
-      waitUntil(hub(env).fetch("https://hub/notify", { method: "POST", body: JSON.stringify(c.notes) }).catch(() => {}));
-    }
+    if (c.notes.length && env.RT) waitUntil(sendNotes(env, c.notes, c.user?.id, c.now).catch(() => {}));
     return finish(c, res);
   } catch (e) {
     console.error("api error", route, e?.stack || e);

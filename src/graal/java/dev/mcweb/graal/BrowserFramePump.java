@@ -128,6 +128,10 @@ public final class BrowserFramePump {
             }
             // The boolean enables the render section of runTick; every
             // scheduled callback is a real, fully rendered game frame.
+            // Weak devices: undo a Fancy/Fabulous pick or an oversized render
+            // distance before it is rendered (input lands between frames).
+            BrowserMinecraftMain.enforceOptionLimits();
+            net.minecraft.client.renderer.chunk.BrowserFastTerrain.beforeFrame();
             currentPhase = "frame.minecraft-run-tick";
             minecraft.runTick(true);
             currentPhase = "frame.post-tick";
@@ -264,6 +268,39 @@ public final class BrowserFramePump {
     @JS(value = "globalThis.mcWebLifecycle?.quitToLauncher?.();", args = {})
     private static native void returnToLauncher();
 
+    private static int fillFpsCap = -1;
+    private static int batteryFpsCap = -1;
+    private static boolean onBatteryPower;
+
+    @JS.Coerce
+    @JS(value = "const g = globalThis;"
+            + " if (g.mcWebOnBattery === undefined) {"
+            + "   g.mcWebOnBattery = false;"
+            + "   try {"
+            + "     const p = g.navigator?.getBattery?.();"
+            + "     if (p) p.then((b) => {"
+            + "       const u = () => { g.mcWebOnBattery = b.charging === false; };"
+            + "       u(); b.addEventListener('chargingchange', u);"
+            + "     }, () => {});"
+            + "   } catch (e) {}"
+            + " }"
+            + " return g.mcWebOnBattery === true;", args = {})
+    private static native boolean onBattery();
+
+    @JS.Coerce
+    @JS(value = "const v = new URLSearchParams(globalThis.location?.search || '').get('mcweb_battery_fps');"
+            + " return v === null || v === '' || !(Number(v) >= 0) ? -1 : Number(v);", args = {})
+    private static native double requestedBatteryFps();
+
+    @JS.Coerce
+    @JS(value = "return globalThis.mcWebStats?.filling?.() === true;", args = {})
+    private static native boolean terrainFilling();
+
+    @JS.Coerce
+    @JS(value = "const v = new URLSearchParams(globalThis.location?.search || '').get('mcweb_fill_fps');"
+            + " return v === null || v === '' || !(Number(v) >= 0) ? -1 : Number(v);", args = {})
+    private static native double requestedFillFps();
+
     private static void updateBrowserFramePacing() {
         FramerateLimitTracker tracker = minecraft.getFramerateLimitTracker();
         FramerateThrottleReason throttleReason = tracker.getThrottleReason();
@@ -279,6 +316,35 @@ public final class BrowserFramePump {
                 ? configuredLimit
                 : effectiveLimit;
         int frameLimit = Math.max(1, Math.min(260, selectedLimit));
+        // Build 19: on weak devices, while the server reports missing chunks,
+        // cap the frame rate (24) so the server Worker gets more of the two cores.
+        // ?mcweb_fill_fps=N sets the cap, 0 turns it off.
+        if (BrowserMinecraftMain.lowEnd() && minecraft.level != null) {
+            if (fillFpsCap < 0) {
+                int requested = (int) requestedFillFps();
+                fillFpsCap = requested >= 0 ? requested : 24;
+            }
+            if (fillFpsCap > 0 && terrainFilling()) {
+                frameLimit = Math.min(frameLimit, fillFpsCap);
+            }
+        }
+        // Build 22: on weak devices running on battery (Battery Status API
+        // reports not charging), cap the frame rate at 30 to save power.
+        // Polled every 32 frames. ?mcweb_battery_fps=N sets the cap, 0 turns it off.
+        if (BrowserMinecraftMain.lowEnd()) {
+            if (batteryFpsCap < 0) {
+                int requested = (int) requestedBatteryFps();
+                batteryFpsCap = requested >= 0 ? requested : 30;
+            }
+            if (batteryFpsCap > 0) {
+                if ((frameCount & 31) == 0) {
+                    onBatteryPower = onBattery();
+                }
+                if (onBatteryPower) {
+                    frameLimit = Math.min(frameLimit, batteryFpsCap);
+                }
+            }
+        }
         boolean vsync = minecraft.options.enableVsync().get();
         if (frameLimit == lastBrowserFrameLimit && vsync == lastBrowserVsync) {
             return;
@@ -390,7 +456,9 @@ public final class BrowserFramePump {
         // state that never changes from a probe that only ran once. Several
         // consecutive frames are what make per-frame churn (a ViewArea rebuilt
         // every frame, say) visible at all.
-        nextTerrainReportFrame = frameCount + (terrainReportCount < 40 ? 1 : 60);
+        // After the first samples, rarely: each one walks every visible section
+        // and builds frustum probes, a visible hitch on the 2-core Chromebook.
+        nextTerrainReportFrame = frameCount + (terrainReportCount < 40 ? 1 : 1200);
         terrainReportCount++;
         String state;
         try {

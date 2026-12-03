@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Launcher capture test</title>
+<style>
+  :root { color-scheme: dark; font: 16px system-ui; background: #111923; color: #ebf2fa; }
+  main { margin: auto; max-width: 1120px; padding: 24px; }
+  h1 { font-size: 26px; margin: 0 0 14px; }
+  label, button, select { font: inherit; }
+  button, select { padding: 6px 10px; }
+  nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  video { width: 100%; aspect-ratio: 16 / 9; background: #070b10; margin-top: 16px; }
+  #status { min-height: 1.4em; }
+  #clock { font: 700 clamp(28px, 9vw, 76px) ui-monospace, monospace; margin: 0; }
+  output { font-variant-numeric: tabular-nums; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+<main>
+  <h1>Launcher capture test</h1>
+  <nav>
+    <label>Monitor <select id="monitor"></select></label>
+    <button id="start" disabled>Start</button>
+    <button id="stop" disabled>Stop</button>
+    <button id="input" disabled>Test input</button>
+    <button id="keyframe" disabled>Request keyframe</button>
+  </nav>
+  <p id="status" role="status">Waiting for the sidecar.</p>
+  <video id="video" autoplay muted playsinline></video>
+  <output id="stats"></output>
+  <time id="clock"></time>
+  <pre id="log"></pre>
+</main>
+<script type="module">
+  const $ = id => document.getElementById(id);
+  const video = $("video");
+  const channels = new Map();
+  const [reliable, cursor, keys] = ["desktop-input", "desktop-cursor", "desktop-keys"];
+  // These go over SCTP unchanged. The test harness never injects them on the PC.
+  const probePackets = [
+    [reliable, '{  "t": "keep"  }'],
+    [cursor, '{"t":"move","x":0.25,"y":0.75}'],
+  ];
+  const keyboardPackets = [
+    [keys, '{"t":"keep","v":2}'],
+    [keys, '{"t":"key","code":"KeyA","down":true}'],
+    [keys, '{"t":"key","code":"KeyA","down":false}'],
+  ];
+  let pc = null, profile = null, started = false;
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const report = text => { $("log").textContent = (text + "\n" + $("log").textContent).slice(0, 5000); };
+  const status = text => { $("status").textContent = text; };
+
+  async function request(path, body) {
+    const response = await fetch(path, body === undefined ? { cache: "no-store" } : {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error);
+    return result;
+  }
+
+  function close() {
+    pc?.close();
+    pc = null;
+    channels.clear();
+    video.srcObject = null;
+    $("stop").disabled = true;
+    $("input").disabled = true;
+    $("keyframe").disabled = true;
+    $("stats").textContent = "";
+  }
+
+  async function receive(sdp) {
+    close();
+    const connection = new RTCPeerConnection({
+      iceServers: profile.iceServers,
+      iceTransportPolicy: profile.relayOnly ? "relay" : "all",
+    });
+    pc = connection;
+    const stream = new MediaStream();
+    video.srcObject = stream;
+    video.muted = true;
+    connection.ontrack = ({ track, receiver, streams }) => {
+      try { receiver.jitterBufferTarget = 0; } catch {}
+      try { receiver.playoutDelayHint = 0; } catch {}
+      stream.addTrack(track);
+      report(track.kind + " stream: " + (streams[0]?.id || "missing"));
+    };
+    connection.ondatachannel = ({ channel }) => {
+      channels.set(channel.label, channel);
+      channel.onopen = () => {
+        report(channel.label + " open (ordered: " + channel.ordered + ", max retransmits: " + channel.maxRetransmits + ")");
+        const expected = profile.separateKeys ? [reliable, cursor, keys] : [reliable, cursor];
+        $("input").disabled = !expected.every(name => channels.get(name)?.readyState === "open");
+      };
+      channel.onmessage = ({ data }) => report(channel.label + " control: " + data);
+    };
+    connection.onconnectionstatechange = () => {
+      status(connection.connectionState + (profile.relayOnly ? " · Relay only" : ""));
+      $("keyframe").disabled = connection.connectionState !== "connected";
+      $("stop").disabled = false;
+    };
+    await connection.setRemoteDescription({ type: "offer", sdp });
+    const codecs = RTCRtpReceiver.getCapabilities("video")?.codecs || [];
+    const videoCodecs = codecs.filter(codec => codec.mimeType.toLowerCase() === "video/h264");
+    const supported = videoCodecs.filter(codec => codec.sdpFmtpLine?.includes("packetization-mode=1"));
+    for (const transceiver of connection.getTransceivers()) {
+      if (transceiver.receiver.track.kind === "video" && supported.length) {
+        try { transceiver.setCodecPreferences(supported); } catch {}
+      }
+    }
+    await connection.setLocalDescription(await connection.createAnswer());
+    if (connection.iceGatheringState !== "complete") {
+      await Promise.race([new Promise(resolve => {
+        connection.addEventListener("icegatheringstatechange", () => {
+          if (connection.iceGatheringState === "complete") resolve();
+        });
+      }), delay(20000)]);
+    }
+    if (pc !== connection) return;
+    if (connection.iceGatheringState !== "complete") throw new Error("Viewer ICE gathering timed out");
+    await request("/answer", { sdp: connection.localDescription.sdp });
+  }
+
+  $("start").onclick = async () => {
+    try {
+      $("start").disabled = true;
+      started = true;
+      status("Waiting for offer.");
+      await request("/start", { monitor: Number($("monitor").value) });
+      $("stop").disabled = false;
+    } catch (err) { started = false; $("start").disabled = false; status(err.message); }
+  };
+  $("stop").onclick = async () => {
+    started = false;
+    close();
+    try { await request("/stop", {}); status("Stopped."); }
+    catch (err) { status(err.message); }
+    $("start").disabled = false;
+  };
+  $("input").onclick = async () => {
+    for (const [name, data] of probePackets) channels.get(name)?.send(data);
+    if (profile.separateKeys) for (const [name, data] of keyboardPackets) channels.get(name)?.send(data);
+    try { await request("/control", {}); } catch (err) { report(err.message); }
+  };
+  $("keyframe").onclick = () => request("/keyframe", {}).catch(err => report(err.message));
+
+  async function poll() {
+    try {
+      if (!profile?.ready) {
+        profile = await request("/config");
+        if (profile.ready) {
+          for (const monitor of profile.ready.monitors) $("monitor").add(new Option(monitor.name + " · " + monitor.width + "×" + monitor.height, monitor.index));
+          $("start").disabled = false;
+          status(profile.synthetic ? "Ready · Synthetic pattern" : "Ready · Desktop capture");
+        } else if (profile.error) status(profile.error);
+      }
+      for (const event of await request("/events")) {
+        if (event.t === "offer" && started) receive(event.sdp).catch(err => status(err.message));
+        if (event.t === "error") report(event.message);
+        if (event.t === "state" && event.state === "failed") {
+          started = false;
+          close();
+          $("start").disabled = false;
+          status("Viewer connection failed.");
+        }
+        if (event.t === "input") {
+          const expected = [...probePackets, ...keyboardPackets].find(([channel, data]) => event.channel === channel && event.data === data);
+          report((expected ? "Exact input match: " : "Input received: ") + event.channel + " " + event.data);
+        }
+      }
+    } catch (err) { status(err.message); }
+    setTimeout(poll, 120);
+  }
+
+  setInterval(async () => {
+    if (!pc) return;
+    const counters = await pc.getStats();
+    const video = [...counters.values()].find(s => s.type === "inbound-rtp" && s.kind === "video");
+    if (!video) return;
+    const transport = counters.get(video.transportId);
+    const pair = counters.get(transport?.selectedCandidatePairId);
+    const local = counters.get(pair?.localCandidateId);
+    const remote = counters.get(pair?.remoteCandidateId);
+    const codec = counters.get(video.codecId)?.mimeType || "unknown";
+    const candidate = local && remote ? " · " + local.candidateType + "/" + remote.candidateType : "";
+    $("stats").textContent = codec + " · " + video.frameWidth + "×" + video.frameHeight + " · "
+      + (video.framesPerSecond ?? "–") + " fps · " + (video.keyFramesDecoded ?? 0) + " keyframes" + candidate;
+  }, 1000);
+  function clock() {
+    $("clock").textContent = new Date().toISOString().slice(11, 23);
+    requestAnimationFrame(clock);
+  }
+  requestAnimationFrame(clock);
+  poll();
+</script>
+</html>

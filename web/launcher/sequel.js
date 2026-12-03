@@ -258,7 +258,7 @@ globalThis.LauncherSequel = (lx) => {
     const eq = Object.entries(config.blockEquivalents || {});
     const range = config.altar?.range;
     group("altar", "trophy", "The altar and /tribute", [
-      li("The altar stands at the centre of the world. Stand ", range ? `within ${plural(range, "block")} of it` : "at it", " and type ", cmd("/tribute"), " to give everything you carry that the tier still needs, or ",
+      li("The altar stands at the center of the world. Stand ", range ? `within ${plural(range, "block")} of it` : "at it", " and type ", cmd("/tribute"), " to give everything you carry that the tier still needs, or ",
         cmd("/tribute <item> [count]"), " for just one thing."),
       li("Only plain items count: not damaged, enchanted or renamed. Items inside shulker boxes, bundles or other containers don't count, so take them out first."),
       eq.length ? li(`Blocks count as their items: ${eq.map(([block, [item, k]]) => `${nameOf(block)} = ${k} × ${nameOf(item)}`).join(", ")}.`) : null,
@@ -349,7 +349,7 @@ globalThis.LauncherSequel = (lx) => {
     // The border
     const endTier = tierOf((t) => t.endReady);
     group("border", "globe", "The border", [
-      li(`The world starts ${n(config.border.start)} blocks wide, centred on where the first player landed (the altar is there too).`),
+      li(`The world starts ${n(config.border.start)} blocks wide, centered on where the first player landed (the altar is there too).`),
       li(`Each finished tier makes it wider${config.border.expandSeconds ? `, growing over ${config.border.expandSeconds} seconds` : ""}: ${[config.border.start, ...tiers.map((t) => t.border)].map(n).join(" → ")} blocks.`),
       m.live ? li(`Now ${n(m.border)} blocks${m.cur ? `; next ${n(m.cur.border)} once ${m.cur.name} is done` : ", as wide as it gets"}.`) : null,
       config.border.nether ? li(`The Nether has its own border, ${n(config.border.nether)} blocks wide around the same spot (in Nether coordinates). It doesn't grow.`) : null,
@@ -567,7 +567,7 @@ globalThis.LauncherSequel = (lx) => {
     const p100 = m.complete ? 100 : m.done * 100;
     const ring = h("div.lx-ring" + (m.complete ? ".done" : ""), { style: `--p: ${p100.toFixed(2)}`, role: "img", "aria-label": m.live ? `${Math.floor(p100)}% of this tier's tribute given` : "Not started yet" },
       h("i.lx-ring-track"), h("div.lx-ring-text", null, h("b", { text: m.live ? `${Math.floor(p100)}%` : "Soon" }), h("span", { text: m.complete ? "all tiers" : m.live ? "this tier" : "pre-launch" })));
-    const tile = (value, label, cls = "") => h("div.lx-ach-tier" + cls, null, h("b", { text: value }), h("span", { text: label }));
+    const tile = (value, label, cls = "", icon = "") => h("div.lx-ach-tier.sq-stat" + cls, null, icon ? h("i.sq-stat-ic", null, S.icon(icon, 15)) : null, h("b", { text: value }), h("span", { text: label }));
     const last = m.tiers[m.tiers.length - 1];
     pane.append(lx.filled("sq-hero", false, lx.rise(h("div.lx-ach-hero.sq-hero", null, ring,
       h("div.ls-grow.lx-ach-hero-id", null,
@@ -576,10 +576,10 @@ globalThis.LauncherSequel = (lx) => {
         config.lore ? h("p.sq-lore", { text: config.lore }) : null,
         h("div.ls-sub", { text: heroSub(m, d) })),
       h("div.lx-ach-tiers", null,
-        tile(n(m.border), m.live ? "Border now" : "Starting border", ".t-rare"),
-        tile(m.cur ? n(m.cur.border) : n(last.border), m.cur ? "Next border" : "Final border"),
-        tile(m.live ? `${Math.min(m.at + (m.complete ? 0 : 1), m.tiers.length)} / ${m.tiers.length}` : String(m.tiers.length), m.live ? "Tier" : "Tiers"),
-        tile(m.live ? String(state.smiths.length) : String(m.tiers.reduce((sum, t) => sum + (t.smiths?.count || 0), 0)), m.live ? "Smiths" : "Smith spots", ".t-ultra"))), 0)));
+        tile(n(m.border), m.live ? "Border now" : "Starting border", ".sq-stat-accent", "globe"),
+        tile(m.cur ? n(m.cur.border) : n(last.border), m.cur ? "Next border" : "Final border", "", "grow"),
+        tile(m.live ? `${Math.min(m.at + (m.complete ? 0 : 1), m.tiers.length)} / ${m.tiers.length}` : String(m.tiers.length), m.live ? "Tier" : "Tiers", "", "activity"),
+        tile(m.live ? String(state.smiths.length) : String(m.tiers.reduce((sum, t) => sum + (t.smiths?.count || 0), 0)), m.live ? "Smiths" : "Smith spots", ".sq-stat-gold", "tool"))), 0)));
     const line = nowLine(m);
     if (line) pane.append(lx.filled("sq-now", false, line));
 
@@ -945,7 +945,7 @@ globalThis.LauncherSequel = (lx) => {
       const facts = [
         ["Last report", `${core.ago(stateAt)} (${new Date(stateAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })})`],
         ["Tier", tier ? `${state.tier + 1} of ${ed.base.tiers.length}: ${tier.name}` : `All ${ed.base.tiers.length} done`],
-        ["Border", `${n(state.border)} blocks`], ["Centre", pos(state.center)], ["Altar", pos(state.altar, true)],
+        ["Border", `${n(state.border)} blocks`], ["Center", pos(state.center)], ["Altar", pos(state.altar, true)],
         ["Progress", state.progress.map((p) => `${M.itemName({ id: p.item })} ${n(Math.max(0, p.need - p.have))}`).join(" · ") || "none"],
         ["Contributors", state.contributors.length ? state.contributors.map((p) => `${p.name} ${pct(p.share)}${p.capped ? " (capped)" : ""}`).join(", ") : "none yet"],
         ["Cap", `${pct(state.cap)} each, ${state.active} active`], ["Owner", state.owner || "not set"], ["Smiths", state.smiths.join(", ") || "none"],

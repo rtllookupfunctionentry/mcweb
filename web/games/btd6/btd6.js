@@ -235,6 +235,7 @@
   const windowQuit = $("btd6-window-quit");
   const inFullscreen = () => !!document.fullscreenElement;
   async function enterFullscreen() {
+    if (globalThis.LauncherShell) return globalThis.LauncherShell.fullscreen(); // (the same on every game page)
     if (!inFullscreen() && document.documentElement.requestFullscreen) {
       // Some browsers never settle the request; play on in a window then.
       await Promise.race([
@@ -250,6 +251,7 @@
   // events are handed to this page, where ui.js listens.
   const editable = (t) => !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ""));
   function forwardKey(e) {
+    if (e.type === "keydown" && !editable(e.target)) ui.noteKey?.(e);
     if (e.code !== core.pref("hotkey") || editable(e.target)) return;
     const copy = new KeyboardEvent(e.type, {
       key: e.key, code: e.code, repeat: e.repeat, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey, shiftKey: e.shiftKey,
@@ -284,7 +286,7 @@
     globalThis.BTD6Host = {
       account: { id: core.boot.me.id, name: core.boot.me.name },
       started: () => focusGame(),
-      failed: (message) => { stop(true); status(`Bloons TD 6 stopped: ${message}`, "locked"); },
+      failed: (message) => { globalThis.LauncherShell?.failed(message); stop(true); status(`Bloons TD 6 stopped: ${message}`, "locked"); },
     };
     document.body.dataset.gameActive = "true";
     document.body.style.overflow = "hidden";

@@ -1,0 +1,405 @@
+// The bridge between the site's in-browser game and the Minecraft server on this PC
+// (a browser can't open Minecraft's own TCP connection). It listens on 127.0.0.1 only;
+// the tunnel is the only way in from outside, and only the site knows its address.
+//
+// The server runs in offline mode, because the browser game has no Microsoft login.
+// What stands in for it: the site gives each allowed player's connection a one-time
+// ticket, the bridge trades it with the site for their account name, and logs them in
+// under exactly that name. Without a ticket nobody can join.
+import { createHash, timingSafeEqual } from "node:crypto";
+import { createServer } from "node:http";
+import { connect } from "node:net";
+import { deflateSync } from "node:zlib";
+
+const MAX_SOCKETS = 64;
+const MAX_MESSAGE = 2 << 20;
+const MAX_FRAME = 8 << 20;
+const KEEPALIVE_GRACE_MS = 10_000;
+const ZERO = Buffer.from([0]);
+
+function varInt(valueIn) {
+  const out = [];
+  let value = valueIn >>> 0;
+  do {
+    let byte = value & 0x7f;
+    value >>>= 7;
+    if (value !== 0) byte |= 0x80;
+    out.push(byte);
+  } while (value !== 0);
+  return Buffer.from(out);
+}
+
+/** {value, next}, or null when the buffer ends first. Throws on a malformed VarInt. */
+function readVarInt(buf, start) {
+  let value = 0;
+  for (let i = 0; i < 5; i++) {
+    if (start + i >= buf.length) return null;
+    const byte = buf[start + i];
+    value |= (byte & 0x7f) << (7 * i);
+    if ((byte & 0x80) === 0) return { value: value >>> 0, next: start + i + 1 };
+  }
+  throw new Error("malformed VarInt");
+}
+
+function readString(buf, start, max) {
+  const length = readVarInt(buf, start);
+  if (!length || length.value > max * 3 || length.next + length.value > buf.length) throw new Error("bad string");
+  return { value: buf.toString("utf8", length.next, length.next + length.value), next: length.next + length.value };
+}
+
+function mcString(text) {
+  const bytes = Buffer.from(text, "utf8");
+  return Buffer.concat([varInt(bytes.length), bytes]);
+}
+
+/** The UUID an offline-mode server gives a name: a v3 UUID of "OfflinePlayer:<name>". */
+function offlineUuid(name) {
+  const bytes = createHash("md5").update(`OfflinePlayer:${name}`, "utf8").digest();
+  bytes[6] = (bytes[6] & 0x0f) | 0x30;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  return bytes;
+}
+
+/**
+ * {serverPort, redeem(ticket) -> name|null, control(body) -> reply, token(), log, changed()}
+ * Returns {server, players(), closeAll(reason)}.
+ */
+export function createBridge(options) {
+  const sessions = new Set();
+
+  class Session {
+    constructor(socket, head, ticket) {
+      this.ws = socket;
+      this.ticket = ticket;
+      this.name = null;
+      this.waiting = null;
+      this.wsBuf = Buffer.alloc(0);
+      this.parts = null;
+      this.partsOp = 0;
+      this.partsLength = 0;
+      this.phase = "handshake";
+      this.helloSeen = false;
+      this.threshold = -1;
+      this.tcp = null;
+      this.tcpQueue = [];
+      this.tcpBuf = Buffer.alloc(0);
+      this.closed = false;
+      this.keepAlive = null;
+      this.pending = new Map();
+      this.answered = new Set();
+      sessions.add(this);
+      socket.setNoDelay(true);
+      socket.on("data", (chunk) => this.guard(() => this.onWsData(chunk)));
+      socket.on("drain", () => this.tcp?.resume());
+      socket.on("close", () => this.close());
+      socket.on("error", () => this.close());
+      this.timer = setInterval(() => this.guard(() => this.answerKeepAlives()), 2000);
+      if (head?.length) this.guard(() => this.onWsData(head));
+    }
+
+    guard(work) {
+      try {
+        work();
+      } catch (error) {
+        this.close(1002, "Bad data from the game.");
+        options.log(`Dropped a connection: ${error?.message || error}`);
+      }
+    }
+
+    onWsData(chunk) {
+      let buf = this.wsBuf.length ? Buffer.concat([this.wsBuf, chunk]) : chunk;
+      while (!this.closed && buf.length >= 2) {
+        const fin = (buf[0] & 0x80) !== 0;
+        const op = buf[0] & 0x0f;
+        if ((buf[1] & 0x80) === 0) return this.close(1002, "Unmasked frame.");
+        let length = buf[1] & 0x7f;
+        let offset = 2;
+        if (length === 126) {
+          if (buf.length < 4) break;
+          length = buf.readUInt16BE(2);
+          offset = 4;
+        } else if (length === 127) {
+          if (buf.length < 10) break;
+          if (buf.readUInt32BE(2) !== 0) return this.close(1009, "Message too big.");
+          length = buf.readUInt32BE(6);
+          offset = 10;
+        }
+        if (length > MAX_MESSAGE) return this.close(1009, "Message too big.");
+        if (buf.length < offset + 4 + length) break;
+        const mask = buf.subarray(offset, offset + 4);
+        const payload = Buffer.from(buf.subarray(offset + 4, offset + 4 + length));
+        for (let i = 0; i < payload.length; i++) payload[i] ^= mask[i & 3];
+        buf = buf.subarray(offset + 4 + length);
+        this.onFrame(fin, op, payload);
+      }
+      this.wsBuf = buf;
+    }
+
+    onFrame(fin, op, payload) {
+      if (op === 0x8) return this.close(1000);
+      if (op === 0x9) return void this.sendWs(0xa, payload);
+      if (op === 0xa) return;
+      if (op === 0x1 || op === 0x2) {
+        if (this.parts) return this.close(1002, "Interleaved message.");
+        if (fin) return this.onMessage(op, payload);
+        this.parts = [payload];
+        this.partsOp = op;
+        this.partsLength = payload.length;
+        return;
+      }
+      if (op === 0x0 && this.parts) {
+        this.parts.push(payload);
+        this.partsLength += payload.length;
+        if (this.partsLength > MAX_MESSAGE) return this.close(1009, "Message too big.");
+        if (fin) {
+          const whole = Buffer.concat(this.parts);
+          this.parts = null;
+          this.onMessage(this.partsOp, whole);
+        }
+        return;
+      }
+      this.close(1002, "Bad frame.");
+    }
+
+    sendWs(op, payload) {
+      if (this.closed) return true;
+      const length = payload.length;
+      let header;
+      if (length < 126) {
+        header = Buffer.from([0x80 | op, length]);
+      } else if (length < 65536) {
+        header = Buffer.from([0x80 | op, 126, length >> 8, length & 0xff]);
+      } else {
+        header = Buffer.alloc(10);
+        header[0] = 0x80 | op;
+        header[1] = 127;
+        header.writeUInt32BE(length, 6);
+      }
+      this.ws.cork();
+      this.ws.write(header);
+      const flowing = this.ws.write(payload);
+      this.ws.uncork();
+      return flowing;
+    }
+
+    // One whole message from the page: a packet body, or the keep-alive control frame.
+    onMessage(op, data) {
+      if (op === 0x1) {
+        try {
+          const keepAlive = JSON.parse(data.toString("utf8"))?.keepAlive;
+          if (keepAlive && Number.isInteger(keepAlive.clientbound) && Number.isInteger(keepAlive.serverbound) && keepAlive.length === 9) {
+            this.keepAlive = { clientbound: keepAlive.clientbound, serverbound: keepAlive.serverbound };
+          }
+        } catch {}
+        return;
+      }
+      if (this.waiting) return void this.waiting.push(data);
+      if (this.phase === "handshake") return this.onHandshake(data);
+      if (this.phase === "login" && !this.helloSeen) return this.onHello(data);
+      if (this.keepAlive && data.length === 9 && data[0] === this.keepAlive.serverbound) {
+        const key = data.toString("hex", 1);
+        this.pending.delete(key);
+        if (this.answered.delete(key)) return;
+      }
+      this.toServer(data);
+    }
+
+    onHandshake(data) {
+      const id = readVarInt(data, 0);
+      if (!id || id.value !== 0) return this.close(1002, "Expected a handshake.");
+      const protocol = readVarInt(data, id.next);
+      if (!protocol) throw new Error("short handshake");
+      const host = readString(data, protocol.next, 255);
+      const intent = readVarInt(data, host.next + 2);
+      if (!intent) throw new Error("short handshake");
+      if (intent.value === 1) {
+        this.phase = "status";
+        this.openServer();
+        this.toServer(data);
+      } else if (intent.value === 2) {
+        if (!this.ticket) return this.refuse("Sign in to the site to play on this server.");
+        this.phase = "login";
+        this.waiting = [];
+        const ticket = this.ticket;
+        this.ticket = null;
+        options.redeem(ticket).then((name) => this.guard(() => {
+          if (this.closed) return;
+          if (!name) return this.refuse("Your sign-in couldn't be checked. Try joining again.");
+          this.name = name;
+          this.openServer();
+          this.toServer(data);
+          const waiting = this.waiting;
+          this.waiting = null;
+          for (const message of waiting) this.onMessage(0x2, message);
+        }));
+      } else {
+        this.close(1008, "Transfers aren't supported here.");
+      }
+    }
+
+    // Whatever name the game sent, the server hears the account from the ticket.
+    onHello(data) {
+      const id = readVarInt(data, 0);
+      if (!id || id.value !== 0) return this.close(1002, "Expected a login.");
+      this.helloSeen = true;
+      // (one connection per name: a second join replaces the first)
+      for (const other of sessions) if (other !== this && other.helloSeen && other.name === this.name) other.close(1000, "Joined from another tab.");
+      options.log(`${this.name} is joining.`);
+      this.toServer(Buffer.concat([varInt(0), mcString(this.name), offlineUuid(this.name)]));
+      options.changed();
+    }
+
+    refuse(reason) {
+      this.sendWs(0x2, Buffer.concat([varInt(0), mcString(JSON.stringify({ text: reason }))]));
+      this.close(4000, reason);
+    }
+
+    openServer() {
+      this.tcp = connect({ host: "127.0.0.1", port: options.serverPort });
+      this.tcp.setNoDelay(true);
+      this.tcp.on("connect", () => {
+        for (const frame of this.tcpQueue || []) this.tcp.write(frame);
+        this.tcpQueue = null;
+      });
+      this.tcp.on("data", (chunk) => this.guard(() => this.onServerData(chunk)));
+      this.tcp.on("error", (error) => this.close(1011, error?.code === "ECONNREFUSED"
+        ? "The server is still starting. Try again in a minute." : "Lost the connection to the server."));
+      this.tcp.on("close", () => this.close(1000));
+    }
+
+    toServer(body) {
+      let frame;
+      if (this.threshold < 0) {
+        frame = Buffer.concat([varInt(body.length), body]);
+      } else if (body.length >= this.threshold) {
+        const size = varInt(body.length);
+        const packed = deflateSync(body);
+        frame = Buffer.concat([varInt(size.length + packed.length), size, packed]);
+      } else {
+        frame = Buffer.concat([varInt(body.length + 1), ZERO, body]);
+      }
+      if (this.tcpQueue) this.tcpQueue.push(frame);
+      else this.tcp?.write(frame);
+    }
+
+    onServerData(chunk) {
+      let buf = this.tcpBuf.length ? Buffer.concat([this.tcpBuf, chunk]) : chunk;
+      while (!this.closed) {
+        const length = readVarInt(buf, 0);
+        if (!length) break;
+        if (length.value > MAX_FRAME) return this.close(1011, "The server sent a frame that was too large.");
+        if (buf.length < length.next + length.value) break;
+        const frame = buf.subarray(length.next, length.next + length.value);
+        buf = buf.subarray(length.next + length.value);
+        this.onServerFrame(frame);
+      }
+      this.tcpBuf = buf;
+    }
+
+    // Before compression the page gets packet bodies; after it, the server's own
+    // frames (size VarInt + body), which the page inflates itself.
+    onServerFrame(frame) {
+      if (this.threshold < 0 && this.phase === "login") {
+        if (frame[0] === 0x01) return this.close(1011, "The server is in online mode.");
+        if (frame[0] === 0x02) this.phase = "play";
+        if (frame[0] === 0x03) {
+          this.sendWs(0x2, frame);
+          this.threshold = readVarInt(frame, 1).value;
+          this.sendWs(0x1, Buffer.from(JSON.stringify({ compression: this.threshold })));
+          return;
+        }
+      }
+      const body = this.threshold < 0 ? frame : frame[0] === 0 ? frame.subarray(1) : null;
+      if (body && this.keepAlive && body.length === 9 && body[0] === this.keepAlive.clientbound && this.pending.size < 16) {
+        this.pending.set(body.toString("hex", 1), { at: Date.now(), reply: this.keepAlive.serverbound });
+      }
+      if (!this.sendWs(0x2, frame)) this.tcp?.pause();
+    }
+
+    // A tab in the background stops answering keep-alives and the server kicks it:
+    // the bridge answers any the page has left for 10 s.
+    answerKeepAlives() {
+      const now = Date.now();
+      for (const [key, entry] of this.pending) {
+        if (now - entry.at < KEEPALIVE_GRACE_MS) continue;
+        this.pending.delete(key);
+        this.answered.add(key);
+        if (this.answered.size > 16) this.answered.delete(this.answered.values().next().value);
+        this.toServer(Buffer.concat([Buffer.from([entry.reply]), Buffer.from(key, "hex")]));
+      }
+    }
+
+    close(code = 1000, reason = "") {
+      if (this.closed) return;
+      try {
+        const text = Buffer.from(String(reason).slice(0, 120), "utf8");
+        const payload = Buffer.alloc(2 + text.length);
+        payload.writeUInt16BE(code, 0);
+        text.copy(payload, 2);
+        this.sendWs(0x8, payload);
+      } catch {}
+      this.closed = true;
+      clearInterval(this.timer);
+      sessions.delete(this);
+      if (this.helloSeen) { options.log(`${this.name} left.`); options.changed(); }
+      this.ws.end();
+      setTimeout(() => this.ws.destroy(), 2000).unref();
+      this.tcp?.destroy();
+    }
+  }
+
+  // The site's orders (settings, console commands, restart): it proves itself with
+  // the token it made when this PC was linked.
+  const trusted = (header) => {
+    const want = Buffer.from(`Bearer ${options.token()}`);
+    const got = Buffer.from(String(header || ""));
+    return got.length === want.length && timingSafeEqual(got, want);
+  };
+
+  const server = createServer((request, response) => {
+    const answer = (status, body) => {
+      response.writeHead(status, { "content-type": "application/json" });
+      response.end(JSON.stringify(body));
+    };
+    if (request.method !== "POST" || request.url !== "/control") return answer(404, { error: "Not found." });
+    if (!trusted(request.headers.authorization)) return answer(401, { error: "Not allowed." });
+    let text = "";
+    request.on("data", (chunk) => {
+      text += chunk;
+      if (text.length > 20_000) request.destroy();
+    });
+    request.on("end", async () => {
+      try {
+        answer(200, await options.control(JSON.parse(text)));
+      } catch (error) {
+        answer(200, { ok: false, error: String(error?.message || error) });
+      }
+    });
+  });
+
+  server.on("upgrade", (request, socket, head) => {
+    socket.on("error", () => {});
+    const key = String(request.headers["sec-websocket-key"] || "");
+    const path = String(request.url || "").split("?")[0];
+    if (path !== "/mcweb/socket" || String(request.headers.upgrade || "").toLowerCase() !== "websocket"
+        || !/^[A-Za-z0-9+/]{22}==$/.test(key) || request.headers["sec-websocket-version"] !== "13") {
+      socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+      return;
+    }
+    if (sessions.size >= MAX_SOCKETS) {
+      socket.end("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
+      return;
+    }
+    const accept = createHash("sha1").update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    const ticket = String(request.headers["x-mcweb-ticket"] || "");
+    new Session(socket, head, /^[0-9a-f]{64}$/.test(ticket) ? ticket : null);
+  });
+
+  return {
+    server,
+    players: () => [...new Set([...sessions].filter((s) => s.helloSeen).map((s) => s.name))],
+    closeAll: (reason) => { for (const session of [...sessions]) session.close(1001, reason); },
+    kick: (name) => { for (const s of [...sessions]) if (s.name === name) s.close(1000, "You were removed from this server."); },
+  };
+}

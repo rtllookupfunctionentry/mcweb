@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>ReLogic</AssemblyName>
+    <RootNamespace>ReLogic</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../port/ReLogic/**/*.cs" />
+    <Compile Remove="../../port/ReLogic/ReLogic/Peripherals/RGB/SteelSeries/**" />
+    <Compile Remove="../../port/ReLogic/ReLogic/OS/Windows/**" />
+    <Compile Remove="../../port/ReLogic/ReLogic/Localization/IME/Windows/**" />
+    <Compile Remove="../../port/ReLogic/ReLogic/Localization/IME/WindowsIme.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/FNA/FNA.Core.csproj" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <Reference Include="Ionic.Zip.CF"><HintPath>../../libs/Ionic.Zip.CF.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>

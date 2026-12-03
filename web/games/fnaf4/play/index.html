@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<script src="/launcher/frame-shell.js"></script>
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="robots" content="noindex, nofollow, noarchive">
+	<title>Five Nights at Freddy's 4</title>
+	<style>
+		html, body { margin: 0; height: 100%; background: #000; color: #ddd; font: 14px system-ui, sans-serif; overflow: hidden; }
+		/* The canvas fills the frame; the game keeps its own shape inside it (black bars). */
+		#canvas { display: block; width: 100vw; height: 100vh; outline: none; background: #000; }
+		#status { position: fixed; left: 12px; bottom: 12px; right: 12px; white-space: pre-wrap; text-shadow: 0 1px 2px #000; pointer-events: none; }
+		#bar { position: fixed; left: 12px; right: 12px; bottom: 40px; height: 4px; border-radius: 2px; background: rgba(255,255,255,.12); overflow: hidden; }
+		#bar > span { display: block; height: 100%; width: 0; background: #c9a24a; transition: width .2s; }
+	</style>
+	<!-- Made by tools/fnaf/pages.mjs from web/games/fnaf/play.html. Absolute: the page is also served at play/a/<account>/ (see /games/fnaf/sw-core.js). -->
+	<script type="module" src="/games/fnaf/play/main.js"></script>
+</head>
+<body>
+	<!-- The game frame. The game itself comes from the player's own game file
+	     (served by the game's sw.js from this browser's storage), never from the site. -->
+	<canvas id="canvas" tabindex="0" oncontextmenu="event.preventDefault()"></canvas>
+	<div id="bar"><span></span></div>
+	<div id="status">Starting…</div>
+</body>
+</html>

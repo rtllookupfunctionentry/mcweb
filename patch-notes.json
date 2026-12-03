@@ -245,13 +245,13 @@
         "title": "Structures fixed, ready-made worlds",
         "newGameFile": true,
         "changes": [
-          "Fixed: villages, outposts, mansions, ruined portals, trial chambers, ancient cities, igloos, shipwrecks and fossils were generated empty in every earlier build",
-          "Worlds made before this build keep empty structures in chunks that were already generated; new chunks are fine",
-          "New: ten ready-made worlds on the site, from famous seeds and picked spawns, each with Add to my worlds and a download link",
-          "Fixed: a world imported while the game was running was deleted again on reload",
-          "Known issue: new players spawn at 0 0, which can be in the ocean",
-          "Known issue: the pause menu does not pause the world",
-          "Known issue: saving with a structure block doesn't work yet"
+          "Correctly generated now: villages, outposts, mansions, ruined portals, trial chambers, ancient cities, igloos, shipwrecks and fossils (they were empty in every earlier build)",
+          "All worlds made before this build keep empty structures in chunks that were already generated; new chunks are fine",
+          "Brand new: ten ready-made worlds on the site, from famous seeds and picked spawns, each with Add to my worlds and a download link",
+          "Imported worlds are no longer deleted on reload when added while the game was running",
+          "New players spawn at 0 0, which can be in the ocean (known issue)",
+          "Even with the pause menu open the world keeps running (known issue)",
+          "The structure block can't save yet (known issue)"
         ]
       },
       {
@@ -410,12 +410,12 @@
         "title": "First playable build",
         "newGameFile": true,
         "changes": [
-          "Minecraft Java Edition 26.2 runs in a web browser",
+          "A web browser now runs Minecraft Java Edition 26.2",
           "Reaches the title screen and creates Survival, Creative and superflat worlds",
-          "Walking, swimming, breaking and placing blocks, the inventory, chat and commands work",
-          "Worlds, your hotbar and your options are saved in the browser and are still there after a page reload",
-          "No Microsoft sign-in: you choose a player name and play offline",
-          "Uses WebGPU graphics; at this point it had only been run on a desktop PC"
+          "Chat, commands, walking, swimming, breaking and placing blocks and the inventory work",
+          "All your worlds, your hotbar and your options are saved in the browser and survive a page reload",
+          "Doesn't need a Microsoft sign-in: you choose a player name and play offline",
+          "Earliest version: uses WebGPU graphics and had only been run on a desktop PC"
         ]
       }
     ],
@@ -564,25 +564,6 @@
         ]
       }
     ],
-    "plague": [
-      {
-        "build": 1,
-        "date": "2026-10-23",
-        "title": "Plague Inc: Evolved arrives on the launcher (first build, testing)",
-        "newGameFile": true,
-        "changes": [
-          "New: Plague Inc: Evolved runs in the browser, built from your own copy of the game. This is the first build, still being tested",
-          "On a Windows PC with the game from Steam and Unity 6000.3.21f1, the MC-Web tools make one game file; load it on the Plague Inc page with LOAD GAME FILE",
-          "Nothing from the game is uploaded or hosted; the page unpacks the file into this browser",
-          "The disease simulation is the game's own, run by an emulator built into the game file",
-          "Your unlocks, genes and saves stay in this browser, separately for each account. Expansions you don't own on Steam stay locked",
-          "Achievements you earn show up on your launcher profile",
-          "The intro video is skipped; the game opens straight to the menu",
-          "Multiplayer, custom scenarios and the Scenario Creator are not in the browser version",
-          "PLAY opens fullscreen; hold Esc to leave fullscreen"
-        ]
-      }
-    ],
     "amongus": [
       {
         "build": 4,
@@ -641,6 +622,17 @@
     ],
     "stickfight": [
       {
+        "build": 3,
+        "date": "2026-11-30",
+        "title": "Stick Fight: the Play Online door opens again",
+        "newGameFile": true,
+        "changes": [
+          "New game file: load StickFight_3 on the Stick Fight page",
+          "Fixed the door to Play Online staying shut on the menu",
+          "Fixed missing text across the game, like the player counters, win counters, menu titles and level editor labels"
+        ]
+      },
+      {
         "build": 1,
         "date": "2026-10-24",
         "title": "Stick Fight: The Game arrives on the launcher (first build, testing)",
@@ -661,6 +653,19 @@
       }
     ],
     "btd6": [
+      {
+        "build": 16,
+        "date": "2026-12-02",
+        "title": "Bloons TD 6: map paths fixed and rank-ups in game (testing)",
+        "newGameFile": true,
+        "changes": [
+          "New game file: load BTD6_16 on the Bloons TD 6 page",
+          "Fixed bloon paths on 41 maps that cut corners or ran through the middle of the map, including Four Circles, High Finance, In The Loop, Tree Stump, Alpine Run, Cornfield, Downstream, End Of The Road, Frozen Over, Hedge, Haunted, Rake, Spice Islands, Streambed, Underground, Muddy Puddles, Off The Coast, Peninsula, Firing Range, Workshop and Encrypted",
+          "Ranking up during a game now shows the Level Up screen right away, with its Monkey Money and Knowledge rewards",
+          "When a rank unlocks a new monkey, you pick it in the game and it is in the shop straight away, no trip to the home screen needed",
+          "Anything you have not claimed yet is still offered on the home screen"
+        ]
+      },
       {
         "build": 15,
         "date": "2026-11-21",
@@ -1686,6 +1691,318 @@
           "Single player: no online play or voice chat in the browser",
           "Your progress and settings are saved in this browser, separately for each account",
           "First build: tell us if anything is slow or breaks"
+        ]
+      }
+    ],
+    "angrybirds": [
+      {
+        "build": 1,
+        "date": "2026-11-21",
+        "title": "Angry Birds is here",
+        "newGameFile": true,
+        "changes": [
+          "Angry Birds runs in the browser: the game's own Android ARM code with its own pictures and sounds, from a game file (AngryBirds_1.abgame) you build on a Windows PC from your own Android copy (tools\\angrybirds\\build.ps1)",
+          "Part of the Angry Birds Collection: each Angry Birds game has its own page and game file, listed together in the library",
+          "Your levels, stars and scores are saved in this browser, separately for each account",
+          "First build: tell us if anything is slow or breaks"
+        ]
+      }
+    ],
+    "angrybirdsspace": [
+      {
+        "build": 1,
+        "date": "2026-11-21",
+        "title": "Angry Birds Space is here",
+        "newGameFile": true,
+        "changes": [
+          "Angry Birds Space runs in the browser: the game's own Android ARM code with its own pictures and sounds, from a game file (AngryBirdsSpace_1.abgame) you build on a Windows PC from your own Android copy (tools\\angrybirds\\build.ps1)",
+          "Part of the Angry Birds Collection: each Angry Birds game has its own page and game file, listed together in the library",
+          "Your levels, stars and scores are saved in this browser, separately for each account",
+          "First build: tell us if anything is slow or breaks"
+        ]
+      }
+    ],
+    "angrybirdsstarwars": [
+      {
+        "build": 1,
+        "date": "2026-11-21",
+        "title": "Angry Birds Star Wars is here",
+        "newGameFile": true,
+        "changes": [
+          "Angry Birds Star Wars runs in the browser: the game's own Android ARM code with its own pictures and sounds, from a game file (AngryBirdsStarWars_1.abgame) you build on a Windows PC from your own Android copy (tools\\angrybirds\\build.ps1)",
+          "Part of the Angry Birds Collection: each Angry Birds game has its own page and game file, listed together in the library",
+          "Your levels, stars and scores are saved in this browser, separately for each account",
+          "First build: tell us if anything is slow or breaks"
+        ]
+      }
+    ],
+    "angrybirdsstarwars2": [
+      {
+        "build": 1,
+        "date": "2026-11-21",
+        "title": "Angry Birds Star Wars II is here",
+        "newGameFile": true,
+        "changes": [
+          "Angry Birds Star Wars II runs in the browser: the game's own Android ARM code with its own pictures and sounds, from a game file (AngryBirdsStarWars2_1.abgame) you build on a Windows PC from your own Android copy (tools\\angrybirds\\build.ps1)",
+          "Part of the Angry Birds Collection: each Angry Birds game has its own page and game file, listed together in the library",
+          "Your levels, stars and scores are saved in this browser, separately for each account",
+          "First build: tell us if anything is slow or breaks"
+        ]
+      }
+    ],
+    "angrybirdsgo": [
+      {
+        "build": 3,
+        "date": "2026-11-25",
+        "title": "Photo-shoot freeze fixed, controller support",
+        "newGameFile": false,
+        "changes": [
+          "Fixed: the game no longer freezes and goes black at the end-of-race photo shoot (a timed wait came back with the wrong error number, a game thread stopped while holding a lock, and everything else waited on it)",
+          "Fixed: finished game threads are freed, so long play sessions no longer run out of threads",
+          "Controller: the left stick steers, the right stick moves a pointer, A taps, RT pulls back the slingshot and launches when you let go, Y fires your special power",
+          "Site-only update: no need to rebuild or reload your .abgame file"
+        ]
+      },
+      {
+        "build": 2,
+        "date": "2026-11-22",
+        "title": "Post-race crash fixes",
+        "newGameFile": false,
+        "changes": [
+          "Fixed: emulator fprintf no longer faults on writes over 2 KB (e.g. post-race save/XML writes)",
+          "Fixed: OpenSL audio mixer now handles WebAssembly memory growth, unsigned buffer addresses, and empty buffers safely during post-race sound effects",
+          "Fixed: glReadPixels now guards against invalid/out-of-bounds photo capture buffers",
+          "Site-only update: no need to rebuild or reload your .abgame file"
+        ]
+      },
+      {
+        "build": 1,
+        "date": "2026-11-21",
+        "title": "Angry Birds Go! is here",
+        "newGameFile": true,
+        "changes": [
+          "Angry Birds Go! runs in the browser: the game's own Android ARM code with its own pictures and sounds, from a game file (AngryBirdsGo_1.abgame) you build on a Windows PC from your own Android copy (tools\\angrybirds\\build.ps1)",
+          "Part of the Angry Birds Collection: each Angry Birds game has its own page and game file, listed together in the library",
+          "Your progress is saved in this browser, separately for each account",
+          "First build: tell us if anything is slow or breaks"
+        ]
+      }
+    ],
+    "balatro": [
+      {
+        "build": 3,
+        "date": "2026-11-23",
+        "title": "Balatro audio and booster pack compatibility",
+        "newGameFile": true,
+        "changes": [
+          "Fixed the browser audio engine's play, pause, and stop calls for groups of sounds",
+          "Fixed random seeds in the browser so booster packs can retry unavailable cards",
+          "Removed automated gameplay from the game-file builder. Rebuild if you loaded a test copy of Balatro_2.balatrogame."
+        ]
+      },
+      {
+        "build": 2,
+        "date": "2026-11-23",
+        "title": "Increased Balatro browser memory",
+        "newGameFile": false,
+        "changes": [
+          "Doubled the WebAssembly memory allocation from 256 MB to 512 MB",
+          "No new game file needed — just refresh the Balatro page and keep playing (your profiles and runs stay intact)"
+        ]
+      },
+      {
+        "build": 1,
+        "date": "2026-11-22",
+        "title": "Balatro is here",
+        "newGameFile": true,
+        "changes": [
+          "Balatro runs in the browser on WebGL 2 (LÖVE 11.4 WebAssembly), from a game file (Balatro_1.balatrogame) you build on a Windows PC from your own copy (tools\\balatro\\build.ps1)",
+          "Full sound, music, shaders, and per-account saves in this browser",
+          "First build: tell us if anything is slow or breaks"
+        ]
+      }
+    ],
+    "landlord": [
+      {
+        "build": 1,
+        "date": "2026-11-22",
+        "title": "Luck be a Landlord is here",
+        "newGameFile": true,
+        "changes": [
+          "Luck be a Landlord runs in the browser on WebGL 2 (Godot 3 WebAssembly), from a game file (LuckBeALandlord_1.lbalgame) you build on a Windows PC from your own copy (tools\\landlord\\build.ps1)",
+          "Full sound, music, and per-account saves in this browser",
+          "First build: tell us if anything is slow or breaks"
+        ]
+      }
+    ],
+    "domekeeper": [
+      {
+        "build": 1,
+        "date": "2026-11-22",
+        "title": "Dome Keeper is here",
+        "newGameFile": true,
+        "changes": [
+          "Dome Keeper runs in the browser on WebGL 2 (Godot 4.3 WebAssembly), from a game file (DomeKeeper_1.dkgame) you build on a Windows PC from your own copy (tools\\domekeeper\\build.ps1)",
+          "Full sound, music, and per-account saves in this browser",
+          "First build: tell us if anything is slow or breaks"
+        ]
+      }
+    ],
+    "cookieclicker": [
+      {
+        "build": 2,
+        "date": "2026-11-23",
+        "title": "Cookie Clicker launch fix",
+        "newGameFile": true,
+        "changes": [
+          "CookieClicker_2.ccgame fixes the Wrong address screen in the MC-Web launcher."
+        ]
+      },
+      {
+        "build": 1,
+        "date": "2026-11-23",
+        "title": "Cookie Clicker is here",
+        "newGameFile": true,
+        "changes": [
+          "Cookie Clicker runs natively in the browser from a game file (CookieClicker_1.ccgame) you build on a Windows PC from your own Steam copy (tools\\cookieclicker\\build.ps1)",
+          "Full sound, music, minigames, and per-account saves in this browser"
+        ]
+      }
+    ],
+    "henrystickmin": [
+      {
+        "build": 4,
+        "date": "2026-11-23",
+        "title": "Henry Stickmin startup and save fixes",
+        "newGameFile": true,
+        "changes": [
+          "Fixed the white screen at startup by opening the original menu before loading the later chapters",
+          "Fleeing the Complex and Completing the Mission load when selected. Use Main menu to return",
+          "Progress and settings save in the browser separately for each launcher account",
+          "Use Load Game File to install HenryStickmin_4.hsgame"
+        ]
+      },
+      {
+        "build": 1,
+        "date": "2026-11-23",
+        "title": "The Henry Stickmin Collection is here",
+        "newGameFile": true,
+        "changes": [
+          "The Henry Stickmin Collection runs in the browser on WebGL (Ruffle WebAssembly), from a game file (HenryStickmin_1.hsgame) you build on a Windows PC from your own copy (tools\\henrystickmin\\build.ps1)",
+          "Includes all episodes, full sound, subtitles, and per-account saves in this browser"
+        ]
+      }
+    ],
+    "guitarhero": [
+      {
+        "build": 5,
+        "date": "2026-12-02",
+        "title": "Smoother audio loading",
+        "newGameFile": true,
+        "changes": [
+          "Songs decode a few audio files at a time instead of all at once, so slow devices run out of memory much less.",
+          "A song's own audio decodes first. Menu previews and sound effects wait behind it, and a preview you scrolled past is skipped.",
+          "Mono audio is made off the main thread, so loading no longer stutters.",
+          "Less work every frame while a song plays."
+        ]
+      },
+      {
+        "build": 4,
+        "date": "2026-12-01",
+        "title": "Fixes missing notes",
+        "newGameFile": true,
+        "changes": [
+          "Fixes the notes and fret buttons being invisible or too dark in build 3. The faster loading and lighter audio stay.",
+          "The picture no longer drops as low on slow devices, so it stays sharper."
+        ]
+      },
+      {
+        "build": 3,
+        "date": "2026-12-01",
+        "title": "Much lighter on Chromebooks",
+        "newGameFile": true,
+        "changes": [
+          "Starts up much faster: the menu no longer waits for every 3D asset to load.",
+          "Songs no longer fill the browser's memory when the game starts, so big song libraries are fine.",
+          "Songs use far less memory on small devices (their instrument tracks are stored lighter), and menu previews play only the backing track.",
+          "The picture is drawn smaller on small devices and sharpens or softens by itself to keep the frame rate up. Songs, then Graphics, forces Light or Full.",
+          "HDR and shadows are off, which looks almost the same and draws faster."
+        ]
+      },
+      {
+        "build": 2,
+        "date": "2026-12-01",
+        "title": "MIDI keyboards and easier controls",
+        "newGameFile": true,
+        "changes": [
+          "Play Pro Keys with a MIDI keyboard. Press Songs beside Play, then Use a MIDI keyboard. The sustain pedal is Star Power.",
+          "On a computer keyboard, D F J K L are the five frets, and All Taps starts on so there is no strumming.",
+          "The Exit button now closes the game and takes you back to the launcher."
+        ]
+      },
+      {
+        "build": 1,
+        "date": "2026-11-30",
+        "title": "YARG is here",
+        "newGameFile": true,
+        "changes": [
+          "YARG is an open source rhythm game, now playable in the browser. Load the game file from the Downloads folder on Google Drive, then press Songs beside Play to add songs before you start."
+        ]
+      }
+    ],
+    "badpiggies": [
+      {
+        "build": 1,
+        "date": "2026-12-01",
+        "title": "Bad Piggies is here",
+        "newGameFile": true,
+        "changes": [
+          "Bad Piggies 2.3.6 runs in the browser, from a game file (BadPiggies_1.bpgame)",
+          "Part of the Angry Birds Collection, with its own page and game file",
+          "Ads, shop links and online features are removed. The game plays offline",
+          "Your progress is saved in this browser, separately for each account"
+        ]
+      }
+    ],
+    "blackjack": [
+      {
+        "build": 1,
+        "date": "2026-12-02",
+        "title": "Blackjack is here",
+        "newGameFile": false,
+        "changes": [
+          "Blackjack with free chips, at a shared table with up to 4 other players. Three tables: Green Felt, Oak Room and High Limit",
+          "Six decks, dealer stands on 17, blackjack pays 3 to 2. Double, split and insurance are all in",
+          "Everyone starts with 10,000 chips. If you drop under 2,000, you get 100 chips every 15 minutes until you are back to 2,000. Chips cannot be bought, cashed out or sent to anyone",
+          "Total winnings leaderboard, plus achievements"
+        ]
+      }
+    ],
+    "holdem": [
+      {
+        "build": 1,
+        "date": "2026-12-02",
+        "title": "Texas Hold'em is here",
+        "newGameFile": false,
+        "changes": [
+          "No-limit Texas Hold'em with free chips, 2 to 9 players a table. Three tables: Rookie, Regular and High Stakes",
+          "Blinds, side pots and a showdown that shows every hand. Hole cards stay hidden until the showdown",
+          "Sit out, add chips or stand up at any time. Your stack goes back to your chip balance when you leave",
+          "Total winnings leaderboard, plus achievements"
+        ]
+      }
+    ],
+    "roulette": [
+      {
+        "build": 1,
+        "date": "2026-12-02",
+        "title": "Roulette is here",
+        "newGameFile": false,
+        "changes": [
+          "European roulette (one zero) with free chips. A shared wheel spins every round, and everyone at the table bets on the same spin",
+          "Every standard bet: straight up, split, street, corner, six line, columns, dozens and the even-money bets",
+          "Undo, clear, rebet and double. Two tables: European and High Roller",
+          "Total winnings leaderboard, plus achievements"
         ]
       }
     ]

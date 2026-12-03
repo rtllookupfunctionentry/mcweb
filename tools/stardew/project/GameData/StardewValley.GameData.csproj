@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<!-- StardewValley.GameData, from the decompile of the player's own copy (port/ is rebuilt from
+	     work/ by scripts/prepare.mjs), built against FNA instead of MonoGame. -->
+	<PropertyGroup>
+		<AssemblyName>StardewValley.GameData</AssemblyName>
+		<RootNamespace></RootNamespace>
+		<EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+	</PropertyGroup>
+	<ItemGroup>
+		<Compile Include="../../port/StardewValley.GameData/**/*.cs" />
+		<ProjectReference Include="../../src/FNA/FNA.Core.csproj" />
+	</ItemGroup>
+</Project>

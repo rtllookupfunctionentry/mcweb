@@ -154,6 +154,22 @@ export class Menus {
 		this.queuePicks();
 		await this.nextPopup();
 	}
+	// a rank reached in a game (main.js, as each round ends): the ranks' popups over the game, the same
+	// ones the main menu shows, picked there; true when there are some. What isn't claimed stays owed
+	// (the picks) for the main menu
+	async rankUpInGame() {
+		this.strings ||= await this.pack.json(this.pack.ix.ui.strings);
+		const ranked = this.profile.applyRanks(this.pack.ix.game?.ranks || [], Object.fromEntries(SETS.map((s, i) => [s, this.setTowers(i)])));
+		if (!ranked.length) return false;
+		await this.rankPopups(ranked);
+		return !!this.popup;
+	}
+	// (the popup alone over the game)
+	drawPopup() {
+		const c = this.canvas, U = this.ui;
+		if (U.px?.[0] !== c.width || U.px?.[1] !== c.height) U.resize(c.width, c.height);
+		U.draw([this.popup]);
+	}
 	// a "Tower:<set>" rank's pick: the set's locked towers (not its goal towers),
 	// one chosen and unlocked with Unlock; the popup stays until then
 	pickable(set) { const i = SETS.indexOf(set); return i < 0 ? [] : this.setTowers(i).filter((id) => !this.profile.towerUnlocked(id) && !(id in GOAL_TOWERS)); }

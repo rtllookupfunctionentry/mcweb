@@ -1,0 +1,137 @@
+diff --git a/src/FNAPlatform/SDL3_FNAPlatform.cs b/src/FNAPlatform/SDL3_FNAPlatform.cs
+index 32e070b..2b88b3a 100644
+--- a/src/FNAPlatform/SDL3_FNAPlatform.cs
++++ b/src/FNAPlatform/SDL3_FNAPlatform.cs
+@@ -49,6 +49,9 @@ namespace Microsoft.Xna.Framework
+ 
+ 		#region Init/Exit Methods
+ 
++		// Browser build: no window, input or drawing (FNA_WEB_HEADLESS=1, see ProgramInit).
++		private static bool webHeadless;
++
+ 		public static string ProgramInit(LaunchParameters args)
+ 		{
+ 			// This is how we can weed out cases where fnalibs is missing
+@@ -189,10 +192,26 @@ namespace Microsoft.Xna.Framework
+ 				);
+ 			}
+ 
++			/* Browser build: Host & Play's server is a second copy of the game with
++			 * no window. SDL's browser drivers would hook page events (and gamepad
++			 * events) onto the server's thread, which never returns to the browser's
++			 * event loop, so the page would freeze waiting on it. Use the dummy
++			 * video driver and leave gamepads out.
++			 */
++			webHeadless = Environment.GetEnvironmentVariable("FNA_WEB_HEADLESS") == "1";
++			if (webHeadless)
++			{
++				SDL.SDL_SetHintWithPriority(
++					"SDL_VIDEO_DRIVER",
++					"dummy",
++					SDL.SDL_HintPriority.SDL_HINT_OVERRIDE
++				);
++			}
++
+ 			// This _should_ be the first real SDL call we make...
+ 			if (!SDL.SDL_Init(
+ 				SDL.SDL_InitFlags.SDL_INIT_VIDEO |
+-				SDL.SDL_InitFlags.SDL_INIT_GAMEPAD
++				(webHeadless ? 0 : SDL.SDL_InitFlags.SDL_INIT_GAMEPAD)
+ 			))
+ 			{
+ 				throw new Exception("SDL_Init failed: " + SDL.SDL_GetError());
+@@ -335,11 +354,14 @@ namespace Microsoft.Xna.Framework
+ 		public static GameWindow CreateWindow()
+ 		{
+ 			// Set and initialize the SDL3 window
+-			SDL.SDL_WindowFlags initFlags = (
+-				SDL.SDL_WindowFlags.SDL_WINDOW_HIDDEN |
+-				SDL.SDL_WindowFlags.SDL_WINDOW_INPUT_FOCUS |
+-				SDL.SDL_WindowFlags.SDL_WINDOW_MOUSE_FOCUS
+-			) | (SDL.SDL_WindowFlags) FNA3D.FNA3D_PrepareWindowAttributes();
++			SDL.SDL_WindowFlags initFlags = SDL.SDL_WindowFlags.SDL_WINDOW_HIDDEN;
++			if (!webHeadless) // Headless: no graphics driver (the dummy video driver has no OpenGL)
++			{
++				initFlags |= (
++					SDL.SDL_WindowFlags.SDL_WINDOW_INPUT_FOCUS |
++					SDL.SDL_WindowFlags.SDL_WINDOW_MOUSE_FOCUS
++				) | (SDL.SDL_WindowFlags) FNA3D.FNA3D_PrepareWindowAttributes();
++			}
+ 
+ 			if ((initFlags & SDL.SDL_WindowFlags.SDL_WINDOW_VULKAN) == SDL.SDL_WindowFlags.SDL_WINDOW_VULKAN)
+ 			{
+@@ -930,6 +952,7 @@ namespace Microsoft.Xna.Framework
+ 				else if (evt.type == (uint) SDL.SDL_EventType.SDL_EVENT_MOUSE_BUTTON_DOWN)
+ 				{
+ 					Mouse.INTERNAL_onClicked(evt.button.button - 1);
++					pressedSinceRead |= (SDL.SDL_MouseButtonFlags) (1u << (evt.button.button - 1));
+ 				}
+ 				else if (evt.type == (uint) SDL.SDL_EventType.SDL_EVENT_MOUSE_WHEEL)
+ 				{
+@@ -1347,6 +1370,11 @@ namespace Microsoft.Xna.Framework
+ 
+ 		#region Mouse Methods
+ 
++		/* Buttons pressed since the last GetMouseState. A press and release that both
++		 * land between two reads (a quick click on a slow frame) still count once.
++		 */
++		private static SDL.SDL_MouseButtonFlags pressedSinceRead;
++
+ 		public static void GetMouseState(
+ 			IntPtr window,
+ 			out int x,
+@@ -1376,6 +1404,8 @@ namespace Microsoft.Xna.Framework
+ 				/* This is inaccurate, but what can you do... */
+ 				flags = SDL.SDL_GetMouseState(out fx, out fy);
+ 			}
++			flags |= pressedSinceRead;
++			pressedSinceRead = 0;
+ 			// FIXME SDL3: Should this be rounded?
+ 			x = (int) fx;
+ 			y = (int) fy;
+diff --git a/src/Game.cs b/src/Game.cs
+index 14021ec..42047f0 100644
+--- a/src/Game.cs
++++ b/src/Game.cs
+@@ -220,6 +220,9 @@ namespace Microsoft.Xna.Framework
+ 		private int sleepTimeIndex = 0;
+ 		private TimeSpan worstCaseSleepPrecision = TimeSpan.FromMilliseconds(1);
+ 
++		// How early an animation frame may come and still take its step (browser only).
++		private static readonly TimeSpan BrowserEarlyStep = TimeSpan.FromMilliseconds(2);
++
+ 		private static readonly TimeSpan MaxElapsedTime = TimeSpan.FromMilliseconds(500);
+ 
+ 		private bool[] textInputControlDown;
+@@ -430,7 +433,20 @@ namespace Microsoft.Xna.Framework
+ 
+ 			AdvanceElapsedTime();
+ 
+-			if (IsFixedTimeStep)
++			if (IsFixedTimeStep && OperatingSystem.IsBrowser())
++			{
++				/* In a browser the page calls this once per animation frame, and
++				 * waiting here for the exact step time would only hold the frame
++				 * back. A frame that comes a little early takes its step now and
++				 * pays the time back from the next one; one that comes much
++				 * earlier (a screen faster than the game) is skipped.
++				 */
++				if (accumulatedElapsedTime + BrowserEarlyStep < TargetElapsedTime)
++				{
++					return;
++				}
++			}
++			else if (IsFixedTimeStep)
+ 			{
+ 				/* If we are in fixed timestep, we want to wait until the next frame,
+ 				 * but we don't want to oversleep. Requesting repeated 1ms sleeps and
+@@ -476,7 +492,8 @@ namespace Microsoft.Xna.Framework
+ 				int stepCount = 0;
+ 
+ 				// Perform as many full fixed length time steps as we can.
+-				while (accumulatedElapsedTime >= TargetElapsedTime)
++				while (	accumulatedElapsedTime >= TargetElapsedTime ||
++					(stepCount == 0 && OperatingSystem.IsBrowser() && accumulatedElapsedTime + BrowserEarlyStep >= TargetElapsedTime)	)
+ 				{
+ 					gameTime.TotalGameTime += TargetElapsedTime;
+ 					accumulatedElapsedTime -= TargetElapsedTime;

@@ -2,11 +2,13 @@
 // name) and holds every permission. Other admins hold only what the head admin
 // granted them. Nobody can act on the head admin, and only the head admin can
 // act on other admins. Admins never see message contents.
-import { RECOVERY_TTL, adminPerms } from "./auth.js";
+import { folderRef } from "./balatromods.js";
+import { weeklyDigest } from "./adminx.js";
+import { INVITE_RE, RECOVERY_TTL, adminPerms, inviteCode, lookOf } from "./auth.js";
 import { GAME_ID_RE, GAME_PATH_RE, GAME_STATES } from "./games.js";
 import { removeTime } from "./times.js";
 import { pruneUsage } from "./meter.js";
-import { billingDay, playerHours, playerUsage, siteUsage } from "./usage.js";
+import { activeSlots, billingDay, looks, playerHours, playerUsage, signups, siteUsage } from "./usage.js";
 import {
   DAY, HEAD_ADMIN_ID, NAME_RE, audit, avatarUrl, fail, int, json, putSetting, pwHash, randomKey, setting, sha256, text, userById, userByName,
 } from "./util.js";
@@ -23,7 +25,7 @@ export const ADMIN_PERMS = {
   game_registry: "Add and edit games in the library",
   patch_notes: "Write and edit games' patch notes",
   servers: "See and delete social servers",
-  leaderboards: "Take times off game leaderboards",
+  leaderboards: "Remove entries from game leaderboards",
   banner: "Set the announcement banner everyone sees",
   site_settings: "Change the Downloads link",
   view_audit: "Read the audit log",
@@ -31,6 +33,7 @@ export const ADMIN_PERMS = {
   feedback: "Read and answer players' feedback and support requests",
   horizon: "Edit the Horizon Server's Sequel: border tiers, tribute, rewards, buffs and events",
   name_tags: "Make name tags and give them to people (shown by their name on the website)",
+  invite_codes: "Make one-time sign-up codes (each lets one person make an account)",
 };
 // The sign-up phrase and admin grants are the head admin's alone.
 
@@ -75,6 +78,7 @@ const routes = {
       db.prepare("SELECT COUNT(*) AS n FROM servers"),
       db.prepare("SELECT COUNT(*) AS n FROM sessions"),
     ])]);
+    await weeklyDigest(c);
     return json({
       head: isHead(c), perms: perms === null ? Object.keys(ADMIN_PERMS) : perms, permInfo: ADMIN_PERMS,
       counts: { users: users.results[0].n, online: online.results[0].n, servers: servers.results[0].n, sessions: sessions.results[0].n },
@@ -84,10 +88,30 @@ const routes = {
   async users(c, body) {
     const deny = await needs("view_accounts")(c);
     if (deny) return deny;
+    const { db, now } = c;
     const q = text(body.q, 16).replace(/[%_]/g, "");
-    const rows = (await c.db.prepare("SELECT * FROM users WHERE name LIKE ? ORDER BY id LIMIT 200").bind(`%${q}%`).all()).results;
-    const admins = new Set((await c.db.prepare("SELECT DISTINCT user_id FROM admin_grants").all()).results.map((r) => r.user_id));
-    return json({ users: rows.map((u) => accountRow(u, c.now, admins)) });
+    const like = `%${q}%`;
+    // Filters run in the database so they cover every account, not just one page; pages go by id (after = last id seen).
+    const VIEWS = {
+      all: ["1 = 1", []],
+      online: ["left_site = 0 AND last_seen > ?", [now - 120_000]],
+      admins: ["(id = ? OR id IN (SELECT user_id FROM admin_grants))", [HEAD_ADMIN_ID]],
+      held: ["(banned = 1 OR disabled = 1 OR suspended_until > ?)", [now]],
+    };
+    const view = Object.hasOwn(VIEWS, body.view) ? body.view : "all";
+    const after = Math.max(0, Math.floor(Number(body.after)) || 0);
+    // 100 per page; a refresh after a change asks for everything already shown (limit), up to 2000.
+    const PAGE = Math.min(2000, Math.max(100, Math.floor(Number(body.limit)) || 0));
+    const [w, b] = VIEWS[view];
+    const [page, ...rest] = await db.batch([
+      db.prepare(`SELECT * FROM users WHERE name LIKE ? AND ${w} AND id > ? ORDER BY id LIMIT ?`).bind(like, ...b, after, PAGE + 1),
+      ...Object.values(VIEWS).map(([vw, vb]) => db.prepare(`SELECT COUNT(*) AS n FROM users WHERE name LIKE ? AND ${vw}`).bind(like, ...vb)),
+      db.prepare("SELECT DISTINCT user_id FROM admin_grants"),
+    ]);
+    const admins = new Set(rest.pop().results.map((r) => r.user_id));
+    const counts = Object.fromEntries(Object.keys(VIEWS).map((k, i) => [k, rest[i].results[0].n]));
+    const rows = page.results.slice(0, PAGE);
+    return json({ users: rows.map((u) => accountRow(u, now, admins)), more: page.results.length > PAGE, counts, view });
   },
 
   async user(c, body) {
@@ -112,7 +136,22 @@ const routes = {
       grants: u.id === HEAD_ADMIN_ID ? Object.keys(ADMIN_PERMS) : grants.results.map((r) => r.perm),
       servers: { owned: owned.results, joined: joined.results[0].n },
       friends: friends.results[0].n,
+      look: lookOf(u),
     });
+  },
+
+  // Admin > Usage's Themes and layouts: who uses one theme or layout (a count clicked there).
+  async look_users(c, body) {
+    const deny = await needs("view_usage")(c);
+    if (deny) return deny;
+    const kind = body.kind === "layout" || body.kind === "layoutPoll" ? body.kind : "palette";
+    const id = text(body.id, 24);
+    // ("_none": the accounts that never picked one; "week" / "active": seen in the last 7 / 30 days)
+    const since = body.who === "week" ? 7 : body.who === "active" ? 30 : 0;
+    const { results } = await c.db.prepare(`SELECT id, name, avatar, last_seen FROM users WHERE disabled = 0 AND json_valid(COALESCE(prefs, '{}')) `
+      + `AND COALESCE(json_extract(prefs, '$.${kind}'), '_none') = ? ${since ? "AND last_seen > ? " : ""}ORDER BY last_seen DESC LIMIT 500`)
+      .bind(id, ...(since ? [c.now - since * 86_400_000] : [])).all();
+    return json({ users: results.map((u) => ({ id: u.id, name: u.name, avatar: avatarUrl(u.name, u.avatar), lastSeen: u.last_seen || null })), capped: results.length === 500 });
   },
 
   async suspend(c, body) {
@@ -238,7 +277,7 @@ const routes = {
     const path = body.path ? String(body.path) : null;
     if (path && !GAME_PATH_RE.test(path)) return fail("The launch path must look like /games/name/.");
     if (state === "live" && !path) return fail("A live game needs a launch path.");
-    // An art id (the game's pictures, e.g. "plague") or a plain colour.
+    // An art id (the game's pictures, e.g. "terraria") or a plain colour.
     const art = /^([a-z0-9-]{2,32}|#[0-9a-f]{6})$/.test(String(body.art || "")) ? body.art : null;
     // A short label beside the name ("Testing", "New"...); empty = none.
     const tag = text(body.tag, 20) || null;
@@ -247,10 +286,15 @@ const routes = {
     // When a coming-soon game goes live by itself (ms); none = an admin sets it live.
     const unlocks = state === "soon" && Number.isSafeInteger(body.unlocks) && body.unlocks > 0 ? body.unlocks : null;
     if (unlocks && !path) return fail("A game that unlocks by itself needs a launch path.");
-    const existing = await c.db.prepare("SELECT created FROM games WHERE id = ?").bind(id).first();
-    await c.db.prepare("INSERT OR REPLACE INTO games (id, name, tagline, path, art, state, open_to_all, sort, created, tag, rebuild, unlocks) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(id, name, text(body.tagline, 120), path, art, state, body.openToAll === false ? 0 : 1, int(body.sort), existing?.created || c.now, tag, rebuild, unlocks).run();
-    await audit(c, existing ? "admin.game_edit" : "admin.game_add", "game", id, { name, state, path, tag, rebuild, unlocks });
+    const existing = await c.db.prepare("SELECT created, tags, fixing, fix_note FROM games WHERE id = ?").bind(id).first();
+    // Filter tags (comma list) and "Being fixed"; left as they were when not sent.
+    const tags = Array.isArray(body.tags) ? [...new Set(body.tags.map((t) => String(t).trim().toLowerCase()).filter((t) => /^[a-z0-9-]{1,20}$/.test(t)))].slice(0, 12).join(",") || null : existing?.tags || null;
+    const fixing = typeof body.fixing === "boolean" ? (body.fixing ? 1 : 0) : existing?.fixing || 0;
+    const fixNote = "fixNote" in body ? text(body.fixNote, 200) || null : existing?.fix_note || null;
+    await c.db.prepare("INSERT OR REPLACE INTO games (id, name, tagline, path, art, state, open_to_all, sort, created, tag, rebuild, unlocks, tags, fixing, fix_note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(id, name, text(body.tagline, 120), path, art, state, body.openToAll === false ? 0 : 1, int(body.sort), existing?.created || c.now, tag, rebuild, unlocks, tags, fixing, fixNote).run();
+    await audit(c, existing ? "admin.game_edit" : "admin.game_add", "game", id, { name, state, path, tag, rebuild, unlocks, tags, fixing: !!fixing });
+    if (!!existing?.fixing !== !!fixing) c.notes.push({ ids: "all", event: { t: "site" } });
     return routes.games(c);
   },
 
@@ -290,16 +334,19 @@ const routes = {
 
   async settings(c) {
     const perms = await adminPerms(c.db, c.user);
-    if (perms !== null && !perms.includes("site_settings") && !perms.includes("banner")) return fail("You don't have permission to do that.", 403);
-    const [banner, downloads, update, phrase, perGame, klipy, giphy] = await Promise.all([setting(c.db, "banner"), setting(c.db, "downloads_url"), setting(c.db, "update_url"), setting(c.db, "signup_phrase"),
+    if (perms !== null && !perms.includes("site_settings") && !perms.includes("banner") && !perms.includes("invite_codes")) return fail("You don't have permission to do that.", 403);
+    const [banner, downloads, backups, update, phrase, perGame, klipy, giphy] = await Promise.all([setting(c.db, "banner"), setting(c.db, "downloads_url"), setting(c.db, "backups_url"), setting(c.db, "update_url"), setting(c.db, "signup_phrase"),
       c.db.prepare("SELECT k, v FROM settings WHERE k LIKE 'banner:%'").all(), setting(c.db, "gif_klipy"), setting(c.db, "gif_giphy")]);
     const gameBanners = Object.fromEntries(perGame.results.map((r) => [r.k.slice(7), r.v]));
-    return json({ banner: banner || "", gameBanners, downloads: downloads || "", update: update || "", phraseSet: !!phrase, gifKeys: { klipy: klipy || "", giphy: giphy || "" } });
+    // (only for those who can change it: players never get the song folder's link)
+    const songsFolder = perms === null || perms.includes("site_settings") ? (await setting(c.db, "yarg_songs_folder")) || "" : "";
+    return json({ songsFolder, banner: banner || "", gameBanners, downloads: downloads || "", backups: backups || "", update: update || "", phraseSet: !!phrase, gifKeys: perms === null || perms.includes("site_settings") ? { klipy: klipy || "", giphy: giphy || "" } : { klipy: "", giphy: "" } });
   },
 
   async settings_save(c, body) {
     // Both links go to the site's own Google Drive files.
     const DRIVE = /^https:\/\/drive\.google\.com\/[A-Za-z0-9_\-./?=&%#]+$/;
+    const HTTPS = /^https:\/\/[^\s]+$/;
     if ("downloads" in body) {
       const deny = await needs("site_settings")(c);
       if (deny) return deny;
@@ -307,6 +354,14 @@ const routes = {
       if (url && !DRIVE.test(url)) return fail("The Downloads link must be a https://drive.google.com/ address.");
       await putSetting(c, "downloads_url", url || null);
       await audit(c, "admin.downloads_url", "setting", "downloads_url", { url: url || null });
+    }
+    if ("backups" in body) {
+      const deny = await needs("site_settings")(c);
+      if (deny) return deny;
+      const url = text(body.backups, 500);
+      if (url && !HTTPS.test(url)) return fail("The Backups link must start with https://.");
+      await putSetting(c, "backups_url", url || null);
+      await audit(c, "admin.backups_url", "setting", "backups_url", { url: url || null });
     }
     // Where "Update Needed" sends players for a new game file.
     if ("update" in body) {
@@ -316,6 +371,15 @@ const routes = {
       if (url && !DRIVE.test(url)) return fail("The Update link must be a https://drive.google.com/ address.");
       await putSetting(c, "update_url", url || null);
       await audit(c, "admin.update_url", "setting", "update_url", { url: url || null });
+    }
+    // YARG's song library (server/yargsongs.js). Players never see this link.
+    if ("songsFolder" in body) {
+      const deny = await needs("site_settings")(c);
+      if (deny) return deny;
+      const url = text(body.songsFolder, 500);
+      if (url && !(url.startsWith("https://drive.google.com/") && folderRef(url))) return fail("Paste a Google Drive folder link. It has /folders/ in it.");
+      await putSetting(c, "yarg_songs_folder", url || null);
+      await audit(c, "admin.yarg_songs_folder", "setting", "yarg_songs_folder", { set: !!url });
     }
     // The chat's GIF search keys (web/social/gifs.js). Players' browsers call
     // KLIPY and GIPHY with them directly, as both require, so they aren't secret.
@@ -360,6 +424,67 @@ const routes = {
       await audit(c, phrase ? "admin.signup_phrase_set" : "admin.signup_closed", "setting", "signup_phrase");
     }
     return routes.settings(c);
+  },
+
+  // ---- one-time invite codes (the invite_codes permission): each lets one account sign up ----
+  async invites(c) {
+    const deny = await needs("invite_codes")(c);
+    if (deny) return deny;
+    const rows = (await c.db.prepare("SELECT i.*, u.name AS used_name FROM invite_codes i LEFT JOIN users u ON u.id = i.used_by ORDER BY (i.used_at IS NOT NULL), i.created DESC LIMIT 500").all()).results;
+    return json({ invites: rows.map((r) => ({ code: r.code, note: r.note || "", created: r.created, usedAt: r.used_at || null, usedBy: r.used_by ? { id: r.used_by, name: r.used_name || `#${r.used_by}` } : null })) });
+  },
+
+  async invite_create(c, body) {
+    const deny = await needs("invite_codes")(c);
+    if (deny) return deny;
+    // count > 1: that many random codes at once (up to 50), all with the same note; each still works once.
+    const count = Math.min(50, Math.max(1, Math.floor(Number(body.count)) || 1));
+    if (count > 1) {
+      const ALPHA = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+      const rand = () => { const r = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => ALPHA[b % ALPHA.length]).join(""); return `${r.slice(0, 4)}-${r.slice(4)}`; };
+      const made = new Set();
+      while (made.size < count) made.add(rand());
+      const note = text(body.note, 60) || null;
+      await c.db.batch([...made].map((code) => c.db.prepare("INSERT OR IGNORE INTO invite_codes (code, note, created, created_by) VALUES (?, ?, ?, ?)").bind(code, note, c.now, c.user.id)));
+      await audit(c, "admin.invite_create", "invite", `${count} codes`, { note, codes: [...made] });
+      const out = await (await routes.invites(c)).json();
+      return json({ ...out, made: [...made].filter((code) => out.invites.some((i) => i.code === code)) });
+    }
+    const code = inviteCode(body.code);
+    if (!INVITE_RE.test(code)) return fail("Codes are 4-32 letters, numbers or dashes.");
+    try {
+      await c.db.prepare("INSERT INTO invite_codes (code, note, created, created_by) VALUES (?, ?, ?, ?)").bind(code, text(body.note, 60) || null, c.now, c.user.id).run();
+    } catch {
+      return fail("That code already exists. Pick another.", 409);
+    }
+    await audit(c, "admin.invite_create", "invite", code, { note: text(body.note, 60) || null });
+    return routes.invites(c);
+  },
+
+  // Change an unused code's text or note.
+  async invite_edit(c, body) {
+    const deny = await needs("invite_codes")(c);
+    if (deny) return deny;
+    const was = inviteCode(body.code), code = inviteCode(body.newCode ?? body.code);
+    if (!INVITE_RE.test(code)) return fail("Codes are 4-32 letters, numbers or dashes.");
+    let res;
+    try {
+      res = await c.db.prepare("UPDATE invite_codes SET code = ?, note = ? WHERE code = ? AND used_at IS NULL").bind(code, text(body.note, 60) || null, was).run();
+    } catch {
+      return fail("That code already exists. Pick another.", 409);
+    }
+    if (!res.meta?.changes) return fail("That code was used or deleted already.", 409);
+    await audit(c, "admin.invite_edit", "invite", code, was !== code ? { was } : null);
+    return routes.invites(c);
+  },
+
+  async invite_delete(c, body) {
+    const deny = await needs("invite_codes")(c);
+    if (deny) return deny;
+    const code = inviteCode(body.code);
+    await c.db.prepare("DELETE FROM invite_codes WHERE code = ?").bind(code).run();
+    await audit(c, "admin.invite_delete", "invite", code);
+    return routes.invites(c);
   },
 
   async admins(c) {
@@ -413,8 +538,8 @@ const routes = {
     }
     // (the player list doesn't need Cloudflare's numbers, so it shows even when they fail)
     await pruneUsage(c.db, c.now);
-    const [out, players, hours] = await Promise.all([siteUsage(c, !!body.refresh), playerUsage(c), playerHours(c)]);
-    return json(out.error ? { cfError: out.error, players, hours } : { ...out, players, hours });
+    const [out, players, hours, joins, look, active] = await Promise.all([siteUsage(c, !!body.refresh), playerUsage(c), playerHours(c), signups(c, body.tz), looks(c), activeSlots(c)]);
+    return json(out.error ? { cfError: out.error, players, hours, signups: joins, looks: look, active } : { ...out, players, hours, signups: joins, looks: look, active });
   },
 
   async audit(c, body) {
@@ -451,6 +576,7 @@ export async function deleteServer(db, id) {
     db.prepare("DELETE FROM server_bans WHERE server_id = ?").bind(id),
     db.prepare("DELETE FROM server_invites WHERE server_id = ?").bind(id),
     db.prepare("DELETE FROM server_audit WHERE server_id = ?").bind(id),
+    db.prepare("DELETE FROM invite_links WHERE server_id = ?").bind(id),
     db.prepare("DELETE FROM servers WHERE id = ?").bind(id),
   ]);
 }

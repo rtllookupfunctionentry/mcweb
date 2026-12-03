@@ -95,6 +95,9 @@ globalThis.mcWebAudio = (() => {
           error
         );
         soundDefinitions = {};
+        // Sounds may still be arriving from a game file import that was left
+        // running while the game started: look again a little later.
+        setTimeout(() => { definitionsPromise = null; }, 10000);
         return soundDefinitions;
       });
     return definitionsPromise;
@@ -361,6 +364,15 @@ globalThis.mcWebAudio = (() => {
     for (const handle of Array.from(live.keys())) stopInstance(handle);
   }
 
+  function updateInstance(handle, volume, pitch) {
+    const entry = live.get(handle);
+    if (!entry) return;
+    entry.volume = volume;
+    entry.pitch = pitch;
+    if (entry.gain) entry.gain.gain.value = Math.max(0, volume) * (entry.resolved?.volume ?? 1.0);
+    if (entry.node) entry.node.playbackRate.value = Math.max(0.05, pitch * (entry.resolved?.pitch ?? 1.0));
+  }
+
   function setCategoryVolume(source, volume) {
     categoryGain(source || "master").gain.value = Math.max(0, Math.min(1, volume));
   }
@@ -414,7 +426,7 @@ globalThis.mcWebAudio = (() => {
   }
 
   return {
-    playInstance, positionInstance, isPlaying, stopInstance, stopAll,
+    playInstance, positionInstance, updateInstance, isPlaying, stopInstance, stopAll,
     setCategoryVolume, setListener, setVolume, setEnabled, isEnabled,
     state, count, liveCount, resolvedCount, diagnostics, ensureContext, loadDefinitions,
     preloadEvent,

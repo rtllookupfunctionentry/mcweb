@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<script src="/launcher/frame-shell.js"></script>
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="robots" content="noindex, nofollow, noarchive">
+	<title>The Escapists 2</title>
+	<style>
+		html, body { margin: 0; height: 100%; background: #000; color: #ddd; font: 14px system-ui, sans-serif; overflow: hidden; }
+		#canvas { display: block; width: 100vw; height: 100vh; outline: none; background: #000; }
+		#status { position: fixed; left: 12px; bottom: 12px; right: 12px; white-space: pre-wrap; text-shadow: 0 1px 2px #000; pointer-events: none; }
+		#bar { position: fixed; left: 12px; right: 12px; bottom: 40px; height: 4px; border-radius: 2px; background: rgba(255,255,255,.12); overflow: hidden; }
+		#bar > span { display: block; height: 100%; width: 0; background: #e8c96a; transition: width .2s; }
+		[hidden] { display: none !important; }
+		/* The room code while in a room, and the code box the game's Join box opens. */
+		#room { position: fixed; left: 12px; top: 12px; padding: 6px 12px; border: 2px solid #000; border-radius: 8px; background: #f2f2f2; color: #111;
+			font: 800 15px/1.2 system-ui, sans-serif; letter-spacing: .02em; box-shadow: 0 3px 0 #000; pointer-events: none; }
+		#room b { font-size: 19px; letter-spacing: .14em; }
+		#room small { display: block; font-weight: 600; font-size: 12px; color: #444; }
+		#join { position: fixed; inset: 0; display: grid; place-items: safe center; padding: 12px 0; overflow: auto; background: rgba(0,0,0,.55); animation: join-fade .2s ease-out; }
+		#join form { animation: join-pop .3s cubic-bezier(.34,1.4,.64,1); }
+		@keyframes join-fade { from { opacity: 0; } }
+		@keyframes join-pop { from { opacity: 0; transform: translateY(8px) scale(.96); } }
+		@media (prefers-reduced-motion: reduce) { #join, #join form { animation: none; } }
+		#join form { width: min(360px, calc(100vw - 32px)); padding: 20px; border: 3px solid #000; border-radius: 12px; background: #f2f2f2; color: #111;
+			box-shadow: 0 6px 0 #000; text-align: center; }
+		#join h2 { margin: 0 0 6px; font: 900 24px system-ui, sans-serif; }
+		#join p { margin: 0 0 14px; font-size: 14px; color: #333; }
+		#join input { width: 100%; box-sizing: border-box; padding: 10px; border: 3px solid #000; border-radius: 8px; background: #fff; color: #111;
+			font: 900 34px/1 ui-monospace, monospace; letter-spacing: .4em; text-align: center; text-transform: uppercase; outline: none; }
+		#join input:focus { border-color: #d33; }
+		#join .row { display: flex; gap: 10px; margin-top: 14px; }
+		#join button { flex: 1; padding: 10px; border: 3px solid #000; border-radius: 8px; font: 900 17px system-ui, sans-serif; cursor: pointer; box-shadow: 0 4px 0 #000; }
+		#join button:active { transform: translateY(3px); box-shadow: 0 1px 0 #000; }
+		#join .go { background: #e33; color: #fff; }
+		#join .cancel { background: #ddd; color: #111; }
+		#join .error { min-height: 18px; margin: 8px 0 0; color: #b00; font-weight: 700; }
+		#note { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); max-width: min(520px, calc(100vw - 32px)); padding: 8px 14px; border: 2px solid #000; border-radius: 8px;
+			background: #f2f2f2; color: #111; font: 700 14px/1.3 system-ui, sans-serif; box-shadow: 0 3px 0 #000; pointer-events: none; }
+	</style>
+	<!-- Absolute: the page is also served at play/a/<account>/ (see ../sw.js). -->
+	<script type="module" src="/games/escapists2/play/main.js"></script>
+</head>
+<body>
+	<!-- The game frame. The game itself comes from the player's own game file
+	     (served by ../sw.js from this browser's storage), never from the site. -->
+	<canvas id="canvas" tabindex="0"></canvas>
+	<div id="bar"><span></span></div>
+	<div id="status">Starting…</div>
+	<div id="room" hidden></div>
+	<div id="note" role="status" hidden></div>
+	<div id="join" hidden>
+		<form autocomplete="off">
+			<h2>Join a friend</h2>
+			<p>Type the room code your friend sees in the top corner of their game.</p>
+			<input id="join-code" maxlength="4" spellcheck="false" autocapitalize="characters" aria-label="Room code">
+			<p class="error" id="join-error" role="alert"></p>
+			<div class="row">
+				<button class="cancel" type="button" id="join-cancel">BACK</button>
+				<button class="go" type="submit">JOIN</button>
+			</div>
+		</form>
+	</div>
+</body>
+</html>

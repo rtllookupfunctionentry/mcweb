@@ -13,6 +13,20 @@ import net.minecraft.client.multiplayer.LevelLoadTracker;
 public final class BrowserTerrainEntryGate {
     private static final int REQUIRED_NEARBY_RENDERABLE = 4;
     private static final int REQUIRED_CONSECUTIVE_FRAMES = 2;
+    /**
+     * After the first nearby meshes, keep loading until the visible terrain
+     * stops growing for this many screen ticks (20/s), so the burst of chunk
+     * generation and meshing happens behind the loading screen (where the
+     * server Worker runs accelerated load ticks) instead of as lag and
+     * popping terrain in the first minute of play.
+     */
+    private static final int SETTLE_TICKS = 40;
+    /** Never hold the loading screen longer than this for settling. */
+    private static final int MAX_SETTLE_TICKS = 400;
+
+    private static int settleTicks;
+    private static int stableTicks;
+    private static int lastVisible;
 
     private static LevelLoadTracker lastTracker;
     private static int consecutiveReady;
@@ -34,6 +48,9 @@ public final class BrowserTerrainEntryGate {
             consecutiveReady = 0;
             sampleCount = 0;
             reportedReady = false;
+            settleTicks = 0;
+            stableTicks = 0;
+            lastVisible = 0;
         }
 
         boolean vanillaReady = tracker != null && tracker.isLevelReady();
@@ -65,6 +82,23 @@ public final class BrowserTerrainEntryGate {
             return false;
         }
 
+        if (!reportedReady && settleTicks < MAX_SETTLE_TICKS) {
+            settleTicks++;
+            if (counts.visibleRenderable > lastVisible) {
+                lastVisible = counts.visibleRenderable;
+                stableTicks = 0;
+            } else {
+                stableTicks++;
+            }
+            if (stableTicks < SETTLE_TICKS) {
+                if (settleTicks % 40 == 1) {
+                    BrowserGpu.reportProgress("terrain-entry:settling visible="
+                            + counts.visibleRenderable + " ticks=" + settleTicks);
+                }
+                return false;
+            }
+        }
+
         if (!reportedReady) {
             reportedReady = true;
             BrowserGpu.reportProgress("terrain-entry:ready nearby="
@@ -91,7 +125,8 @@ public final class BrowserTerrainEntryGate {
             int visibleRenderable = 0;
             for (var section : client.levelRenderer.visibleSections()) {
                 var mesh = section.getSectionMesh();
-                if (mesh != null && mesh.hasRenderableLayers()) {
+                if (mesh != null && (mesh.hasRenderableLayers()
+                        || net.minecraft.client.renderer.chunk.BrowserFastTerrain.hasGeometry(section))) {
                     visibleRenderable++;
                 }
             }
@@ -107,7 +142,8 @@ public final class BrowserTerrainEntryGate {
                             continue;
                         }
                         var mesh = section.getSectionMesh();
-                        if (mesh != null && mesh.hasRenderableLayers()) {
+                        if (mesh != null && (mesh.hasRenderableLayers()
+                        || net.minecraft.client.renderer.chunk.BrowserFastTerrain.hasGeometry(section))) {
                             nearbyRenderable++;
                         }
                     }

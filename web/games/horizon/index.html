@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en" class="horizon-locked" data-game="horizon" data-lock="horizon">
+<head>
+  <meta charset="utf-8">
+  <!-- The Launcher loading screen (covers the game until it is really showing): launcher/loading.js -->
+  <script src="/launcher/loading.js"></script>
+  <!-- Controllers on the page and in the game (a controller mouse for games without their own controls): launcher/gamepad.js -->
+  <script src="/launcher/gamepad.js" defer></script>
+  <!-- Fullscreen, screen awake, overlay mute, FPS, controls, maintenance: launcher/gameshell.js -->
+  <script src="/launcher/controls.js" defer></script>
+  <script src="/launcher/gameshell.js" defer></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <script>
+    // (the same on every game page) The first paint shows this game's install state as this browser
+    // last saw it, so nothing flashes "not loaded yet" while the page's own check runs. With nothing
+    // remembered, a quiet "checking" look until a quick look at the install record. The page's script
+    // confirms it (GamePage.settle), which is remembered for next time. The light theme is set here too.
+    (() => {
+      const root = document.documentElement, { game, lock } = root.dataset, KEY = `gp-page:${game}`;
+      const read = () => { try { return JSON.parse(localStorage.getItem(KEY)) || null; } catch { return null; } };
+      // (a Chromebook or a small machine: no idle motion here, the games need the GPU)
+      try { if (/CrOS/.test(navigator.userAgent) || (navigator.deviceMemory || 8) <= 4 || (navigator.hardwareConcurrency || 8) <= 4) root.classList.add("gp-lite"); } catch {}
+      const look = (state) => {
+        root.classList.toggle(`${lock}-locked`, state !== "ready");
+        root.classList.toggle(`${lock}-ready`, state === "ready");
+        root.classList.toggle(`${lock}-leftovers`, state === "leftovers");
+      };
+      const last = read();
+      if (last?.state) { look(last.state); root.classList.add("gp-confirming"); }
+      else {
+        root.classList.add("gp-checking");
+        const [cacheName, url] = game === "minecraft" ? ["mcweb-dev-build-v1", "/dev/graal/current.json"] : [`${game}-meta`, `/games/${game}/__install.json`];
+        const has = (path) => (globalThis.caches ? caches.match(path, { cacheName }).then(Boolean, () => false) : false);
+        Promise.all([has(url), game !== "minecraft" && has(`/games/${game}/__partial.json`)]).then(([ready, part]) => {
+          if (!root.classList.contains("gp-checking")) return; // the page's own check came first
+          look(ready ? "ready" : part ? "leftovers" : "none");
+          root.classList.replace("gp-checking", "gp-confirming");
+        });
+      }
+      // Each remembered part goes in as soon as the parser has closed its element (before it's painted).
+      const todo = new Map();
+      for (const [id, text, state] of last?.texts || [["runtime-status", "Checking this browser…", "checking"]]) {
+        todo.set(id, (el) => { el.textContent = text; if (state) el.dataset.state = state; else delete el.dataset.state; });
+      }
+      const banner = (id, text, open) => text && todo.set(id, (el) => {
+        el.querySelector(".lx-banner-text").textContent = text;
+        el.classList.toggle("open", !!open);
+        el.hidden = false;
+      });
+      // (first time here: the launcher's last banner for this game, else its main one, so it doesn't push the page down later)
+      banner("site-banner", last ? last.banner : (() => { try { return JSON.parse(localStorage.getItem("lx-game-banners") || "{}")[game] || localStorage.getItem("lx-banner"); } catch { return null; } })());
+      banner("end-banner", last?.end?.text, last?.end?.open);
+      // The update box, as launcher/builds.js paints it.
+      if (last?.update) todo.set("update-needed", (box) => {
+        const { optional, label, text, url } = last.update;
+        const strong = document.createElement("strong");
+        strong.textContent = label;
+        let parts = [strong, ` ${text}`];
+        if (/^https:\/\//.test(url)) {
+          const a = document.createElement("a"), go = document.createElement("span");
+          Object.assign(a, { href: url, target: "_blank", rel: "noopener noreferrer" });
+          go.className = "update-needed-go";
+          go.textContent = "UPDATE NOW ↗";
+          a.append(...parts, " ", go);
+          parts = [a];
+        }
+        box.classList.toggle("optional", !!optional);
+        box.replaceChildren(...parts);
+        box.hidden = false;
+      });
+      const fill = () => {
+        for (const [id, apply] of todo) {
+          const el = document.getElementById(id);
+          if (el && (el.nextSibling || document.readyState !== "loading")) { todo.delete(id); apply(el); }
+        }
+        if (!todo.size) watch.disconnect();
+      };
+      const watch = new MutationObserver(fill);
+      watch.observe(root, { childList: true, subtree: true });
+      document.addEventListener("DOMContentLoaded", () => { fill(); watch.disconnect(); }, { once: true });
+
+      globalThis.GamePage = Object.freeze({
+        // state: what the page's check found ("ready", "none" or "leftovers"). booted: signed in too, so
+        // PLAY, the update box and the banner are real now: the guess is over, and this is remembered.
+        settle(state, booted) {
+          root.classList.remove("gp-checking");
+          if (!booted) return;
+          root.classList.remove("gp-confirming");
+          const $ = (id) => document.getElementById(id);
+          // (an error on the status line isn't the state's usual look: keep the last good one)
+          if (($("runtime-status")?.dataset.state || "") !== { ready: "accepted", none: "", leftovers: "locked" }[state]) return;
+          const box = $("update-needed"), a = box?.querySelector("a");
+          const shown = (id) => ($(id) && !$(id).hidden ? $(id) : null);
+          try {
+            localStorage.setItem(KEY, JSON.stringify({
+              state,
+              texts: (root.dataset.remember || "runtime-status").split(" ").map((id) => [id, $(id)?.textContent || "", $(id)?.dataset.state || ""]),
+              update: shown("update-needed") && {
+                optional: box.classList.contains("optional"), label: box.querySelector("strong")?.textContent || "", url: a?.href || "",
+                text: [...(a || box).childNodes].filter((n) => n.nodeType === 3).map((n) => n.data).join("").trim(),
+              },
+              banner: shown("site-banner")?.textContent.trim() || "",
+              end: shown("end-banner") && { open: $("end-banner").classList.contains("open"), text: $("end-banner").textContent.trim() },
+            }));
+          } catch {}
+        },
+      });
+    })();
+  </script>
+  <link rel="stylesheet" href="/site.css">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="preload" href="/fonts/launcher-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/social/social.css">
+  <link rel="stylesheet" href="/games/horizon/horizon.css">
+  <link rel="icon" href="/mcweb-icon.svg" type="image/svg+xml">
+  <meta name="description" content="Minecraft: Horizon in the browser: Minecraft 26.3 rewritten in Rust.">
+  <title>Minecraft: Horizon · Launcher</title>
+  <!-- The console layouts' look for this page (only with Row or Tiles on): launcher/gamepage-console.css -->
+  <link rel="stylesheet" href="/launcher/gamepage-console.css">
+</head>
+<body>
+  <div id="horizon-stage" class="horizon-stage" hidden>
+    <button id="horizon-window-quit" class="horizon-window-quit" type="button" hidden>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>Quit game
+    </button>
+  </div>
+
+  <div id="fullscreen-return" class="fullscreen-return" role="dialog" aria-modal="true" aria-labelledby="fullscreen-return-title" hidden>
+    <div class="panel fullscreen-return-panel">
+      <h2 id="fullscreen-return-title">You left fullscreen</h2>
+      <p>The game is still running. Go back to keep playing, or quit to the game page.</p>
+      <button id="fullscreen-return-button" class="mc-button mc-button-green mc-button-big" type="button">BACK TO FULLSCREEN</button>
+      <div class="horizon-return-row">
+        <button id="fullscreen-return-dismiss" class="text-button" type="button">Keep playing in a window</button>
+        <button id="fullscreen-return-quit" class="text-button horizon-quit-link" type="button">Quit game</button>
+      </div>
+    </div>
+  </div>
+
+  <main class="site">
+    <div id="dev-shell" class="site-shell">
+      <div id="site-banner" class="lx-banner" role="status" hidden>
+        <span class="lx-banner-ic"><svg class="ls-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg></span>
+        <span class="lx-banner-text"></span>
+      </div>
+      <header class="mc-top">
+        <a class="mc-back" href="/#/library/horizon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>Library</a>
+        <a class="mc-brand" href="/" title="Back to the launcher"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="gp-logo-f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#36afff"/><stop offset="1" stop-color="#1567c2"/></linearGradient><linearGradient id="gp-logo-h" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".3"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient></defs><rect width="24" height="24" rx="6.5" fill="#0c4a86"/><rect width="24" height="22.4" rx="6.5" fill="url(#gp-logo-f)"/><rect x=".5" y=".5" width="23" height="21.4" rx="6" fill="none" stroke="url(#gp-logo-h)"/><g fill="#fff" stroke="#fff" stroke-linecap="round" stroke-linejoin="round"><path d="M6.6 5.6v12.8h11" fill="none" stroke-width="2.7"/><path d="M11 7.4v7l5.9-3.5z" stroke-width="1.4"/></g></svg>LAUNCHER</a>
+      </header>
+      <div class="gp-layout">
+      <header class="hero mc-hero">
+        <div class="hero-text">
+          <h1><img class="hero-logo" src="/launcher/logos/minecraft.webp" alt="Minecraft: Horizon" draggable="false"></h1>
+          <p>Minecraft 26.3, rewritten in Rust as Horizon. Single player or the Horizon Server.</p>
+        </div>
+      </header>
+
+      <aside class="gp-side" aria-label="Minecraft: Horizon in this browser">
+        <div class="gp-action">
+          <p id="runtime-status" class="dev-status" role="status" aria-live="polite">Game: not loaded yet.</p>
+          <button id="horizon-play" class="mc-button mc-button-green mc-button-big gp-play" type="button" disabled>PLAY HORIZON</button>
+          <button id="load-game-file" class="mc-button" type="button">LOAD GAME FILE</button>
+          <div id="runtime-progress" class="dev-progress" hidden><span id="runtime-progress-bar"></span></div>
+          <p id="runtime-progress-label" class="fine-print" hidden></p>
+          <p id="update-needed" class="update-needed" role="status" hidden></p>
+        </div>
+        <!-- (the game died: horizon.js showCrash) -->
+        <div id="horizon-crash" class="hz-crash" role="alert" hidden>
+          <strong id="horizon-crash-title">The game ran out of memory and stopped.</strong>
+          <p id="horizon-crash-error" class="hz-crash-error" hidden></p>
+          <ol>
+            <li>Close your other tabs and apps. On a Chromebook, restarting it first frees the most memory.</li>
+            <li>In the game, open Options &rarr; Video Settings and set Render Distance to 2 or 3 (Simulation Distance 5).</li>
+            <li>Press PLAY AGAIN. Your world is saved up to its last autosave (every 5 minutes).</li>
+          </ol>
+          <button id="horizon-crash-play" class="mc-button mc-button-green" type="button">PLAY AGAIN</button>
+        </div>
+        <!-- (the Horizon Server's End lock, horizon.js paintEnd: under PLAY, as on the launcher's Horizon page) -->
+        <div id="end-banner" class="lx-banner lx-end-banner" role="status" hidden>
+          <span class="lx-banner-ic"></span>
+          <span class="lx-banner-text"></span>
+        </div>
+        <!-- (The Sequel, the Horizon Server's world border that grows with tribute: its page is in the launcher, launcher/sequel.js) -->
+        <a class="hz-sequel" href="/#/sequel">
+          <span class="hz-sequel-text"><strong>The Sequel</strong><span>The Horizon Server's world grows as everyone gives tribute. See the tiers, rewards and leaderboard.</span></span>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+        </a>
+      </aside>
+
+      <div class="mc-steps">
+      <section class="panel step step-get">
+        <h2><span class="step-n">1</span>Get the game</h2>
+        <div id="horizon-get-help">
+          <ol class="howto">
+            <li>Download this game's file (<code>Horizon_&lt;build&gt;.hzgame</code>) from the Downloads folder on Google Drive, in <strong>Minecraft</strong>.</li>
+            <li>Click <strong>LOAD GAME FILE</strong> and pick it.</li>
+          </ol>
+          <p class="fine-print">It's installed in this browser, and your saves stay here. Once it's loaded you can delete the downloaded file. Do this once on each device.</p>
+        </div>
+        <div id="horizon-update-help">
+          <p class="fine-print">To update, make a new game file with the newest Horizon tools and load it here with <strong>LOAD GAME FILE</strong>. It replaces the old version; your worlds and settings stay.</p>
+          <p class="fine-print">If loading stops because this browser is out of space (its storage quota), open <strong>More</strong> at the bottom of this page, press <strong>REMOVE FROM THIS BROWSER</strong>, then load the new file again.</p>
+        </div>
+        <input id="game-file-input" type="file" accept=".hzgame" hidden>
+      </section>
+
+      <section class="panel step step-play">
+        <h2><span class="step-n">2</span>Play</h2>
+        <p class="fine-print">Opens fullscreen. <strong>Hold</strong> <kbd>Esc</kbd> to leave fullscreen. Play single player, or pick the Horizon Server in Multiplayer: you join it under your MC-Web name. Press <kbd id="horizon-hotkey">P</kbd> any time to chat, call and invite friends. Your worlds and settings save in this browser. Your skin is the one on your account (set it on the Minecraft page).</p>
+        <div class="touchpad-option">
+          <label class="check-row" for="touchpad-mode"><input id="touchpad-mode" type="checkbox"> <span><strong>Touchpad mode</strong> (Chromebook or laptop without a mouse)</span></label>
+          <p id="touchpad-hint" class="touchpad-hint" hidden>Chromebook detected: turn this on if you are playing on the touchpad.</p>
+          <p class="fine-print">The <kbd>R</kbd> key is right-click: <strong>tap <kbd>R</kbd></strong> to place blocks and use items, <strong>hold <kbd>R</kbd></strong> to eat, draw a bow or block with a shield. In your inventory and chests, <kbd>R</kbd> right-clicks the slot under the cursor (take half a stack, drop one item). In chat, signs and books it types an r as usual. Clicking the touchpad stays left-click (break blocks, attack). The <kbd>`</kbd> key works as <kbd>F3</kbd>.</p>
+        </div>
+        <div class="pack-manager">
+          <button id="hz-pack-toggle" class="pack-toggle" type="button" aria-expanded="false" aria-controls="hz-pack-body">ADD RESOURCE PACKS</button>
+          <div id="hz-pack-body" class="pack-body" hidden>
+            <div id="hz-pack-drop" class="pack-drop">
+              <p class="pack-hint">Drop a resource pack .zip here.</p>
+              <div class="pack-actions">
+                <button id="hz-pack-pick" class="mc-button mc-button-small" type="button">CHOOSE .ZIP</button>
+              </div>
+            </div>
+            <input id="hz-pack-file" type="file" accept=".zip,application/zip" multiple hidden>
+            <p id="hz-pack-status" class="fine-print" role="status" aria-live="polite"></p>
+            <ul id="hz-pack-list" class="pack-list"></ul>
+            <p class="fine-print">Packs stay in this browser. Turn them on in the game from Options &gt; Resource Packs, where the Add button also finds packs on Modrinth.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="skin-panel" class="panel step step-skin">
+        <h2><span class="step-n step-n-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.4 14.5 16 10 4 20"/><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/></svg></span>Your skin <span class="optional">optional</span></h2>
+        <div class="skin-body">
+          <div class="skin-preview" aria-label="Skin preview, front and back">
+            <figure><canvas id="skin-front" width="96" height="192"></canvas><figcaption>Front</figcaption></figure>
+            <figure><canvas id="skin-back" width="96" height="192"></canvas><figcaption>Back</figcaption></figure>
+            <p id="skin-none" class="skin-none">Default skin</p>
+          </div>
+          <div class="skin-controls">
+            <div class="button-row">
+              <button id="skin-upload" class="mc-button mc-button-small" type="button">UPLOAD PNG</button>
+            </div>
+            <input id="skin-file" type="file" accept="image/png" hidden>
+            <form id="skin-java-form" class="skin-java">
+              <label for="skin-java-name">Copy from a Java username</label>
+              <div class="skin-java-row">
+                <input id="skin-java-name" class="mc-input" type="text" maxlength="16" autocomplete="off" spellcheck="false" placeholder="e.g. Notch">
+                <button class="mc-button mc-button-small" type="submit">COPY</button>
+              </div>
+            </form>
+            <fieldset class="skin-model">
+              <legend>Arms</legend>
+              <label class="check-row"><input type="radio" name="skin-model" value="classic" checked> Classic (4 px)</label>
+              <label class="check-row"><input type="radio" name="skin-model" value="slim"> Slim (3 px)</label>
+            </fieldset>
+            <div class="button-row">
+              <button id="skin-save" class="mc-button mc-button-green mc-button-small" type="button" hidden>SAVE SKIN</button>
+              <button id="skin-cancel" class="text-button" type="button" hidden>Cancel</button>
+              <button id="skin-remove" class="text-button" type="button" hidden>Use a default skin</button>
+            </div>
+            <p id="skin-status" class="fine-print" role="status" aria-live="polite"></p>
+            <p class="fine-print">Saved to your account, so it follows you to any device. Everyone you play with sees it.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel step step-worlds">
+        <h2><span class="step-n step-n-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>Your worlds <span class="optional">optional</span></h2>
+        <details id="hz-worlds" class="fold world-yours">
+        <summary>Import or export worlds (.zip)</summary>
+        <p class="fine-print">Export a world saved in this browser as a .zip, to back it up or move it to another device. Import works with a Java Edition world .zip, including worlds exported from the Minecraft page. Quit the game first.</p>
+        <p id="hz-world-status" class="fine-print" role="status" aria-live="polite"></p>
+        <button id="hz-world-import" class="mc-button mc-button-small" type="button">IMPORT .ZIP</button>
+        <input id="hz-world-file" type="file" accept=".zip,application/zip" hidden>
+        <ul id="hz-world-list" class="pack-list"></ul>
+        </details>
+      </section>
+
+      <details id="horizon-more" class="panel fold fold-panel">
+        <summary>More: game version, remove the game</summary>
+        <p id="horizon-install-info" class="fine-print"></p>
+        <p class="fine-print">Removing frees the space Minecraft: Horizon takes in this browser. Your worlds and settings stay. Do it if a new game file won't fit, then load the new file with <strong>LOAD GAME FILE</strong>.</p>
+        <div class="button-row">
+          <button id="delete-local-install" class="mc-button mc-button-small" type="button">REMOVE FROM THIS BROWSER</button>
+        </div>
+      </details>
+      </div>
+      </div>
+
+      <footer class="site-footer">
+        <p class="disclaimer">NOT AN OFFICIAL MINECRAFT PRODUCT OR SERVICE. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.</p>
+        <p class="credit"><span>The game runs in each player's own browser, with saves kept there for each account.</span></p>
+      </footer>
+    </div>
+  </main>
+  <script src="/social/core.js"></script>
+  <script src="/social/icons.js"></script>
+  <script src="/social/emoji.js"></script>
+  <script src="/social/gifs.js"></script>
+  <script src="/social/voice.js"></script>
+  <script src="/social/ui.js"></script>
+  <script src="/social/manage.js"></script>
+  <script src="/social/extras.js"></script>
+  <script src="/social/achievements.js"></script>
+  <script src="/launcher/builds.js"></script>
+  <script src="/games/horizon/horizon.js"></script>
+  <script src="/games/horizon/worlds.js"></script>
+  <script src="/games/horizon/packs.js"></script>
+  <script src="/dev/mc-skins.js"></script>
+  <script src="/games/space.js"></script>
+</body>
+</html>

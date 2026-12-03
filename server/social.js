@@ -3,19 +3,22 @@
 import { GAME_ID_RE } from "./games.js";
 import { P } from "./perms.js";
 import { channelChat, recordMentions, serverSummaries } from "./servers.js";
+import { addNotice } from "./notices.js";
 import { SEQUEL_TAGS_KEY, sequelTags } from "./sequel.js";
 import { profileFrom, profileSteps } from "./stats.js";
-import { DAY, NAME_RE, avatarUrl, cleanDisplay, displayNamesFrom, displayNamesStep, fail, gameName, int, json, randomKey, text, userByName } from "./util.js";
+import { DAY, NAME_RE, avatarUrl, cleanDisplay, displayNamesFrom, displayNamesStep, fail, gameName, int, json, limit, randomKey, text, userByName } from "./util.js";
 
 const ONLINE_WINDOW_MS = 120_000;
 const STATUSES = new Set(["online", "away", "dnd", "invisible"]);
-const CODE_RE = /^[A-Z0-9]{6}$/;
+const CODE_RE = /^[A-Z0-9]{4,8}$/;
 // A guest's play_sessions row stays open while heartbeats keep coming; a gap this long starts a new one.
 const SESSION_GAP_MS = 3 * 60_000;
 const worldName = (v) => String(v ?? "").replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 64) || null;
 const AVATAR_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 const MAX_AVATAR = 200_000;
 const MAX_IMAGE = 700_000;
+// K: several pictures and some text in one message: "::imgs::<id>,<id>...\n<text>".
+const IMGS_RE = /^::imgs::[0-9a-f]{32}(,[0-9a-f]{32}){0,9}(\n[\s\S]*)?$/;
 const MAX_MESSAGE = 2000;
 // A GIF from the picker (web/social/gifs.js): its size, then a KLIPY or GIPHY
 // media link exactly as their APIs gave it. Only those hosts, so a message
@@ -24,11 +27,21 @@ const GIF_RE = /^::gif::\d{1,4}x\d{1,4} https:\/\/(?:static\d?\.klipy\.com|media
 // A reaction is one emoji (with its skin tone, ZWJ or keycap parts); each
 // message holds up to MAX_REACTIONS different ones.
 const EMOJI_RE = /^(?:[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}‍️⃣#*0-9])+$/u;
-const isEmoji = (e) => typeof e === "string" && e.length <= 32 && EMOJI_RE.test(e) && /[\p{Extended_Pictographic}\p{Regional_Indicator}⃣]/u.test(e);
+// (or a game's own reaction, drawn from its icon)
+const GAME_REACT_RE = /^:game:[a-z0-9-]{2,32}:$/;
+const isEmoji = (e) => typeof e === "string" && (GAME_REACT_RE.test(e) || (e.length <= 32 && EMOJI_RE.test(e) && /[\p{Extended_Pictographic}\p{Regional_Indicator}⃣]/u.test(e)));
 const MAX_REACTIONS = 20;
 const PURGE_MAX = 100; // /purge deletes up to this many messages at once
 const PARTY_MAX = 10;
 const EDIT_MARK = "​";
+
+// A profile's showcase (cover art and pinned game), from the owner's prefs.
+function showcaseOf(u) {
+  let p = {};
+  try { p = JSON.parse(u.prefs || "{}") || {}; } catch {}
+  const ok = (v) => (typeof v === "string" && GAME_ID_RE.test(v) ? v : null);
+  return { cover: ok(p.cover), pin: ok(p.pin) };
+}
 
 export const areFriends = async (db, a, b) => !!(await db.prepare("SELECT 1 FROM friends WHERE a = ? AND b = ?").bind(a, b).first());
 const blocked = async (db, a, b) =>
@@ -121,8 +134,12 @@ export async function state(c) {
     db.prepare("SELECT pm.party_id, u.* FROM party_members pm JOIN users u ON u.id = pm.user_id WHERE pm.user_id != ? AND pm.party_id IN (SELECT party_id FROM party_members WHERE user_id = ?)").bind(id, id),
     db.prepare("SELECT m.party_id, COUNT(*) AS n FROM messages m JOIN party_members pm ON pm.party_id = m.party_id AND pm.user_id = ? WHERE m.id > pm.last_read AND m.from_id != ? AND m.deleted = 0 GROUP BY m.party_id").bind(id, id),
     // Recent one-to-one chats, friends or not, newest first.
-    db.prepare("SELECT u.*, x.last, x.last_at FROM (SELECT CASE WHEN from_id = ? THEN to_id ELSE from_id END AS other, MAX(id) AS last, MAX(created) AS last_at FROM messages "
-      + "WHERE (from_id = ? OR to_id = ?) AND party_id IS NULL AND channel_id IS NULL AND to_id != 0 GROUP BY other ORDER BY last DESC LIMIT 40) x JOIN users u ON u.id = x.other").bind(id, id, id),
+    // (sent and received read apart, each from its own index (migrate-57): "from = ? OR to = ?"
+    // read every message on the site, about 6,000 rows, each time)
+    db.prepare("SELECT u.*, x.last, x.last_at FROM (SELECT other, MAX(id) AS last, MAX(created) AS last_at FROM ("
+      + "SELECT to_id AS other, id, created FROM messages WHERE from_id = ?1 AND party_id IS NULL AND channel_id IS NULL AND to_id != 0 "
+      + "UNION ALL SELECT from_id AS other, id, created FROM messages WHERE to_id = ?1 AND party_id IS NULL AND channel_id IS NULL"
+      + ") GROUP BY other ORDER BY last DESC LIMIT 40) x JOIN users u ON u.id = x.other").bind(id),
     displayNamesStep(db),
   ]), serverSummaries(c)]);
   const punread = Object.fromEntries(partyUnread.results.map((r) => [r.party_id, r.n]));
@@ -161,7 +178,7 @@ const reply = async (c) => json(await state(c));
  * is in. Every chat route starts here, so a group or a person is one query
  * (each D1 query is a network round trip from the Function).
  */
-async function chatOf(c, body, need) {
+async function chatOf(c, body, need, { read = false } = {}) {
   if (body.channel != null) return channelChat(c, body.channel, need);
   if (body.party != null) {
     const id = int(body.party);
@@ -178,14 +195,29 @@ async function chatOf(c, body, need) {
   if (!row || row.id === c.user.id) return { error: fail("No one has that username.", 404) };
   const { x_blocked: isBlocked, x_friend: friend, x_shared: shared, ...other } = row;
   if (isBlocked) return { error: fail("You can't message them.", 403) };
-  if (!friend && !shared) return { error: fail("You can message friends and people in your servers.", 403) };
+  if (!friend && !shared) {
+    // The site's own accounts (lx_maint, lx_backup: no password, a test account) write to players
+    // in the secret hunt: their DMs can be read, but they don't take replies.
+    const system = other.pw_hash == null && other.test_of != null;
+    if (system && read) return { other, others: [other.id] };
+    if (system) return { error: fail(`${other.name} doesn't read replies.`, 403) };
+    return { error: fail("You can message friends and people in your servers.", 403) };
+  }
   return { other, others: [other.id] };
 }
 /** SQL that picks a chat's messages (table alias m), and its values. */
-function chatWhere(c, chat) {
-  if (chat.channel != null) return ["m.channel_id = ?", [chat.channel]];
-  if (chat.party != null) return ["m.party_id = ?", [chat.party]];
-  return ["m.party_id IS NULL AND m.channel_id IS NULL AND ((m.from_id = ? AND m.to_id = ?) OR (m.from_id = ? AND m.to_id = ?))", [c.user.id, chat.other.id, chat.other.id, c.user.id]];
+// As pieces that each read from one index: a DM is two (sent, received). One condition with
+// "(from = a AND to = b) OR (from = b AND to = a)" read every message on the site.
+function chatParts(c, chat) {
+  if (chat.channel != null) return [["m.channel_id = ?", [chat.channel]]];
+  if (chat.party != null) return [["m.party_id = ?", [chat.party]]];
+  const dm = "m.from_id = ? AND m.to_id = ? AND m.party_id IS NULL AND m.channel_id IS NULL";
+  return [[dm, [c.user.id, chat.other.id]], [dm, [chat.other.id, c.user.id]]];
+}
+/** The ids of a chat's messages, picked by `tail` per piece (UNION ALL of the pieces), and its values. */
+function chatIds(parts, make) {
+  const sql = parts.map(([where]) => make(where)).join(" UNION ALL ");
+  return [sql, parts.flatMap(([, args]) => args)];
 }
 // A reply preview only shows a message from this same chat.
 const inChat = (c, chat, r) => (chat.channel != null ? r.channel_id === chat.channel : chat.party != null ? r.party_id === chat.party
@@ -214,6 +246,28 @@ async function chatOfMessage(c, m, need) {
   const otherId = m.from_id === c.user.id ? m.to_id : m.from_id;
   const other = await c.db.prepare("SELECT * FROM users WHERE id = ?").bind(otherId).first();
   return other ? { other, others: [other.id] } : { error: fail("That message is gone.", 404) };
+}
+
+/**
+ * Q: server channels linked to `game` get one card for this host's new room:
+ * "::room::<game>::<code>::<host>". Pages show it live from the host's presence
+ * (same game and room code) and grey it out once the room is gone.
+ */
+async function postRoomCards(c, game, code) {
+  const { db, user, now } = c;
+  const channels = (await db.prepare("SELECT ch.id FROM channels ch JOIN server_members m ON m.server_id = ch.server_id AND m.user_id = ? WHERE ch.game = ? AND ch.kind = 'text' LIMIT 10")
+    .bind(user.id, game).all()).results;
+  if (!channels.length || !(await limit(c, `room:${user.id}`, 12, 3_600_000))) return;
+  const body = `::room::${game}::${code}::${user.name}`;
+  for (const { id } of channels) {
+    const chat = await channelChat(c, id, P.VIEW_CHANNEL | P.SEND_MESSAGES);
+    if (chat.error) continue;
+    // (the same room coming back, say after a reload, keeps its first card)
+    if (await db.prepare("SELECT 1 FROM messages WHERE channel_id = ? AND from_id = ? AND body = ? AND deleted = 0 AND created > ?").bind(id, user.id, body, now - 3_600_000).first()) continue;
+    const added = await db.prepare("INSERT INTO messages (from_id, to_id, channel_id, body, created) VALUES (?, 0, ?, ?, ?) RETURNING id").bind(user.id, id, body, now).first();
+    const message = messageOut({ id: added.id, from_id: user.id, from_name: user.name, from_avatar: user.avatar, created: now, body, deleted: 0, pinned: 0, reply_to: null }, user, new Map(), []);
+    pushChat(c, chat, { t: "msg", from: user.name, id: added.id, prev: 0, message: { ...message, mine: false } });
+  }
 }
 
 export const socialRoutes = {
@@ -261,6 +315,14 @@ export const socialRoutes = {
         + "ON CONFLICT (user_id, game) DO UPDATE SET total_ms = total_ms + (CASE WHEN ?3 - last BETWEEN 0 AND ?4 THEN ?3 - last ELSE 0 END), "
         + "launches = launches + (CASE WHEN ?3 - last BETWEEN 0 AND ?4 THEN 0 ELSE 1 END), last = ?3")
         .bind(user.id, game, now, SESSION_GAP_MS));
+      // The last thing they were doing in it, for "Resume where you left" (their own pages only).
+      if (activity && activity !== user.activity) writes.push(c.db.prepare("UPDATE play_stats SET activity = ? WHERE user_id = ? AND game = ?").bind(activity, user.id, game));
+    }
+    // Active users per 15 minutes (admin Usage graph): an account counts once in a slot,
+    // on its first heartbeat there. Test accounts don't count.
+    const SLOT = 900_000;
+    if (!leaving && !user.test_of && Math.floor((user.last_seen || 0) / SLOT) !== Math.floor(now / SLOT)) {
+      writes.push(c.db.prepare("INSERT INTO active_slots (slot, n) VALUES (?, 1) ON CONFLICT (slot) DO UPDATE SET n = n + 1").bind(Math.floor(now / SLOT)));
     }
     // A custom status that ran out is cleared here, on the next heartbeat.
     const ran = !!user.note && !liveNote(user, now);
@@ -268,6 +330,8 @@ export const socialRoutes = {
     writes.push(c.db.prepare("UPDATE users SET status = ?, world_code = ?, last_seen = ?, idle_since = ?, left_site = ?, playing_with = ?, game = ?, world_name = ?, play_session = ?, activity = ?, game_since = ? WHERE id = ?")
       .bind(status, code, now, idle, leaving ? 1 : 0, playing, game, world, session, activity, since, user.id));
     const write = c.db.batch(writes);
+    // Q: a new room in a game some channel is linked to gets one "is hosting" card there.
+    const newRoom = gameTab && !leaving && status !== "invisible" && code && game && code !== user.world_code;
     const mine = status !== user.status || ran;
     Object.assign(user, { status, world_code: code, last_seen: now, idle_since: idle, left_site: leaving ? 1 : 0, playing_with: playing, game, world_name: world, play_session: session, activity, game_since: since });
     if (ran) Object.assign(user, { note: null, note_until: null });
@@ -276,8 +340,11 @@ export const socialRoutes = {
     // Watchers are told only when something they'd see changed (not every heartbeat).
     const others = visible(presence(user, now)) !== before;
     const tell = others || mine ? tellPresence(c, user, { others, mine }) : null;
-    const [, , out] = await Promise.all([write, tell, leaving ? null : state(c)]);
-    return leaving ? json({ ok: true }) : json(out);
+    // (a light heartbeat, body.beat: the page has the live connection, so no state back)
+    const light = body.beat === true && !mine;
+    const [, , out] = await Promise.all([write, tell, leaving || light ? null : state(c)]);
+    if (newRoom) await postRoomCards(c, game, code).catch((e) => console.warn("room card", e?.message || e));
+    return leaving || light ? json({ ok: true, now }) : json(out);
   },
 
   async avatar(c, body) {
@@ -336,6 +403,7 @@ export const socialRoutes = {
       db.prepare("UPDATE users SET req_count = ?, req_window = ? WHERE id = ?").bind(fresh ? 1 : user.req_count + 1, fresh ? now : user.req_window, user.id),
     ]);
     push(c, [other.id], { t: "sync", request: user.name });
+    await addNotice(c, [other.id], "friend", `${user.name} sent you a friend request`, "#/social/friends");
     return reply(c);
   },
 
@@ -395,17 +463,23 @@ export const socialRoutes = {
 
   async messages(c, body) {
     const { db, user } = c;
-    const chat = await chatOf(c, body);
+    const chat = await chatOf(c, body, undefined, { read: true });
     if (chat.error) return chat.error;
-    const after = Number.isSafeInteger(body.after) ? body.after : 0;
+    const after =Number.isSafeInteger(body.after) ? body.after : 0;
     const since = Number.isSafeInteger(body.since) ? body.since : c.now;
     const before = Number.isSafeInteger(body.before) && body.before > 0 ? body.before : null;
     // The page asked for: new and changed messages since the last look
     // (after/since), or older ones (before). The page, its reactions, its
     // reply previews and the read marks all go in one batch: one round trip.
-    const [where, whereArgs] = chatWhere(c, chat);
-    const page = `FROM messages m JOIN users mu ON mu.id = m.from_id WHERE ${where} AND ${before ? "m.id < ?" : "(m.id > ? OR m.updated > ?)"} ORDER BY m.id DESC LIMIT 60`;
-    const pageArgs = [...whereArgs, ...(before ? [before] : [after, since])];
+    // The page's ids, each piece from its index: the newest 60 (past `after`, or before
+    // `before`), plus, for a fresh look, anything edited since `since` (messages_updated).
+    const parts = chatParts(c, chat);
+    const [newIds] = chatIds(parts, (w) => `SELECT id FROM (SELECT m.id FROM messages m WHERE ${w} AND m.id ${before ? "<" : ">"} ? ORDER BY m.id DESC LIMIT 60)`);
+    const [editIds] = before ? [""] : chatIds(parts, (w) => `SELECT m.id FROM messages m INDEXED BY messages_updated WHERE m.updated > ? AND ${w}`);
+    const ids = before ? newIds : `${newIds} UNION ALL ${editIds}`;
+    const page = `FROM messages m JOIN users mu ON mu.id = m.from_id WHERE m.id IN (${ids}) ORDER BY m.id DESC LIMIT 60`;
+    // (the values in the order the pieces use them: each new-piece's chat values then its id bound, then each edit-piece's)
+    const pageArgs = [...parts.flatMap(([, a]) => [...a, before || after]), ...(before ? [] : parts.flatMap(([, a]) => [since, ...a]))];
     const newest = `(SELECT MAX(id) FROM (SELECT m.id ${page}))`;
     const steps = [
       db.prepare(`SELECT m.*, mu.name AS from_name, mu.avatar AS from_avatar ${page}`).bind(...pageArgs),
@@ -446,20 +520,23 @@ export const socialRoutes = {
     const { db, user, now } = c;
     const raw = String(body.body || "");
     const chat = await chatOf(c, { with: body.to, party: body.party, channel: body.channel },
-      /^::(img|gif)::/.test(raw) ? P.VIEW_CHANNEL | P.SEND_MESSAGES | P.ATTACH_FILES : P.VIEW_CHANNEL | P.SEND_MESSAGES);
+      /^::(imgs?|gif)::/.test(raw) ? P.VIEW_CHANNEL | P.SEND_MESSAGES | P.ATTACH_FILES : P.VIEW_CHANNEL | P.SEND_MESSAGES);
     if (chat.error) return chat.error;
     // A leading U+200B is the edit mark: a new message can't start with one.
     const textBody = raw.trim().replace(/^​+/, "").slice(0, MAX_MESSAGE);
     if (!textBody) return fail("Empty message.");
     if (textBody.startsWith("::gif::") && !GIF_RE.test(textBody)) return fail("That GIF can't be sent.");
+    if (textBody.startsWith("::imgs::") && !IMGS_RE.test(textBody)) return fail("Those pictures can't be sent.");
+    if (textBody.startsWith("::room::")) return fail("Room cards are posted by the site.");
     if (chat.channel != null && /^::(invite|ask)::/.test(textBody)) return fail("World invites go in DMs and group chats.");
     const replyTo = int(body.reply) || null;
     // One batch: the chat's newest message so far (so the sender knows it
     // missed nothing in between), the insert, which the rate limit (15 in
     // 10 s) guards inside the same query, and the reply's preview.
-    const [where, whereArgs] = chatWhere(c, chat);
+    const [maxes, maxArgs] = chatIds(chatParts(c, chat), (w) => `SELECT MAX(m.id) AS id FROM messages m WHERE ${w}`);
     const steps = [
-      db.prepare(`SELECT MAX(m.id) AS id FROM messages m WHERE ${where}`).bind(...whereArgs),
+      db.prepare(`SELECT MAX(id) AS id FROM (${maxes})`).bind(...maxArgs),
+      // (the rate limit counts from messages_sender: only the last 10 s of this sender's)
       db.prepare("INSERT INTO messages (from_id, to_id, party_id, channel_id, reply_to, body, created) SELECT ?, ?, ?, ?, ?, ?, ? "
         + "WHERE (SELECT COUNT(*) FROM messages WHERE from_id = ? AND created > ?) < 15 RETURNING id")
         .bind(user.id, chat.other?.id ?? 0, chat.party ?? null, chat.channel ?? null, replyTo, textBody, now, user.id, now - 10_000),
@@ -472,6 +549,13 @@ export const socialRoutes = {
     if (!id) return fail("Slow down a little.", 429);
     let mentioned = [];
     if (chat.channel != null) mentioned = await recordMentions(c, chat, id, textBody);
+    // AI / AJ: invites, DMs and mentions go to the notification centre (and push when they're away).
+    const who = user.display_name || user.name;
+    if (mentioned.length) await addNotice(c, mentioned, "mention", `${who} mentioned you in #${chat.chan?.name || "a channel"}`, "#/social");
+    else if (chat.other) {
+      const invite = textBody.startsWith("::invite::");
+      await addNotice(c, [chat.other.id], invite ? "invite" : "dm", invite ? `${who} invited you to play` : `New message from ${who}`, `#/social/dm/${encodeURIComponent(user.name)}`);
+    }
     // The new message as `messages` would list it, so the sender shows it without asking again,
     // and the others' tabs show it straight from the live event (`prev` lets them spot a gap).
     const replyBy = new Map((replied?.results || []).filter((r) => inChat(c, chat, r)).map((r) => [r.id, replyPreview(r)]));
@@ -598,6 +682,9 @@ export const socialRoutes = {
       together: together.results, since: since.results[0]?.created || null, joined: other.created,
       // (the Horizon Server's Sequel: "owner" and/or "smith", shown as tags by the name)
       sequel: sequelTags(tags.results[0]?.v, other.name),
+      test: !!other.test_of,
+      // (their chosen cover art and pinned game, from their prefs: auth.js PREF_SHAPE)
+      showcase: showcaseOf(other),
       ...profileFrom(stats),
     });
   },

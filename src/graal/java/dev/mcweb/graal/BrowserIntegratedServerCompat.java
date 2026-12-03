@@ -59,8 +59,33 @@ public final class BrowserIntegratedServerCompat {
         return current != null && System.nanoTime() < current.nextTickTimeNanos;
     }
     private static final long TICK_INTERVAL_NANOS = 50_000_000L;
+    /**
+     * Queued generation/lighting (BrowserWorldgenExecutor) runs in the time a
+     * tick leaves before the next one, stopping this far short of it. One
+     * generation step can still overrun by its own length.
+     */
+    private static final long WORLDGEN_TICK_MARGIN_NANOS = 3_000_000L;
+    /**
+     * Minimum generation time per pump while generation is queued. Without it a
+     * device too slow to finish ticks on time would never generate: every tick
+     * would be a catch-up tick with no time left. With it the world slows down
+     * gracefully instead of the old ~3 ticks/s.
+     */
+    private static final long WORLDGEN_FLOOR_NANOS = 15_000_000L;
+    /**
+     * The floor on weak devices (2-4 cores or 4 GB). There the player mostly
+     * waits on generation, so it gets more of each overrunning pump; the world
+     * then runs a little under 20 ticks a second while terrain generates.
+     */
+    private static final long LOW_END_WORLDGEN_FLOOR_NANOS = 25_000_000L;
+    /** 0 not decided yet, 1 weak device, 2 otherwise. */
+    private static int lowEndWorker;
+    /** Steps run between main-thread drains, so completions and new steps keep flowing. */
+    private static final int WORLDGEN_STEPS_PER_DRAIN = 4;
+    private static long worldgenNanos;
+    private static long worldgenPumpNanos;
     /** Frame budget for server work while the client is still loading. */
-    private static final long LOADING_BUDGET_NANOS = 25_000_000L;
+    private static final long LOADING_BUDGET_NANOS = 40_000_000L;
     /**
      * Slice granted to each drain inside {@code initServer()}.
      *
@@ -150,6 +175,25 @@ public final class BrowserIntegratedServerCompat {
     private static boolean viewCompletionDebtReset;
     private static int viewTracked;
     private static int viewDelivered;
+    /**
+     * Generate-ahead (see {@link #generateAhead}): chunks given a ticket in the
+     * current level this session, and the ones not FULL yet with the tick each
+     * was ticketed on.
+     */
+    private static final java.util.Set<Long> aheadDone = new java.util.HashSet<>();
+    private static final java.util.Map<Long, Integer> aheadOutstanding = new java.util.HashMap<>();
+    private static net.minecraft.server.level.ServerLevel aheadLevel;
+    private static int aheadTickets;
+    /** 0 not decided yet, 1 on, 2 off ({@code ?mcweb_gen_ahead=0}). */
+    private static int aheadMode;
+    /** Rings beyond the view distance generated ahead. */
+    private static final int AHEAD_RINGS = 2;
+    /** Generate-ahead chunks in flight at once, so real requests never queue behind many. */
+    private static final int AHEAD_MAX_OUTSTANDING = 2;
+    /** Ticks after which an in-flight chunk stops counting against the limit. */
+    private static final int AHEAD_MAX_AGE_TICKS = 200;
+    /** Chunks behind the player (facing dot product below this) are left alone. */
+    private static final double AHEAD_MIN_DOT = -0.3;
     /** Per-heartbeat window: how the frame's task budget is actually spent. */
     private static int drains;
     private static int drainsBudgetExpired;
@@ -294,8 +338,87 @@ public final class BrowserIntegratedServerCompat {
             net.minecraft.server.level.ServerLevel level,
             net.minecraft.world.level.ChunkPos chunk
     ) {
+        // Build 19: this used to return 0,80,0 for every world, ignoring the
+        // land-biased chunk vanilla's climate sampler had just picked, so
+        // worlds kept starting in the ocean. Search outward from that chunk on
+        // a 16-block grid using only the biome source (no chunk generation):
+        // skip ocean, river and beach biomes, then require a surface above sea
+        // level whose top block is not a fluid. ?mcweb_safe_spawn=0 restores
+        // the old fixed point.
+        try {
+            if (!safeSpawnDisabled()) {
+                net.minecraft.core.BlockPos found = findSafeSpawn(level, chunk);
+                if (found != null) {
+                    spawnPlacement = "safe " + found;
+                    dev.mcweb.graal.webgpu.BrowserGpu.reportProgress("spawn:safe " + found);
+                    return found;
+                }
+                dev.mcweb.graal.webgpu.BrowserGpu.reportProgress("spawn:safe-none-found");
+            }
+        } catch (Throwable searchFailure) {
+            dev.mcweb.graal.webgpu.BrowserGpu.reportProgress(
+                    "spawn:safe-failed " + searchFailure.getClass().getName());
+        }
         return net.minecraft.core.BlockPos.ZERO.above(80);
     }
+
+    private static final int SAFE_SPAWN_RINGS = 40;
+
+    private static net.minecraft.core.BlockPos findSafeSpawn(
+            net.minecraft.server.level.ServerLevel level,
+            net.minecraft.world.level.ChunkPos chunk
+    ) {
+        net.minecraft.server.level.ServerChunkCache chunks = level.getChunkSource();
+        net.minecraft.world.level.chunk.ChunkGenerator generator = chunks.getGenerator();
+        net.minecraft.world.level.levelgen.RandomState random = chunks.randomState();
+        net.minecraft.world.level.biome.BiomeSource biomes = generator.getBiomeSource();
+        net.minecraft.world.level.biome.Climate.Sampler sampler = random.sampler();
+        int seaLevel = generator.getSeaLevel();
+        int quartY = net.minecraft.core.QuartPos.fromBlock(Math.max(seaLevel, level.getMinY()) + 1);
+        int centerX = chunk.getMiddleBlockX();
+        int centerZ = chunk.getMiddleBlockZ();
+        int columnsTried = 0;
+        for (int ring = 0; ring <= SAFE_SPAWN_RINGS; ring++) {
+            for (int dz = -ring; dz <= ring; dz++) {
+                for (int dx = -ring; dx <= ring; dx++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) {
+                        continue;
+                    }
+                    int x = centerX + dx * 16;
+                    int z = centerZ + dz * 16;
+                    net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome> biome = biomes.getNoiseBiome(
+                            net.minecraft.core.QuartPos.fromBlock(x), quartY,
+                            net.minecraft.core.QuartPos.fromBlock(z), sampler);
+                    if (biome.is(net.minecraft.tags.BiomeTags.IS_OCEAN)
+                            || biome.is(net.minecraft.tags.BiomeTags.IS_DEEP_OCEAN)
+                            || biome.is(net.minecraft.tags.BiomeTags.IS_RIVER)
+                            || biome.is(net.minecraft.tags.BiomeTags.IS_BEACH)) {
+                        continue;
+                    }
+                    if (++columnsTried > 64) {
+                        return null;
+                    }
+                    int y = generator.getFirstFreeHeight(x, z,
+                            net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, level, random);
+                    if (y <= seaLevel || y <= level.getMinY()) {
+                        continue;
+                    }
+                    net.minecraft.world.level.NoiseColumn column = generator.getBaseColumn(x, z, level, random);
+                    net.minecraft.world.level.block.state.BlockState top = column.getBlock(y - 1);
+                    if (!top.getFluidState().isEmpty() || top.isAir()) {
+                        continue;
+                    }
+                    return new net.minecraft.core.BlockPos(x, y, z);
+                }
+            }
+        }
+        return null;
+    }
+
+    @JS.Coerce
+    @JS(value = "return new URLSearchParams(globalThis.location?.search || '').get('mcweb_safe_spawn') === '0';",
+            args = {})
+    private static native boolean safeSpawnDisabled();
 
     /**
      * Browser-only replacement for the serial respawn-radius search performed
@@ -502,6 +625,7 @@ public final class BrowserIntegratedServerCompat {
             }
 
             long now = System.nanoTime();
+            worldgenPumpNanos = 0L;
             if (lastPumpNanos != 0L) {
                 // Frame period as the server sees it. One pump runs per
                 // animation frame, so this is the real interval between server
@@ -569,6 +693,13 @@ public final class BrowserIntegratedServerCompat {
                     ticks++;
                 }
                 maxCatchupBurst = Math.max(maxCatchupBurst, ticks - 1);
+                long floor = worldgenFloorNanos();
+                if (BrowserWorldgenExecutor.pending() > 0 && worldgenPumpNanos < floor) {
+                    serverPhase = "worldgen-floor";
+                    drainWorldgen(current, System.nanoTime() + floor - worldgenPumpNanos);
+                }
+                runTaskFloor(current);
+                fillUntilNextTick(current);
             }
         } catch (Throwable failure) {
             server = null;
@@ -615,6 +746,7 @@ public final class BrowserIntegratedServerCompat {
 
     private static void resetBudgetWindow() {
         drains = 0;
+        worldgenNanos = 0L;
         drainsBudgetExpired = 0;
         drainNanos = 0L;
         postTickBudgetExpired = 0;
@@ -710,6 +842,197 @@ public final class BrowserIntegratedServerCompat {
     /** Tasks polled per bounded {@code waitUntilNextTick} drain (see above). */
     private static final int MAX_WAIT_TICK_POLLS = 512;
 
+    /**
+     * Runs queued generation/lighting until the deadline, interleaved with the
+     * server's own task drain: finished steps complete futures on the main
+     * executor, and ServerChunkCache.pollTask() schedules the next steps.
+     */
+    private static void drainWorldgen(IntegratedServer current, long deadline) {
+        long start = System.nanoTime();
+        while (System.nanoTime() < deadline) {
+            int ran = 0;
+            long sliceEnd = Math.min(deadline, System.nanoTime() + 4_000_000L);
+            while (ran < WORLDGEN_STEPS_PER_DRAIN && System.nanoTime() < sliceEnd
+                    && BrowserWorldgenExecutor.runOne()) {
+                ran++;
+            }
+            grantTaskDeadline(current, deadline);
+            current.runAllTasks();
+            if (ran == 0 && BrowserWorldgenExecutor.pending() == 0) {
+                break;
+            }
+        }
+        long spent = System.nanoTime() - start;
+        worldgenNanos += spent;
+        worldgenPumpNanos += spent;
+        statsWorldgenNanos += spent;
+    }
+
+    /*
+     * Build 19: when the server falls behind 20 TPS (the Chromebook sat at
+     * 5-10 while walking), every tick is overdue, so its post-tick drain gets
+     * no time (haveTime() is false), the between-tick drain never runs (the
+     * next tick is always already due), and the worldgen-floor drain only runs
+     * while generation is queued. Chunk tasks that are not generation, i.e.
+     * promoting finished chunks to FULL/ticking, releasing the throttled
+     * generation slots and queuing the sends, then had no time at all: the
+     * view sat at 39/49 with 92 chunk tasks queued and nothing generating.
+     * This gives those tasks a small fresh slice after every scheduled tick
+     * (and its catch-ups), however far behind the server is. runAllTasks
+     * returns at once when there is nothing to do.
+     * ?mcweb_task_floor=MS sets the slice (default 8, 6 off weak devices),
+     * 0 turns it off.
+     */
+    private static long taskFloorNanos = -2L;
+
+    /*
+     * Build 21: a tick that finishes early used to leave the Worker idle until
+     * the next 50 ms pump whenever its worldgen floor was already met (18% of
+     * the chunk-load profile was idle with generation queued). While
+     * generation is queued, the rest of the period now runs worldgen too, up to
+     * a margin before the next tick is due; then the finished chunks are
+     * promoted, their sends queued and the transport flushed, as the task
+     * floor does. Ticks keep their schedule, so TPS is unchanged.
+     * ?mcweb_gen_fill=MS sets the margin (default 1 since build 22, was 3);
+     * 0 turns it off.
+     */
+    private static long genFillMarginNanos = -2L;
+
+    private static void fillUntilNextTick(IntegratedServer current) {
+        if (genFillMarginNanos == -2L) {
+            long override = queryMillisNanos("mcweb_gen_fill");
+            genFillMarginNanos = override >= 0L ? override : 1_000_000L;
+        }
+        if (genFillMarginNanos <= 0L || BrowserWorldgenExecutor.pending() == 0) {
+            return;
+        }
+        long end = nextTickNanos - genFillMarginNanos;
+        if (System.nanoTime() >= end - 1_000_000L) {
+            return;
+        }
+        serverPhase = "worldgen-fill";
+        drainWorldgen(current, end);
+        if (reconcileChunks && !loadingWorld()) {
+            serverPhase = "worldgen-fill-reconcile";
+            reconcileChunkSends(current);
+        }
+        BrowserWorkerTransport.flush();
+        grantTaskDeadline(current, nextTickNanos);
+        serverPhase = "idle";
+    }
+
+    private static void runTaskFloor(IntegratedServer current) {
+        if (taskFloorNanos == -2L) {
+            long override = queryMillisNanos("mcweb_task_floor");
+            if (override >= 0L) {
+                taskFloorNanos = override;
+            } else {
+                worldgenFloorNanos(); // resolves lowEndWorker
+                taskFloorNanos = lowEndWorker == 1 ? 8_000_000L : 6_000_000L;
+            }
+        }
+        if (taskFloorNanos <= 0L) {
+            return;
+        }
+        serverPhase = "task-floor";
+        long start = System.nanoTime();
+        grantTaskDeadline(current, start + taskFloorNanos);
+        current.runAllTasks();
+        // Ready chunks were just promoted; queue their sends now rather than
+        // one (slow) tick later.
+        if (reconcileChunks && !loadingWorld()) {
+            serverPhase = "task-floor-reconcile";
+            reconcileChunkSends(current);
+        }
+        BrowserWorkerTransport.flush();
+        // Restore the schedule's deadline for anything that reads it next.
+        grantTaskDeadline(current, nextTickNanos);
+        serverPhase = "idle";
+    }
+
+    /*
+     * Build 19: natural mob spawning was ~10% of server time in the PC
+     * profile. On weak devices it runs every second tick instead of every
+     * tick (ServerChunkCache.tickSpawningChunk calls this instead of
+     * NaturalSpawner.spawnForChunk). Mob caps, spawn rules and the passive
+     * 400-tick cadence are untouched; hostile mobs just fill their cap over
+     * twice as many ticks. Build 22: the user asked for no spawn throttling,
+     * so the default is every tick on all devices; ?mcweb_spawn_every=N still
+     * opts in.
+     */
+    private static int spawnEvery;
+
+    /*
+     * Build 19: ChunkMap re-saves each loaded, modified chunk at most every
+     * 10 s (saveChunkIfNeeded's cooldown). Leaves, grass and fluids keep the
+     * ticking chunks dirty, so on the Chromebook a steady stream of full
+     * chunk serialisations ran in the background. Weak devices use 30 s.
+     * Unload saves, autosave flushes and save-and-quit still write every
+     * unsaved chunk. ?mcweb_save_cooldown=SECONDS overrides (1-600).
+     */
+    private static long eagerSaveCooldown = -1L;
+
+    public static long eagerSaveCooldownMillis() {
+        if (eagerSaveCooldown < 0L) {
+            double requested = queryNumber("mcweb_save_cooldown");
+            if (requested >= 1.0 && requested <= 600.0) {
+                eagerSaveCooldown = (long) (requested * 1000.0);
+            } else {
+                worldgenFloorNanos(); // resolves lowEndWorker
+                eagerSaveCooldown = lowEndWorker == 1 ? 30_000L : 10_000L;
+            }
+        }
+        return eagerSaveCooldown;
+    }
+
+    private static boolean skipSpawnTick(net.minecraft.server.level.ServerLevel level) {
+        if (spawnEvery == 0) {
+            double requested = queryNumber("mcweb_spawn_every");
+            if (requested >= 1.0 && requested <= 20.0) {
+                spawnEvery = (int) requested;
+            } else {
+                // Build 22: off by default at the user's request (was 2 on weak devices).
+                spawnEvery = 1;
+            }
+        }
+        return spawnEvery > 1 && level.getGameTime() % spawnEvery != 0L;
+    }
+
+    /*
+     * On the ticks spawnForChunkThrottled skips, the mob-cap census that
+     * ServerChunkCache.tickChunks builds first (every entity, plus each mob's
+     * distance to every player) would be thrown away, so the last tick's state
+     * is reused instead. tickChunks calls this in place of
+     * NaturalSpawner.createState, with the chunk cache pushed last.
+     */
+    public static net.minecraft.world.level.NaturalSpawner.SpawnState createSpawnStateThrottled(
+            int spawnableChunks,
+            Iterable<net.minecraft.world.entity.Entity> entities,
+            net.minecraft.world.level.NaturalSpawner.ChunkGetter chunkGetter,
+            net.minecraft.world.level.LocalMobCapCalculator mobCaps,
+            net.minecraft.server.level.ServerChunkCache cache
+    ) {
+        if (skipSpawnTick((net.minecraft.server.level.ServerLevel) cache.getLevel())) {
+            net.minecraft.world.level.NaturalSpawner.SpawnState last = cache.getLastSpawnState();
+            if (last != null) {
+                return last;
+            }
+        }
+        return net.minecraft.world.level.NaturalSpawner.createState(spawnableChunks, entities, chunkGetter, mobCaps);
+    }
+
+    public static void spawnForChunkThrottled(
+            net.minecraft.server.level.ServerLevel level,
+            net.minecraft.world.level.chunk.LevelChunk chunk,
+            net.minecraft.world.level.NaturalSpawner.SpawnState state,
+            java.util.List<net.minecraft.world.entity.MobCategory> categories
+    ) {
+        if (skipSpawnTick(level)) {
+            return;
+        }
+        net.minecraft.world.level.NaturalSpawner.spawnForChunk(level, chunk, state, categories);
+    }
+
     private static void drainBetweenTicks(IntegratedServer current, long now) {
         // Network delivery is threaded on desktop, so packets can make progress
         // between server ticks. The browser transport is cooperative; drain it
@@ -742,6 +1065,10 @@ public final class BrowserIntegratedServerCompat {
         serverPhase = "between-tick-tasks";
         long drainStart = System.nanoTime();
         current.runAllTasks();
+        if (BrowserWorldgenExecutor.pending() > 0) {
+            serverPhase = "between-tick-worldgen";
+            drainWorldgen(current, now + budget);
+        }
         long drainEnd = System.nanoTime();
         serverPhase = "idle";
         idleDrains++;
@@ -794,6 +1121,8 @@ public final class BrowserIntegratedServerCompat {
         serverPhase = "tickServer";
         current.tickServer(HAS_TIME);
         long tickEnd = System.nanoTime();
+        statsTickNanos += tickEnd - inboundEnd;
+        statsTicks++;
         // A survival break completes during tickServer. Preserve packet order
         // but cross the realm boundary before post-tick chunk work. postMessage
         // is non-blocking, so the server continues immediately after publishing.
@@ -839,6 +1168,13 @@ public final class BrowserIntegratedServerCompat {
         if (postTickAttempted) {
             current.runAllTasks();
         }
+        long worldgenDeadline = loadingTick
+                ? postTickDeadline
+                : tickDeadlineNanos - worldgenMarginNanos();
+        if (BrowserWorldgenExecutor.pending() > 0 && System.nanoTime() < worldgenDeadline) {
+            serverPhase = "post-tick-worldgen";
+            drainWorldgen(current, worldgenDeadline);
+        }
         long postTickEnd = System.nanoTime();
         // Attribution for slow ticks: which phase ate the pump call.
         // Rate-limited so the stage ring is not flooded during sustained
@@ -866,9 +1202,21 @@ public final class BrowserIntegratedServerCompat {
         if (reconcileChunks && !loadingWorld()) {
             serverPhase = "chunk-reconcile";
             reconcileChunkSends(current);
+            if (!viewIncomplete) {
+                serverPhase = "generate-ahead";
+                generateAhead(current);
+            }
         }
         // Heartbeat: distinguishes "the server stopped ticking" from "the
         // server is ticking but the handshake is stuck".
+        if (!loadingTick) {
+            serverPhase = "stats";
+            try {
+                publishStats(current);
+            } catch (Throwable statsFailure) {
+                // Measurement must never take the server down.
+            }
+        }
         if (++tickCount % 100 == 0) {
             serverPhase = "heartbeat";
             net.minecraft.server.level.ServerLevel level = primaryPlayerLevel(current);
@@ -890,12 +1238,209 @@ public final class BrowserIntegratedServerCompat {
                             + " loadingTicks=" + loadingTicks
                             + " idleDrains=" + idleDrains
                             + " " + describeBudgetWindow()
+                            + " " + BrowserWorldgenExecutor.stats()
+                            + " worldgenMs=" + worldgenNanos / 1_000_000L
+                            + " ahead=" + aheadTickets + "/" + aheadOutstanding.size()
                             + chunkSendState
                             + " spawn=" + spawnPlacement
             );
             resetBudgetWindow();
         }
         serverPhase = "idle";
+    }
+
+    // ---- server stats line (build 18; the page's loading FPS cap reads filling=) ----
+
+    private static long statsWindowStartNanos;
+    private static int statsTicks;
+    private static long statsTickNanos;
+    private static long statsWorldgenNanos;
+    private static long fillStartNanos;
+    private static long lastFillMillis = -1L;
+
+    /** One "stats:" line a second for the page (key=value, spaces between); its filling= drives the loading FPS cap. */
+    private static void publishStats(IntegratedServer current) {
+        long now = System.nanoTime();
+        if (statsWindowStartNanos == 0L) {
+            statsWindowStartNanos = now;
+            return;
+        }
+        long window = now - statsWindowStartNanos;
+        if (window < 1_000_000_000L) {
+            return;
+        }
+        double seconds = window / 1e9;
+        net.minecraft.server.level.ServerChunkCache chunks = primaryPlayerLevel(current).getChunkSource();
+        long fillMs = fillStartNanos != 0L ? (now - fillStartNanos) / 1_000_000L : -1L;
+        BrowserGpu.reportProgress("stats:tps=" + String.format("%.1f", statsTicks / seconds)
+                + " tickMs=" + (statsTicks == 0 ? 0 : statsTickNanos / statsTicks / 1_000_000L)
+                + " genPct=" + Math.round(100.0 * statsWorldgenNanos / window)
+                + " genQueue=" + BrowserWorldgenExecutor.pending()
+                + " chunkTasks=" + chunks.getPendingTasksCount()
+                + " view=" + viewDelivered + "/" + viewTracked
+                + " filling=" + (fillMs >= 0L ? String.format("%.1f", fillMs / 1000.0) : "-")
+                + " lastFill=" + (lastFillMillis >= 0L ? String.format("%.1f", lastFillMillis / 1000.0) : "-")
+                + " floor=" + worldgenFloorNanos() / 1_000_000L);
+        statsWindowStartNanos = now;
+        statsTicks = 0;
+        statsTickNanos = 0L;
+        statsWorldgenNanos = 0L;
+    }
+
+    private static long worldgenFloorNanos() {
+        if (lowEndWorker == 0) {
+            lowEndWorker = isLowEndWorker() ? 1 : 2;
+        }
+        if (genFloorOverrideNanos == -2L) {
+            genFloorOverrideNanos = queryMillisNanos("mcweb_gen_floor");
+        }
+        if (genFloorOverrideNanos >= 0L) {
+            return genFloorOverrideNanos;
+        }
+        return lowEndWorker == 1 ? LOW_END_WORLDGEN_FLOOR_NANOS : WORLDGEN_FLOOR_NANOS;
+    }
+
+    /*
+     * Build 18: the scheduling numbers can be tried on the device without a
+     * rebuild. ?mcweb_gen_floor=MS is the minimum generation time per pump
+     * while generation is queued (default 15, 25 on weak devices);
+     * ?mcweb_gen_margin=MS is how far short of the next tick generation stops
+     * (default 3). Build 17's 40 ms catch-up floor made chunks show up later on
+     * the Chromebook (fewer server ticks, and chunks are sent from ticks), so it
+     * was reverted.
+     */
+    private static long genFloorOverrideNanos = -2L;
+    private static long genMarginNanos = -2L;
+
+    private static long worldgenMarginNanos() {
+        if (genMarginNanos == -2L) {
+            long override = queryMillisNanos("mcweb_gen_margin");
+            genMarginNanos = override >= 0L ? override : WORLDGEN_TICK_MARGIN_NANOS;
+        }
+        return genMarginNanos;
+    }
+
+    /** ?name=MS as nanoseconds (0-200 ms), or -1 when absent or invalid. */
+    private static long queryMillisNanos(String name) {
+        double ms = queryNumber(name);
+        if (!(ms >= 0.0) || ms > 200.0) {
+            return -1L;
+        }
+        return (long) (ms * 1_000_000.0);
+    }
+
+    @JS.Coerce
+    @JS(value = "const v = new URLSearchParams(globalThis.location?.search || '').get(name);"
+            + " return v === null || v === '' ? -1 : Number(v);", args = {"name"})
+    private static native double queryNumber(String name);
+
+    /** The page's weak-device test (BrowserMinecraftMain), as the Worker can see it. */
+    @JS.Coerce
+    @JS(value = "const f = new URLSearchParams(globalThis.location?.search || '').get('mcweb_lowend');"
+            + "if (f === '1') return true; if (f === '0') return false;"
+            + "const n = globalThis.navigator || {};"
+            + "return (Number(n.hardwareConcurrency) || 8) <= 4 || (Number(n.deviceMemory) || 8) <= 4;", args = {})
+    private static native boolean isLowEndWorker();
+
+    @JS.Coerce
+    @JS(value = "return new URLSearchParams(globalThis.location?.search || '')"
+            + ".get('mcweb_gen_ahead') === '0';", args = {})
+    private static native boolean generateAheadDisabled();
+
+    /**
+     * Generates the next rings of terrain while the server has nothing else to
+     * do, so walking forward meets chunks that only need loading from the save
+     * (a few milliseconds) instead of generating (a large fraction of a second
+     * each on a Chromebook).
+     *
+     * <p>Runs only once the player's whole view has been delivered and no
+     * generation, lighting or chunk task is queued, and keeps at most
+     * {@link #AHEAD_MAX_OUTSTANDING} chunks in flight, so chunks the player
+     * actually needs never wait behind more than that. Candidates are the
+     * chunks up to {@link #AHEAD_RINGS} beyond the view that are not FULL yet,
+     * nearest first and the side the player faces before the sides; behind the
+     * player is skipped. Each gets vanilla's {@code PLAYER_SPAWN} ticket at FULL
+     * (radius 0): it is not persisted and expires by itself a second after the
+     * chunk loads, after which vanilla unloads and saves the chunk as usual.
+     * Each chunk is ticketed at most once per level and session.
+     * {@code ?mcweb_gen_ahead=0} turns it off.</p>
+     */
+    private static void generateAhead(IntegratedServer current) {
+        if (aheadMode == 0) {
+            aheadMode = generateAheadDisabled() ? 2 : 1;
+        }
+        if (aheadMode != 1 || current.getPlayerList() == null || current.getPlayerList().getPlayers().isEmpty()) {
+            return;
+        }
+        net.minecraft.server.level.ServerPlayer player = current.getPlayerList().getPlayers().get(0);
+        net.minecraft.server.level.ServerLevel level = player.level();
+        if (level != aheadLevel) {
+            aheadLevel = level;
+            aheadDone.clear();
+            aheadOutstanding.clear();
+        }
+        net.minecraft.server.level.ServerChunkCache chunks = level.getChunkSource();
+        aheadOutstanding.entrySet().removeIf(entry -> tickCount - entry.getValue() > AHEAD_MAX_AGE_TICKS
+                || chunks.getChunkNow(
+                        net.minecraft.world.level.ChunkPos.getX(entry.getKey()),
+                        net.minecraft.world.level.ChunkPos.getZ(entry.getKey())) != null);
+        if (aheadOutstanding.size() >= AHEAD_MAX_OUTSTANDING
+                || BrowserWorldgenExecutor.pending() > 0
+                || chunks.getPendingTasksCount() > 0) {
+            return;
+        }
+        if (!(player.getChunkTrackingView() instanceof net.minecraft.server.level.ChunkTrackingView.Positioned view)) {
+            return;
+        }
+        int centerX = view.center().x();
+        int centerZ = view.center().z();
+        int radius = view.viewDistance() + AHEAD_RINGS;
+        double yaw = Math.toRadians(player.getYRot());
+        double facingX = -Math.sin(yaw);
+        double facingZ = Math.cos(yaw);
+        int bestX = 0;
+        int bestZ = 0;
+        double bestScore = Double.MAX_VALUE;
+        for (int dz = -radius; dz <= radius; dz++) {
+            for (int dx = -radius; dx <= radius; dx++) {
+                int x = centerX + dx;
+                int z = centerZ + dz;
+                if (view.contains(x, z)
+                        || !net.minecraft.server.level.ChunkTrackingView.isWithinDistance(
+                                centerX, centerZ, radius, x, z, true)) {
+                    continue;
+                }
+                double length = Math.sqrt(dx * dx + dz * dz);
+                double dot = (dx * facingX + dz * facingZ) / length;
+                if (dot < AHEAD_MIN_DOT) {
+                    continue;
+                }
+                double score = Math.max(Math.abs(dx), Math.abs(dz)) - dot * 1.5;
+                if (score >= bestScore) {
+                    continue;
+                }
+                long packed = net.minecraft.world.level.ChunkPos.pack(x, z);
+                if (aheadDone.contains(packed)) {
+                    continue;
+                }
+                if (chunks.getChunkNow(x, z) != null) {
+                    aheadDone.add(packed);
+                    continue;
+                }
+                bestScore = score;
+                bestX = x;
+                bestZ = z;
+            }
+        }
+        if (bestScore == Double.MAX_VALUE) {
+            return;
+        }
+        long packed = net.minecraft.world.level.ChunkPos.pack(bestX, bestZ);
+        chunks.addTicketWithRadius(net.minecraft.server.level.TicketType.PLAYER_SPAWN,
+                new net.minecraft.world.level.ChunkPos(bestX, bestZ), 0);
+        aheadDone.add(packed);
+        aheadOutstanding.put(packed, tickCount);
+        aheadTickets++;
     }
 
     /** Actual completed Minecraft ticks, not host pump callbacks. */
@@ -1052,7 +1597,15 @@ public final class BrowserIntegratedServerCompat {
             admittedChunks += admitted[0];
             viewTracked = seen[0];
             viewDelivered = playerKnown.size();
+            boolean wasIncomplete = viewIncomplete;
             viewIncomplete = viewDelivered < viewTracked;
+            long fillNow = System.nanoTime();
+            if (!wasIncomplete && viewIncomplete) {
+                fillStartNanos = fillNow;
+            } else if (wasIncomplete && !viewIncomplete && fillStartNanos != 0L) {
+                lastFillMillis = (fillNow - fillStartNanos) / 1_000_000L;
+                fillStartNanos = 0L;
+            }
         }
         queuedChunks.keySet().removeIf(uuid -> !activePlayers.contains(uuid));
         queuedChunkDimensions.keySet().removeIf(uuid -> !activePlayers.contains(uuid));

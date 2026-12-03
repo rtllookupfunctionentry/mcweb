@@ -179,6 +179,12 @@ public class Connection {
     }
 
     private static void noteGameplayEvent(Packet<?> packet, String direction) {
+        // Every marker below is "evt:", which reportProgress drops unless
+        // ?mcweb_log_all is set: skip the class-name and string work for
+        // every packet in both realms (build 24).
+        if (!dev.mcweb.graal.webgpu.BrowserGpu.chattyStagesWanted()) {
+            return;
+        }
         if (packet instanceof net.minecraft.network.protocol.BundlePacket<?> bundle) {
             // 26.2 wraps entity pairing — including item-entity spawns — in
             // ClientboundBundlePacket. Without unwrapping, the wire-level
@@ -309,6 +315,13 @@ public class Connection {
 
     private volatile Connection peer;
     private boolean workerTransport;
+    /**
+     * Non-zero for a friend's connection on a hosted world: frames leave the
+     * server Worker tagged with this id, and the hosting page forwards them
+     * over that friend's WebRTC data channel (web/dev/lan-peer.js).
+     */
+    private int peerId;
+    private static final java.util.Map<Integer, Connection> PEER_ENDPOINTS = new java.util.HashMap<>();
     private volatile boolean open;
     private volatile boolean readOnly;
     private volatile SocketAddress address;
@@ -462,6 +475,40 @@ public class Connection {
         serverSide.open = true;
         workerServerEndpoint = serverSide;
         serverSide.onConnected();
+    }
+
+    /**
+     * Opens the server half for a friend who joined through the hosting page.
+     * Unlike the host's own connection this is a network connection to
+     * vanilla: it gets the normal handshake, login and registry sync.
+     */
+    public static void openPeerServer(final int id, final net.minecraft.server.MinecraftServer server) {
+        closePeerServer(id, "Replaced");
+        Connection serverSide = new Connection(PacketFlow.SERVERBOUND);
+        serverSide.setListenerForServerboundHandshake(
+                new net.minecraft.server.network.ServerHandshakePacketListenerImpl(server, serverSide));
+        serverSide.peerId = id;
+        serverSide.inboundProtocol = HandshakeProtocols.SERVERBOUND;
+        serverSide.address = new java.net.InetSocketAddress("friend-" + id + ".mcweb", 25565);
+        serverSide.open = true;
+        PEER_ENDPOINTS.put(id, serverSide);
+        server.getConnection().getConnections().add(serverSide);
+        serverSide.onConnected();
+    }
+
+    public static void receivePeerFrame(final int id, final byte[] frame) {
+        Connection endpoint = PEER_ENDPOINTS.get(id);
+        if (endpoint != null && endpoint.open) {
+            endpoint.inbound.add(frame);
+        }
+    }
+
+    /** The friend's channel closed; the listener tick reaps the connection. */
+    public static void closePeerServer(final int id, final String reason) {
+        Connection endpoint = PEER_ENDPOINTS.remove(id);
+        if (endpoint != null) {
+            endpoint.disconnect(Component.literal(reason));
+        }
     }
 
     private static void receiveWorkerClientFrame(final byte[] frame) {
@@ -729,7 +776,7 @@ public class Connection {
         this.sentPackets++;
         Connection target = this.peer;
         boolean delivered = this.open
-                && (this.workerTransport || this.remoteTransport
+                && (this.workerTransport || this.remoteTransport || this.peerId != 0
                         || (target != null && target.open));
         if (delivered) {
             this.transfer(target, packet);
@@ -784,7 +831,7 @@ public class Connection {
     private void transfer(final Connection target, final Packet<?> packet) {
         ProtocolInfo<?> outbound = this.outboundProtocol;
         if (outbound == null) {
-            if (!this.workerTransport && !this.remoteTransport) {
+            if (!this.workerTransport && !this.remoteTransport && this.peerId == 0) {
                 target.inbound.add(packet);
                 return;
             }
@@ -843,6 +890,10 @@ public class Connection {
     }
 
     private void deliverFrame(final Connection target, final byte[] frame) {
+        if (this.peerId != 0) {
+            dev.mcweb.graal.BrowserWorkerTransport.sendPeer(this.peerId, frame);
+            return;
+        }
         if (this.remoteTransport) {
             dev.mcweb.graal.BrowserRemoteTransport.send(frame);
             return;
@@ -989,6 +1040,10 @@ public class Connection {
         if (this.isConnected()) {
             this.open = false;
             this.disconnectionDetails = details;
+            if (this.peerId != 0) {
+                PEER_ENDPOINTS.remove(this.peerId, this);
+                dev.mcweb.graal.BrowserWorkerTransport.closePeer(this.peerId);
+            }
             Connection other = this.peer;
             if (other != null) {
                 other.onPeerClosed();
@@ -1035,18 +1090,18 @@ public class Connection {
         // Claiming that over a real connection skipped the local tag load, and
         // the configuration-phase registry parse then died on
         // "Missing tag: minecraft:infiniburn_overworld in minecraft:block".
-        return !this.remoteTransport;
+        return !this.remoteTransport && this.peerId == 0;
     }
 
     public boolean isConnected() {
         // A relay connection has no peer and no Worker port; without this it
         // reads as "not connected", so every send() lands in pendingActions and
         // the handshake never reaches the wire (measured: sent=0).
-        return this.open && (this.workerTransport || this.remoteTransport || this.peer != null);
+        return this.open && (this.workerTransport || this.remoteTransport || this.peerId != 0 || this.peer != null);
     }
 
     public boolean isConnecting() {
-        return !this.workerTransport && !this.remoteTransport && this.peer == null;
+        return !this.workerTransport && !this.remoteTransport && this.peerId == 0 && this.peer == null;
     }
 
     public PacketFlow getReceiving() {

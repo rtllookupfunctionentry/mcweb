@@ -1,0 +1,10 @@
+<!-- MC-Web: PlagueExternal.dll (run by the emulator) reads and writes these
+     classes' fields directly, many of which the game's C# never touches:
+     the linker must keep every field where MCWebPlagueLayout expects it. -->
+<linker>
+	<assembly fullname="Assembly-CSharp">
+		<type fullname="SPDiseaseData" preserve="all" />
+		<type fullname="SPCountryData" preserve="all" />
+		<type fullname="SPLocalDiseaseData" preserve="all" />
+	</assembly>
+</linker>

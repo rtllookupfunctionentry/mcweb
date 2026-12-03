@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+	<!-- The browser build of Stardew Valley: .NET 10 WebAssembly with threads, FNA over
+	     SDL3/FNA3D/FAudio static libs (the same ones the Terraria build makes). Build
+	     settings follow the MIT-licensed fna-wasm-threads template (Toshit Chawda). -->
+	<PropertyGroup>
+		<AssemblyName>StardewWeb</AssemblyName>
+		<OutputType>Exe</OutputType>
+		<EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+		<CompressionEnabled>false</CompressionEnabled>
+		<!-- AOT requires trimming. "partial" trims only libraries marked trimmable (the
+		     .NET framework); the game, FNA and the bundled libraries stay whole, since the
+		     game's saves (XmlSerializer) and content readers find types by reflection. -->
+		<TrimMode>partial</TrimMode>
+		<PublishTrimmed>true</PublishTrimmed>
+		<SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
+		<!-- No ICU: the game ships its own translations and parses with the invariant culture. -->
+		<InvariantGlobalization>true</InvariantGlobalization>
+		<PredefinedCulturesOnly>false</PredefinedCulturesOnly>
+
+		<RunAOTCompilation Condition="'$(Aot)' == 'true'">true</RunAOTCompilation>
+		<WasmBuildNative>true</WasmBuildNative>
+		<WasmEnableThreads>true</WasmEnableThreads>
+		<WasmEnableSIMD>true</WasmEnableSIMD>
+		<WasmEnableExceptionHandling>true</WasmEnableExceptionHandling>
+
+		<WasmAllowUndefinedSymbols>true</WasmAllowUndefinedSymbols>
+		<WasmBitcodeCompileOptimizationFlag>-O3</WasmBitcodeCompileOptimizationFlag>
+		<!-- -p:KeepNames=true keeps function names so crash stacks are readable (test builds). -->
+		<WasmNativeStrip Condition="'$(KeepNames)' != 'true'">true</WasmNativeStrip>
+		<WasmNativeStrip Condition="'$(KeepNames)' == 'true'">false</WasmNativeStrip>
+		<WasmStripILAfterAOT>true</WasmStripILAfterAOT>
+		<WasmNativeDebugSymbols>false</WasmNativeDebugSymbols>
+
+		<EmccExtraLDFlags>-sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES2 -sFULL_ES3 -sWASMFS -sOFFSCREENCANVAS_SUPPORT</EmccExtraLDFlags>
+		<EmccLinkOptimizationFlag>-O3</EmccLinkOptimizationFlag>
+		<EmccCompileOptimizationFlag>-O3</EmccCompileOptimizationFlag>
+		<EmccEnvironment>web,worker</EmccEnvironment>
+		<EmccMaximumHeapSize>2147483648</EmccMaximumHeapSize>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<Compile Include="Program.cs" />
+		<NativeFileReference Include="../../statics/SDL3.a" />
+		<NativeFileReference Include="../../statics/FNA3D.a" />
+		<NativeFileReference Include="../../statics/libmojoshader.a" />
+		<NativeFileReference Include="../../statics/FAudio.a" />
+		<NativeFileReference Include="Emscripten.c" />
+		<NativeFileReference Include="liblwjgl_lz4.c" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="../StardewValley/StardewValley.csproj" />
+		<!-- The libraries the game ships. Referenced here as well so the wasm SDK packs
+		     them (it skips file references that only come in through another project). -->
+		<Reference Include="Lidgren.Network"><HintPath>../../libs/Lidgren.Network.dll</HintPath></Reference>
+		<Reference Include="System.Data.HashFunction.Interfaces"><HintPath>../../libs/System.Data.HashFunction.Interfaces.dll</HintPath></Reference>
+		<Reference Include="System.Data.HashFunction.Core"><HintPath>../../libs/System.Data.HashFunction.Core.dll</HintPath></Reference>
+		<Reference Include="System.Data.HashFunction.xxHash"><HintPath>../../libs/System.Data.HashFunction.xxHash.dll</HintPath></Reference>
+	</ItemGroup>
+</Project>

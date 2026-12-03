@@ -1,54 +1,77 @@
 "use strict";
 
-// Local development launcher bridge. A supported local launcher account file
-// is normally read by the local Node process; an explicitly selected file may
-// also cross this loopback page->Node boundary for the same validation.
-// Tokens never enter a URL, DOM node, browser storage, or diagnostic, and the
-// Node endpoint is rejected unless it is a same-origin loopback request.
-const DEFAULT_TARGET_POLICY = "*";
+// Local development launcher bridge. There is no account sign-in: the player
+// picks a name and plays single-player with a local offline profile
+// (offline-profile.js). No credentials or tokens are read, stored, or sent.
 const BUILD_CACHE = "mcweb-dev-build-v1";
 const BUILD_URL_PREFIX = "/dev/graal/";
 const BUILD_POINTER_URL = `${BUILD_URL_PREFIX}current.json`;
 const BUILD_STATUS_URL = "/mcweb/build/status";
 const BUILD_START_URL = "/mcweb/build/start";
-const AUTH_UPLOAD_URL = "/mcweb/auth/launcher-accounts";
-const MAX_AUTH_UPLOAD_BYTES = 1024 * 1024;
+const AUDIO_CACHE = "mcweb-dev-audio-v1";
+const AUDIO_URL_PREFIX = "/mcweb-audio/";
 const STREAMING_LOADER_VERSION = "instantiate-streaming-v1";
 const MAX_RUNTIME_BYTES = Object.freeze({
   "minecraft-client.js": 2 * 1024 * 1024,
   "minecraft-client.js.wasm": 220 * 1024 * 1024,
 });
 
-let memoryProfile = null;
-let localServer = null;
+// Cache Storage entries bigger than this are written in parts of this size.
+const CACHE_PART = 32 << 20;
+
+// The 140 MB Wasm image is stored in 32 MB parts (<url>.part0, .part1, ...)
+// since 2026-11-09: one Cache Storage entry that big fails on some devices
+// with a quota error even when there is room. Installs from before keep one
+// whole entry. Either way this gives one Response (runtime-bootstrap.js has the same).
+async function cachedFile(cache, url) {
+  const whole = await cache.match(url);
+  if (whole) return whole;
+  const parts = [];
+  for (let n = 0; ; n++) {
+    const part = await cache.match(`${url}.part${n}`);
+    if (!part) break;
+    parts.push(part);
+  }
+  if (!parts.length) return undefined;
+  const size = parts.reduce((sum, part) => sum + Number(part.headers.get("content-length") || 0), 0);
+  let at = 0;
+  let reader = null;
+  const body = new ReadableStream({
+    async pull(controller) {
+      for (;;) {
+        reader ||= at < parts.length ? parts[at].body.getReader() : null;
+        if (!reader) { controller.close(); return; }
+        const { value, done } = await reader.read();
+        if (!done) { controller.enqueue(value); return; }
+        reader = null;
+        at++;
+      }
+    },
+    cancel() { reader?.cancel().catch(() => {}); },
+  });
+  const type = String(url).endsWith(".wasm") ? "application/wasm" : "text/javascript; charset=utf-8";
+  return new Response(body, { headers: { "Content-Type": type, "Content-Length": String(size) } });
+}
+
 let serverReady = false;
 let verifiedRuntime = null;
 let runtimeAvailable = false;
 let installStarted = false;
-let authUploadStarted = false;
-let microsoftSignInStarted = false;
 let buildState = { status: "idle", message: "" };
 
 const markPhase = (phase, detail = "") => globalThis.mcWebDevDiagnostics?.mark?.(phase, detail);
 
-function profileKey(value) { return String(value || "").replace(/-/g, "").toLowerCase(); }
-function profileMatches(a, b) { return Boolean(a && b && profileKey(a.id) === profileKey(b.id) && a.name === b.name); }
-function launcherProviderLabel(provider) {
-  if (provider === "microsoft-browser") return "Microsoft sign-in";
-  return provider === "prismlauncher" ? "PrismLauncher" : "official Minecraft Launcher";
+function currentPlayerName() {
+  return String(document.getElementById("player-name")?.value || "").trim();
 }
 
-function clearLocalAuthState(message = "Account: no signed-in Minecraft account found. Sign in through a supported launcher. Then return to this page.") {
-  memoryProfile = null;
-  globalThis.mcWebDevAuthAccepted = false;
-  globalThis.mcWebDevProfile = null;
-  localServer = null;
-  globalThis.mcWebDevGateway = null;
-  const result = document.getElementById("dev-result");
-  if (result) result.hidden = true;
-  setStatus("dev-status", message, "locked");
-  setStatus("gateway-status", "Multiplayer: waiting for account verification.", "locked");
-  updateRuntimeUi(Boolean(verifiedRuntime));
+function updatePlayerStatus() {
+  const name = currentPlayerName();
+  const valid = globalThis.mcWebOfflineProfile.validName(name);
+  setStatus("dev-status", valid
+    ? `Player: ${name} (offline, single-player).`
+    : "Player: names are 3-16 letters, digits, or underscores.", valid ? "accepted" : "locked");
+  return valid;
 }
 
 function setStatus(id, message, state = "") {
@@ -75,152 +98,44 @@ async function sha256(bytes) {
 
 async function fetchJson(path) {
   const response = await fetch(path, { cache: "no-store", credentials: "same-origin" });
-  const body = await response.json().catch(() => ({}));
+  // The hosted site answers unknown paths with its launcher page, not JSON: no
+  // local server there. (Taking that for one polled these every 2 s all game.)
+  const isJson = /application\/json/i.test(response.headers.get("content-type") || "");
+  const body = isJson ? await response.json().catch(() => ({})) : {};
   if (!response.ok) throw new Error(body.error || `${path} returned HTTP ${response.status}`);
+  if (!isJson) throw new Error(`${path} isn't served here`);
   return body;
-}
-
-function publishLocalGateway(config, session) {
-  const targets = Array.isArray(config?.gateway?.allowedTargets)
-    ? config.gateway.allowedTargets.map((entry) => String(entry).trim().toLowerCase()) : [];
-  const wildcard = config?.gateway?.allowAnyTarget === true
-    && targets.length === 1 && targets[0] === DEFAULT_TARGET_POLICY;
-  const explicitList = targets.length > 0 && !targets.includes(DEFAULT_TARGET_POLICY);
-  if (config?.auth?.mode !== "online" || (!wildcard && !explicitList)
-      || config?.gateway?.transport !== "cloudflare-worker"
-      || config?.gateway?.relayOrigin !== "https://tcp.wasm.click"
-      || config?.gateway?.relayConfigured !== true
-      || session?.authenticated !== true || !profileMatches(memoryProfile, session.profile)) {
-    localServer = null;
-    globalThis.mcWebDevGateway = null;
-    const reason = config?.gateway?.relayConfigured === false
-      ? "set MC_RELAY_WORKER_SECRET before starting the local server"
-      : "the account or Cloudflare relay policy is not ready";
-    setStatus("gateway-status", `Multiplayer: ${reason}.`, "locked");
-    return false;
-  }
-  const socket = new URL(String(config.gateway.socketPath || "/mcweb/socket"), location.href);
-  if (socket.origin !== location.origin || socket.pathname !== "/mcweb/socket"
-      || socket.search || socket.hash || socket.username || socket.password) {
-    localServer = null;
-    globalThis.mcWebDevGateway = null;
-    setStatus("gateway-status", "Multiplayer: the local server returned an invalid connection path.", "locked");
-    return false;
-  }
-  socket.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  socket.search = "";
-  socket.hash = "";
-  const gateway = Object.freeze({
-    ready: true, protocolVersion: 1, authMode: "online", provider: "node", localNode: true,
-    socketUrl: socket.toString(), socketPath: socket.pathname,
-    httpOrigin: location.origin, allowAnyTarget: wildcard, allowedTargets: [...targets],
-    explicitlyAllowedPrivateTargets: Array.isArray(config.gateway.explicitlyAllowedPrivateTargets)
-      ? [...config.gateway.explicitlyAllowedPrivateTargets] : [],
-    profile: { ...session.profile },
-  });
-  localServer = gateway;
-  globalThis.mcWebDevGateway = gateway;
-  globalThis.mcWebConfig = { ...config, gateway: { ...config.gateway, ...gateway } };
-  setStatus("receiver-status", "Local server: connected.", "accepted");
-  setStatus("gateway-status", `Multiplayer: ready for ${wildcard ? "public servers" : targets.join(", ")}.`, "accepted");
-  markPhase("local-node-connected");
-  return true;
 }
 
 async function refreshLocalServer() {
   try {
-    const config = await fetchJson("/mcweb/config.json");
+    await fetchJson("/mcweb/config.json");
     serverReady = true;
     setStatus("receiver-status", "Local server: connected.", "accepted");
-    const signIn = document.getElementById("microsoft-sign-in");
-    if (signIn && !microsoftSignInStarted) {
-      signIn.disabled = config?.auth?.interactive !== true;
-      signIn.textContent = config?.auth?.interactive === true
-        ? "SIGN IN WITH MICROSOFT" : "MICROSOFT SIGN-IN NOT CONFIGURED";
-    }
-    const sessionResponse = await fetch("/mcweb/auth/session", {
-      cache: "no-store", credentials: "same-origin",
-    });
-    const session = await sessionResponse.json().catch(() => ({}));
-    if (!sessionResponse.ok || session?.authenticated !== true) {
-      clearLocalAuthState();
-      updateInstallAvailability();
-      return false;
-    }
-    memoryProfile = Object.freeze({ ...session.profile });
-    globalThis.mcWebDevAuthAccepted = true;
-    globalThis.mcWebDevProfile = { ...memoryProfile };
-    globalThis.mcWebConfig = config;
-    publishLocalGateway(config, session);
-    const result = document.getElementById("dev-result");
-    const title = document.getElementById("dev-result-title");
-    const detail = document.getElementById("dev-result-detail");
-    const provider = launcherProviderLabel(session.provider);
-    if (result) result.hidden = false;
-    if (title) title.textContent = `Signed in as ${memoryProfile.name}`;
-    if (detail) detail.textContent = `Minecraft Services confirmed that this ${provider} account owns Minecraft. The account token stays in the local server.`;
-    setStatus("dev-status", `Account: verified through ${provider}.`, "accepted");
-    updateRuntimeUi(Boolean(verifiedRuntime));
-    updateInstallAvailability();
-    return Boolean(localServer);
   } catch (error) {
     serverReady = false;
-    clearLocalAuthState();
-    setStatus("receiver-status", "Local server: not reachable. Start the server. Then reload this page.", "locked");
-    setStatus("gateway-status", `Multiplayer: ${String(error?.message || error)}`, "locked");
-    updateRuntimeUi(Boolean(verifiedRuntime));
-    updateInstallAvailability();
-    return false;
+    setStatus("receiver-status",
+      "Local server: none on this device. Load a game file exported on your PC, or start the server and reload.", "");
   }
-}
-
-async function uploadLauncherAccounts(file) {
-  if (!file) return;
-  clearLocalAuthState("Account: checking the selected launcher file.");
-  if (!/\.json$/i.test(String(file.name || ""))) {
-    setStatus("dev-status", "Account: choose launcher_accounts.json or PrismLauncher's accounts.json.", "locked");
-    return;
-  }
-  if (!Number.isSafeInteger(file.size) || file.size <= 0 || file.size > MAX_AUTH_UPLOAD_BYTES) {
-    setStatus("dev-status", "Account: the selected file is empty or larger than 1 MB.", "locked");
-    return;
-  }
-  authUploadStarted = true;
-  setStatus("dev-status", "Account: checking the selected launcher file.", "reading");
-  markPhase("launcher-json-upload-started");
-  try {
-    const response = await fetch(AUTH_UPLOAD_URL, {
-      method: "POST",
-      cache: "no-store",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: await file.text(),
-    });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok || body?.authenticated !== true) {
-      throw new Error(body.error || "The local server could not use the selected launcher file.");
-    }
-    markPhase("launcher-json-upload-validated");
-    await refreshLocalServer();
-  } catch (error) {
-    markPhase("launcher-json-upload-failed");
-    clearLocalAuthState(`Account: ${String(error?.message || "the selected launcher file could not be verified")}`);
-  } finally {
-    authUploadStarted = false;
-    const input = document.getElementById("launcher-accounts-file");
-    if (input) input.value = "";
-    updateInstallAvailability();
-  }
+  updateRuntimeUi(Boolean(verifiedRuntime));
+  updateInstallAvailability();
+  return serverReady;
 }
 
 function updateRuntimeUi(installed) {
   const install = document.getElementById("install-locally");
   const remove = document.getElementById("delete-local-install");
   const play = document.getElementById("dev-play-button");
-  if (install) { install.hidden = installed; install.disabled = installed; install.textContent = "INSTALL IN THIS BROWSER"; }
+  if (install) {
+    install.hidden = installed || !serverReady;
+    install.disabled = installed;
+    install.textContent = "INSTALL IN THIS BROWSER";
+  }
+  const exportLink = document.getElementById("export-game-file");
+  if (exportLink) exportLink.hidden = !serverReady || !runtimeAvailable;
   if (remove) { remove.hidden = !installed; remove.disabled = !installed; }
   if (play) {
-    play.disabled = !installed || !globalThis.mcWebDevAuthAccepted || !localServer;
+    play.disabled = !installed || !globalThis.mcWebOfflineProfile?.validName(currentPlayerName());
     play.textContent = "PLAY MINECRAFT";
   }
 }
@@ -230,7 +145,7 @@ function updateInstallAvailability() {
   if (button) button.disabled = !runtimeAvailable || installStarted || Boolean(verifiedRuntime);
   const buildButton = document.getElementById("build-locally");
   if (buildButton) {
-    const unavailable = buildState.status === "unavailable";
+    const unavailable = buildState.status === "unavailable" || !serverReady;
     buildButton.hidden = unavailable;
     buildButton.disabled = unavailable || !serverReady || installStarted || buildState.status === "running";
   }
@@ -244,6 +159,15 @@ function updateBuildUi() {
   const help = document.getElementById("build-help");
   const status = document.getElementById("build-status");
   const running = buildState.status === "running";
+  if (!serverReady) {
+    if (progress) progress.hidden = true;
+    if (label) label.hidden = true;
+    if (help) help.hidden = true;
+    if (button) button.hidden = true;
+    setStatus("build-status", "Build: games are built on a PC. Export the game file there, then load it here.", "");
+    updateInstallAvailability();
+    return;
+  }
   if (progress) progress.hidden = !running;
   if (bar) bar.style.width = running ? "72%" : buildState.status === "succeeded" ? "100%" : "0%";
   if (label) {
@@ -311,21 +235,36 @@ async function startLocalBuild() {
   }
 }
 
-async function cacheRuntime(manifest, artifacts) {
+// `build`: the game file's build number (newer files carry it); the launcher
+// compares it with the newest build that needs a new file (launcher/builds.js).
+async function cacheRuntime(manifest, artifacts, source = "local-node", build = null) {
   const cache = await caches.open(BUILD_CACHE);
   const version = `v-${manifest.files.map((entry) => entry.sha256.slice(0, 12)).join("-")}`;
   for (const entry of manifest.files) {
     const bytes = artifacts.get(entry.name);
     const contentType = entry.name.endsWith(".wasm") ? "application/wasm" : "text/javascript; charset=utf-8";
-    await cache.put(new URL(`${BUILD_URL_PREFIX}${entry.name}`, location.origin), new Response(bytes, {
-      headers: { "Content-Type": contentType, "Content-Length": String(entry.bytes), "Cache-Control": "no-store" },
-    }));
+    const url = new URL(`${BUILD_URL_PREFIX}${entry.name}`, location.origin).href;
+    // Out with this file's old copy, whole or in parts, before the new one goes in.
+    await cache.delete(url);
+    for (let n = 0; await cache.delete(`${url}.part${n}`); n++);
+    if (bytes.length <= CACHE_PART) {
+      await cache.put(url, new Response(bytes, {
+        headers: { "Content-Type": contentType, "Content-Length": String(entry.bytes), "Cache-Control": "no-store" },
+      }));
+      continue;
+    }
+    for (let at = 0, n = 0; at < bytes.length; at += CACHE_PART, n++) {
+      const part = bytes.subarray(at, Math.min(bytes.length, at + CACHE_PART));
+      await cache.put(`${url}.part${n}`, new Response(new Blob([part]), {
+        headers: { "Content-Type": "application/octet-stream", "Content-Length": String(part.length), "Cache-Control": "no-store" },
+      }));
+    }
   }
-  const pointer = { version, manifest };
+  const pointer = { version, manifest, ...(Number.isSafeInteger(build) && build > 0 ? { build } : {}) };
   await cache.put(new URL(BUILD_POINTER_URL, location.origin), new Response(JSON.stringify(pointer), {
     headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
   }));
-  return { version, manifest, source: "local-node" };
+  return { version, manifest, source };
 }
 
 async function readCachedRuntime() {
@@ -336,7 +275,7 @@ async function readCachedRuntime() {
     const pointer = await response.json();
     if (!/^v-[0-9a-f-]{20,80}$/i.test(String(pointer?.version || "")) || !validManifest(pointer.manifest)) return null;
     for (const entry of pointer.manifest.files) {
-      const cached = await cache.match(new URL(`${BUILD_URL_PREFIX}${entry.name}`, location.origin));
+      const cached = await cachedFile(cache, new URL(`${BUILD_URL_PREFIX}${entry.name}`, location.origin));
       if (!cached || Number(cached.headers.get("content-length")) !== entry.bytes) return null;
     }
     return { version: pointer.version, manifest: pointer.manifest, source: "cache" };
@@ -348,11 +287,14 @@ function markRuntimeInstalled(runtime, message = null) {
   installStarted = true;
   globalThis.mcWebDevRuntime = Object.freeze({ version: runtime.version, manifest: runtime.manifest });
   globalThis.mcWebDevRuntimeReady = true;
+  // The page's other steps show as soon as the game is there (site.css).
+  document.documentElement.classList.remove("mcweb-locked");
   markPhase("build-verified", runtime.source || "local-node");
   updateRuntimeUi(true);
   setStatus("runtime-status", message || `Browser: installed ${runtime.version}.`, "accepted");
   const note = document.getElementById("dev-play-note");
   if (note) note.textContent = "This browser verified and stored the two build files. The files did not leave this computer.";
+  globalThis.McWebBuilds?.paint("minecraft");
 }
 
 async function installLocally() {
@@ -385,13 +327,137 @@ async function installLocally() {
   }
 }
 
+function showImportProgress(done, total) {
+  const progress = document.getElementById("runtime-progress");
+  const bar = document.getElementById("runtime-progress-bar");
+  const label = document.getElementById("runtime-progress-label");
+  const visible = total > 0;
+  if (progress) progress.hidden = !visible;
+  if (label) label.hidden = !visible;
+  if (bar) bar.style.width = visible ? `${Math.min(100, (done / total) * 100).toFixed(1)}%` : "0%";
+  if (label && visible) label.textContent = `Reading the game file: ${megabytes(done)} of ${megabytes(total)}.`;
+}
+
+// ---- space ----
+const SPACE_GB = (n) => `${(n / 1e9).toFixed(n >= 1e10 ? 0 : 1)} GB`;
+// The other games this browser holds for the site (their pages' installs), by name.
+const OTHER_GAMES = { badpiggies: "Bad Piggies", terraria: "Terraria", stardew: "Stardew Valley", brotato: "Brotato", balatro: "Balatro", escapists2: "The Escapists 2", peak: "PEAK", fnaf1: "Five Nights at Freddy's", fnaf2: "Five Nights at Freddy's 2", fnaf3: "Five Nights at Freddy's 3", fnaf4: "Five Nights at Freddy's 4", fnaf4he: "FNaF 4: Halloween Edition", fnafworld: "FNaF World", fnafsl: "Sister Location", fnafucn: "Ultimate Custom Night", angrybirds: "Angry Birds", angrybirdsspace: "Angry Birds Space", angrybirdsstarwars: "Angry Birds Star Wars", angrybirdsstarwars2: "Angry Birds Star Wars II", angrybirdsgo: "Angry Birds Go!", horizon: "Minecraft: Horizon", gettingoverit: "Getting Over It", amongus: "Among Us", stickfight: "Stick Fight", btd6: "Bloons TD 6", gardendless: "Gardendless" };
+async function otherGamesHere() {
+  const names = await caches.keys().catch(() => []);
+  return Object.keys(OTHER_GAMES).filter((id) => names.some((n) => ["build", "files", "framework"].some((kind) => n.startsWith(`${id}-${kind}-`)))).map((id) => OTHER_GAMES[id]);
+}
+// What to say when this browser won't give the site enough room. Clearing the
+// site's data doesn't help when the device itself is short of space: Chrome
+// lets a site use only part of the disk's free space, and Incognito or Guest
+// windows get very little.
+async function spaceAdvice(needed) {
+  const estimate = await navigator.storage?.estimate?.().catch(() => null);
+  const room = estimate ? Math.max(0, estimate.quota - estimate.usage) : null;
+  const others = await otherGamesHere();
+  return [
+    room !== null ? `Minecraft needs about ${SPACE_GB(needed)}, and this browser only lets this site use ${SPACE_GB(room)} more right now.` : `Minecraft needs about ${SPACE_GB(needed)} of space in this browser.`,
+    "Chrome lets a website use only part of the device's free disk space, so clearing this site's data doesn't help if the device itself is nearly full.",
+    "Free up space on the device (in the Files app: Downloads, old videos, Android apps; you can delete the .mcweb file once it's loaded), and don't use an Incognito or Guest window.",
+    others.length ? `Other games loaded on this site also use space here: ${others.join(", ")}. Remove one on its page (More, then REMOVE FROM THIS BROWSER) if you don't need it.` : "",
+    "Then load the game file again.",
+  ].filter(Boolean).join(" ");
+}
+const isQuota = (error) => error?.name === "QuotaExceededError" || /quota|no space|not enough space|disk full/i.test(String(error?.message || error));
+
+/**
+ * Installs the game from a file exported on a PC (tools/game-file.mjs). The
+ * runtime is committed once both of its files verify; staged sounds follow
+ * into the same cache the audio host reads, one verified file at a time.
+ */
+async function importGameFile(file) {
+  const button = document.getElementById("load-game-file");
+  if (button) button.disabled = true;
+  const artifacts = new Map();
+  let header = null;
+  let runtimeCommitted = false;
+  let audioCache = null;
+  let sounds = 0;
+  let needed = file.size;
+  markPhase("game-file-import-started", file.name);
+  setStatus("runtime-status", "Browser: reading the game file.", "reading");
+  try {
+    await globalThis.mcWebGameFile.read(file, {
+      async onHeader(value) {
+        if (!validManifest(value.runtime)) throw new Error("the game file holds a build this page cannot run");
+        header = value;
+        // Ask the browser to keep the site's data, and stop early (before writing
+        // anything) when it plainly can't hold the game.
+        await navigator.storage?.persist?.().catch(() => false);
+        needed = value.entries.reduce((sum, entry) => sum + (entry.bytes || 0), 0);
+        const estimate = await navigator.storage?.estimate?.().catch(() => null);
+        // The old install's files get replaced, so they count as room.
+        const replacing = verifiedRuntime?.manifest?.files?.reduce((sum, f) => sum + (f.bytes || 0), 0) || 0;
+        // Only a note: some browsers (Brave) report far less room than they really give, so
+        // this never stops a load; one that really runs out fails with the browser's own error.
+        if (estimate && estimate.quota - estimate.usage + replacing < needed + 64e6) console.warn("storage estimate says too little room; trying anyway");
+      },
+      async onEntry(entry, bytes) {
+        if (entry.area === "runtime") {
+          artifacts.set(entry.path, bytes);
+          if (artifacts.size === 2) {
+            markRuntimeInstalled(await cacheRuntime(header.runtime, artifacts, "game-file", header.build),
+              header.entries.length > 2
+                ? "Browser: game installed. Sounds are still loading; you can press PLAY now."
+                : "Browser: game installed from the file.");
+            artifacts.clear();
+            runtimeCommitted = true;
+          }
+          return;
+        }
+        audioCache ??= await caches.open(AUDIO_CACHE);
+        await audioCache.put(new URL(`${AUDIO_URL_PREFIX}${entry.path}`, location.origin), new Response(bytes, {
+          headers: {
+            "Content-Type": entry.path.endsWith(".json") ? "application/json; charset=utf-8" : "audio/ogg",
+            "Content-Length": String(entry.bytes),
+          },
+        }));
+        sounds += 1;
+      },
+      onProgress: showImportProgress,
+    });
+    setStatus("runtime-status", sounds
+      ? `Browser: game and ${sounds} sound files installed from the file.`
+      : "Browser: game installed from the file (it has no sounds, so the game will be silent).", "accepted");
+    markPhase("game-file-import-committed", String(sounds));
+  } catch (error) {
+    let message = String(error?.message || error);
+    markPhase("game-file-import-failed", message);
+    if (isQuota(error)) {
+      // A half-written game only takes space: out with it (worlds and settings are elsewhere).
+      if (!runtimeCommitted) {
+        await caches.delete(BUILD_CACHE).catch(() => {});
+        verifiedRuntime = null;
+        updateRuntimeUi(false);
+      }
+      message = await spaceAdvice(needed);
+      setStatus("runtime-status", runtimeCommitted
+        ? `Browser: the game installed, but sounds stopped after ${sounds} files: the browser is out of space. ${message}`
+        : `Browser: not enough space to install Minecraft. ${message}`, "locked");
+      return;
+    }
+    setStatus("runtime-status", runtimeCommitted
+      ? `Browser: the game installed, but sounds stopped after ${sounds} files: ${message}`
+      : `Browser: could not install the game file: ${message}`, "locked");
+  } finally {
+    showImportProgress(0, 0);
+    if (button) button.disabled = false;
+  }
+}
+
 async function deleteLocalInstall() {
   if (typeof globalThis.confirm !== "function" || !globalThis.confirm("Remove the installed build from this browser?")) return;
   await caches.delete(BUILD_CACHE);
+  await caches.delete(AUDIO_CACHE);
   verifiedRuntime = null;
   installStarted = false;
   globalThis.mcWebDevRuntime = null;
   globalThis.mcWebDevRuntimeReady = false;
+  document.documentElement.classList.add("mcweb-locked");
   markPhase("build-deleted");
   updateRuntimeUi(false);
   updateInstallAvailability();
@@ -492,11 +558,152 @@ async function readDroppedDirectory(entry, prefix, out) {
   }
 }
 
+// ---- ready-made worlds (worlds/worlds.json) and world .zip import/export ----
+
+let worldModule = null;
+let playRequested = false;
+
+async function worldFiles() {
+  if (!worldModule) {
+    await new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "/dev/world-files.js?v=20261017-worlds3";
+      script.onload = resolve;
+      script.onerror = () => reject(new Error("Could not load the world manager"));
+      document.body.append(script);
+    });
+    worldModule = globalThis.mcWebWorlds;
+  }
+  return worldModule;
+}
+
+function worldStatus(text) {
+  const status = document.getElementById("world-status");
+  if (status) status.textContent = text;
+}
+
+/** The game reads its world list once, when it boots. */
+function worldAddedText(levelId) {
+  return playRequested
+    ? `Added "${levelId}". Reload this page and it will be in Singleplayer.`
+    : `Added "${levelId}". Press PLAY: it is in Singleplayer.`;
+}
+
+function worldProgress(prefix) {
+  return (progress) => {
+    if (progress.stage === "unpacking" && progress.total) {
+      worldStatus(`${prefix}: unpacking ${progress.done || 0}/${progress.total}…`);
+    } else if (progress.stage) {
+      worldStatus(`${prefix}: ${progress.stage}…`);
+    }
+  };
+}
+
+async function worldTask(work) {
+  const buttons = document.querySelectorAll(".step-worlds button");
+  for (const button of buttons) button.disabled = true;
+  try {
+    await work();
+  } catch (error) {
+    worldStatus(error?.message || String(error));
+  } finally {
+    for (const button of buttons) button.disabled = false;
+    await refreshWorldList().catch(() => {});
+  }
+}
+
+async function refreshWorldList() {
+  const list = document.getElementById("world-list");
+  if (!list) return;
+  const saved = await (await worldFiles()).list();
+  list.replaceChildren(...saved.map((world) => {
+    const row = document.createElement("li");
+    const label = document.createElement("strong");
+    label.textContent = world.levelId;
+    const detail = document.createElement("span");
+    detail.textContent = megabytes(world.bytes);
+    const exportButton = document.createElement("button");
+    exportButton.type = "button";
+    exportButton.className = "pack-remove world-export";
+    exportButton.textContent = "EXPORT .ZIP";
+    exportButton.addEventListener("click", () => worldTask(async () => {
+      worldStatus(`Packing ${world.levelId}…`);
+      const bytes = await (await worldFiles()).exportZip(world.levelId);
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob([bytes], { type: "application/zip" }));
+      link.download = `${world.levelId}.zip`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+      worldStatus(`Exported ${world.levelId}.zip (${megabytes(bytes.byteLength)}).`);
+    }));
+    row.append(label, detail, exportButton);
+    return row;
+  }));
+}
+
+function worldCard(world) {
+  const item = document.createElement("li");
+  item.className = "world-card";
+  const head = document.createElement("div");
+  head.className = "world-head";
+  const name = document.createElement("strong");
+  name.textContent = world.name;
+  const meta = document.createElement("span");
+  meta.className = "world-meta";
+  meta.textContent = [world.seed ? `Seed ${world.seed}` : "", megabytes(world.bytes)]
+    .filter(Boolean).join(" · ");
+  head.append(name, meta);
+  const text = document.createElement("p");
+  text.className = "world-desc";
+  text.textContent = world.description;
+  const buttons = document.createElement("div");
+  buttons.className = "world-buttons";
+  const add = document.createElement("button");
+  add.type = "button";
+  add.className = "mc-button mc-button-small";
+  add.textContent = "ADD TO MY WORLDS";
+  add.addEventListener("click", () => worldTask(async () => {
+    const api = await worldFiles();
+    const result = await api.importUrl(`worlds/${world.file}`, world.name, worldProgress(world.name));
+    worldStatus(worldAddedText(result.levelId));
+  }));
+  const download = document.createElement("a");
+  download.className = "world-download";
+  download.href = `worlds/${world.file}`;
+  // The site stores worlds as .bin (see tools/stage-site.mjs); save them as .zip.
+  download.download = world.download || world.file;
+  download.textContent = "download .zip";
+  buttons.append(add, download);
+  item.append(head, text, buttons);
+  return item;
+}
+
+async function loadWorldCatalog() {
+  const catalog = document.getElementById("world-catalog");
+  if (!catalog) return;
+  let worlds = [];
+  try {
+    const response = await fetch("worlds/worlds.json", { cache: "no-cache" });
+    if (response.ok) worlds = (await response.json()).worlds || [];
+  } catch { /* a site without the worlds folder */ }
+  catalog.replaceChildren(...worlds.map(worldCard));
+  if (worlds.length === 0) worldStatus("No ready-made worlds on this site. You can still import a world .zip.");
+}
+
 if (typeof document !== "undefined") {
-  globalThis.mcWebDevAuthAccepted = false;
   globalThis.mcWebDevProfile = null;
-  globalThis.mcWebDevGateway = null;
   globalThis.mcWebDevRuntimeReady = false;
+  const nameInput = document.getElementById("player-name");
+  if (nameInput) {
+    nameInput.value = globalThis.mcWebOfflineProfile.savedName();
+    nameInput.addEventListener("input", () => {
+      if (updatePlayerStatus()) globalThis.mcWebOfflineProfile.saveName(currentPlayerName());
+      updateRuntimeUi(Boolean(verifiedRuntime));
+    });
+  }
+  updatePlayerStatus();
   markPhase("dev-shell-ready");
   updateRuntimeUi(false);
 
@@ -508,28 +715,14 @@ if (typeof document !== "undefined") {
   document.getElementById("build-locally")?.addEventListener("click", () => startLocalBuild().catch((error) => {
     setStatus("build-status", `Build: ${String(error?.message || error)}`, "locked");
   }));
-  document.getElementById("launcher-accounts-file")?.addEventListener("change", (event) => {
-    const file = event.currentTarget.files?.[0] || null;
-    void uploadLauncherAccounts(file);
-  });
-  document.getElementById("microsoft-sign-in")?.addEventListener("click", async (event) => {
-    const button = event.currentTarget;
-    microsoftSignInStarted = true;
-    button.disabled = true;
-    button.textContent = "OPENING MICROSOFT…";
-    setStatus("dev-status", "Account: opening Microsoft sign-in.", "reading");
-    markPhase("microsoft-sign-in-started");
-    try {
-      await globalThis.mcWebMicrosoftAuth.start();
-    } catch (error) {
-      microsoftSignInStarted = false;
-      button.disabled = false;
-      button.textContent = "SIGN IN WITH MICROSOFT";
-      setStatus("dev-status", `Account: ${String(error?.message || error)}`, "locked");
-      markPhase("microsoft-sign-in-failed");
-    }
-  });
   document.getElementById("delete-local-install")?.addEventListener("click", deleteLocalInstall);
+  const gameFileInput = document.getElementById("game-file-input");
+  document.getElementById("load-game-file")?.addEventListener("click", () => gameFileInput?.click());
+  gameFileInput?.addEventListener("change", async () => {
+    const [file] = gameFileInput.files;
+    gameFileInput.value = "";
+    if (file) await importGameFile(file);
+  });
   document.getElementById("clear-runtime-diagnostics")?.addEventListener("click", async () => {
     await globalThis.mcWebDevDiagnostics?.clear?.();
   });
@@ -587,12 +780,74 @@ if (typeof document !== "undefined") {
       } catch { button.textContent = "SELECT"; }
     });
   }
+  // Touchpad mode: webgpu-host.js reads mcWebTouchpadMode on every click, so
+  // the box can change between sessions without a reload. Remembered per browser.
+  const touchpadBox = document.getElementById("touchpad-mode");
+  if (touchpadBox) {
+    let saved = null;
+    try { saved = localStorage.getItem("mcweb.touchpadMode"); } catch {}
+    // A Chromebook with no choice made yet starts with it on. (Same test as launcher/touchpad.js:
+    // the user agent, or the client hints when a school extension changed the user agent text.)
+    const chromebook = /\bCrOS\b/.test(navigator.userAgent || "") || /chrome ?os/i.test(navigator.userAgentData?.platform || "");
+    const auto = saved === null && chromebook;
+    touchpadBox.checked = saved === "1" || auto;
+    if (auto) try { localStorage.setItem("mcweb.touchpadMode", "1"); } catch {}
+    globalThis.mcWebTouchpadMode = touchpadBox.checked;
+    const hint = document.getElementById("touchpad-hint");
+    if (hint && auto) { hint.textContent = "Turned on because this is a Chromebook. Turn it off if you play with a mouse."; hint.hidden = false; }
+    touchpadBox.addEventListener("change", () => {
+      globalThis.mcWebTouchpadMode = touchpadBox.checked;
+      if (hint) hint.hidden = true;
+      try { localStorage.setItem("mcweb.touchpadMode", touchpadBox.checked ? "1" : "0"); } catch {}
+    });
+  }
+  // The game is played fullscreen: there, Keyboard Lock (webgpu-host.js)
+  // gives it Ctrl+W and the other keys Chrome keeps for itself in a window.
+  // Leaving fullscreen mid-game shows an overlay offering the way back.
+  const fullscreenReturn = document.getElementById("fullscreen-return");
+  let windowedByChoice = false;
+  const enterFullscreen = () => {
+    if (document.fullscreenElement || !document.documentElement.requestFullscreen) return Promise.resolve();
+    return document.documentElement.requestFullscreen({ navigationUI: "hide" })
+      .catch((error) => markPhase("fullscreen-refused", String(error?.message || error)));
+  };
+  document.addEventListener("fullscreenchange", () => {
+    if (!fullscreenReturn) return;
+    const inGame = document.body.dataset.gameActive === "true";
+    fullscreenReturn.hidden = Boolean(document.fullscreenElement) || !inGame || windowedByChoice;
+  });
+  document.getElementById("fullscreen-return-button")?.addEventListener("click", () => {
+    void enterFullscreen().then(() => {
+      document.getElementById("minecraft-canvas")?.focus({ preventScroll: true });
+    });
+  });
+  document.getElementById("fullscreen-return-dismiss")?.addEventListener("click", () => {
+    windowedByChoice = true;
+    if (fullscreenReturn) fullscreenReturn.hidden = true;
+    document.getElementById("minecraft-canvas")?.focus({ preventScroll: true });
+  });
+  // Build 24: begin compiling the game image while the pointer or focus is on
+  // PLAY (runtime-bootstrap.js mcWebWasmShare.prewarm). Play reuses that
+  // compile; a build installed in between is compiled again.
+  for (const type of ["pointerenter", "focus", "touchstart"]) {
+    document.getElementById("dev-play-button")?.addEventListener(type, (event) => {
+      if (globalThis.mcWebDevRuntimeReady && !event.currentTarget.disabled) {
+        void globalThis.mcWebWasmShare?.prewarm?.();
+      }
+    }, { passive: true });
+  }
   document.getElementById("dev-play-button")?.addEventListener("click", async (event) => {
-    if (!globalThis.mcWebDevAuthAccepted || !globalThis.mcWebDevRuntimeReady || !localServer) return;
+    if (!globalThis.mcWebDevRuntimeReady || !updatePlayerStatus()) return;
+    // Must run before the first await: browsers only allow fullscreen from
+    // inside the click itself.
+    enterFullscreen();
     const button = event.currentTarget;
     await globalThis.mcWebDevDiagnostics?.ready?.();
+    globalThis.mcWebDevProfile = globalThis.mcWebOfflineProfile.profileFor(currentPlayerName());
+    if (nameInput) nameInput.disabled = true;
     button.disabled = true;
     button.textContent = "STARTING…";
+    playRequested = true;
     markPhase("play-requested");
     markPhase("boot-attempt-started");
     setStatus("runtime-status", "Browser: starting Minecraft.", "reading");
@@ -604,26 +859,40 @@ if (typeof document !== "undefined") {
       setStatus("runtime-status", `Browser: ${String(error?.message || error)}`, "locked");
       button.disabled = false;
       button.textContent = "PLAY MINECRAFT";
+      if (nameInput) nameInput.disabled = false;
     }
   });
 
+  void loadWorldCatalog();
+  const worldFileInput = document.getElementById("world-file-input");
+  document.getElementById("world-import")?.addEventListener("click", () => worldFileInput?.click());
+  worldFileInput?.addEventListener("change", () => {
+    const file = worldFileInput.files?.[0];
+    worldFileInput.value = "";
+    if (!file) return;
+    void worldTask(async () => {
+      const result = await (await worldFiles()).importFile(file, worldProgress(file.name));
+      worldStatus(worldAddedText(result.levelId));
+    });
+  });
+  document.querySelector(".world-yours")?.addEventListener("toggle", (event) => {
+    if (event.target.open) void refreshWorldList().catch((error) => worldStatus(error?.message || String(error)));
+  });
+
   (async () => {
-    const params = new URLSearchParams(location.search);
-    if (params.get("mcweb_auth") === "error") {
-      setStatus("dev-status", `Account: ${params.get("message") || "Microsoft sign-in was cancelled."}`, "locked");
-      history.replaceState(null, "", "/");
-    } else if (params.get("mcweb_auth") === "success") {
-      markPhase("microsoft-sign-in-completed");
-      history.replaceState(null, "", "/");
-    }
     verifiedRuntime = await readCachedRuntime();
     if (verifiedRuntime) markRuntimeInstalled(verifiedRuntime, "Browser: installed build restored and verified.");
     await globalThis.mcWebDevDiagnostics?.ready?.();
   })().catch(() => {});
-  void refreshBuildStatus();
-  void refreshLocalServer();
-  setInterval(() => {
-    void refreshLocalServer();
-    void refreshBuildStatus();
-  }, 2000);
+  // A device with no local server (a Chromebook loading a game file) is
+  // checked once; a PC page keeps polling for build progress.
+  const poll = async () => {
+    await refreshLocalServer();
+    if (serverReady) await refreshBuildStatus();
+    else updateBuildUi();
+    updateRuntimeUi(Boolean(verifiedRuntime));
+  };
+  void poll().then(() => {
+    if (serverReady) setInterval(() => void poll(), 2000);
+  });
 }

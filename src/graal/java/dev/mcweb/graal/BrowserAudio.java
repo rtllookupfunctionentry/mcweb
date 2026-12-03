@@ -1,6 +1,8 @@
 package dev.mcweb.graal;
 
 import org.graalvm.webimage.api.JS;
+import com.oracle.svm.webimage.annotation.JSRawCall;
+import com.oracle.svm.webimage.wasmgc.annotation.WasmExport;
 
 /**
  * Java-to-JavaScript bridge for the browser WebAudio subsystem.
@@ -45,13 +47,39 @@ public final class BrowserAudio {
     )
     public static native int playInstance(String name, String source, double volume, double pitch, int looping);
 
-    @JS.Coerce
-    @JS(value = "globalThis.mcWebAudio.positionInstance(handle, x, y, z);", args = {"handle", "x", "y", "z"})
-    public static native void positionInstance(int handle, double x, double y, double z);
+    // Both run per sound per tick, so they use raw calls (no interop Proxy per
+    // value; see BrowserWorkerClientTransport). Doubles cross as bit halves.
+    public static void positionInstance(int handle, double x, double y, double z) {
+        long bx = Double.doubleToRawLongBits(x);
+        long by = Double.doubleToRawLongBits(y);
+        long bz = Double.doubleToRawLongBits(z);
+        positionInstanceRaw(handle, (int) (bx >>> 32), (int) bx, (int) (by >>> 32), (int) by,
+                (int) (bz >>> 32), (int) bz);
+    }
 
-    @JS.Coerce
-    @JS(value = "return globalThis.mcWebAudio.isPlaying(handle);", args = {"handle"})
-    public static native boolean isPlaying(int handle);
+    @JSRawCall
+    @JS(value = "const g = globalThis.mcWebGpu;"
+            + "globalThis.mcWebAudio.positionInstance(handle, g._f64(xh, xl), g._f64(yh, yl), g._f64(zh, zl));",
+            args = {"handle", "xh", "xl", "yh", "yl", "zh", "zl"})
+    private static native void positionInstanceRaw(int handle, int xh, int xl, int yh, int yl, int zh, int zl);
+
+    private static int rawPlaying;
+
+    @WasmExport(value = "mcweb.audio.playing", comment = "Receive a raw isPlaying result")
+    public static void setRawPlaying(int value) {
+        rawPlaying = value;
+    }
+
+    public static boolean isPlaying(int handle) {
+        rawPlaying = 0;
+        isPlayingRaw(handle);
+        return rawPlaying != 0;
+    }
+
+    @JSRawCall
+    @JS(value = "getExport('mcweb.audio.playing')(globalThis.mcWebAudio.isPlaying(handle) ? 1 : 0);",
+            args = {"handle"})
+    private static native void isPlayingRaw(int handle);
 
     @JS.Coerce
     @JS(value = "globalThis.mcWebAudio.stopInstance(handle);", args = {"handle"})
@@ -61,13 +89,37 @@ public final class BrowserAudio {
     @JS(value = "globalThis.mcWebAudio.stopAll();", args = {})
     public static native void stopAll();
 
+    @JSRawCall
+    @JS(value = "const g = globalThis.mcWebGpu; globalThis.mcWebAudio.updateInstance(handle, g._f32(volume), g._f32(pitch));",
+            args = {"handle", "volume", "pitch"})
+    private static native void updateInstanceRaw(int handle, int volume, int pitch);
+
+    /** Per-tick volume/pitch of a tickable sound (fades, underwater loop). */
+    public static void updateInstance(int handle, float volume, float pitch) {
+        updateInstanceRaw(handle, Float.floatToRawIntBits(volume), Float.floatToRawIntBits(pitch));
+    }
+
+    @JS.Coerce
+    @JS(value = "globalThis.mcWebAudio.setVolume(volume);", args = {"volume"})
+    public static native void setMasterVolume(double volume);
+
     @JS.Coerce
     @JS(value = "globalThis.mcWebAudio.setCategoryVolume(source, volume);", args = {"source", "volume"})
     public static native void setCategoryVolume(String source, double volume);
 
-    @JS.Coerce
-    @JS(value = "globalThis.mcWebAudio.setListener(x, y, z);", args = {"x", "y", "z"})
-    public static native void setListener(double x, double y, double z);
+    /** Every frame: raw, doubles as bit halves (no interop Proxy per value). */
+    public static void setListener(double x, double y, double z) {
+        long bx = Double.doubleToRawLongBits(x);
+        long by = Double.doubleToRawLongBits(y);
+        long bz = Double.doubleToRawLongBits(z);
+        setListenerRaw((int) (bx >>> 32), (int) bx, (int) (by >>> 32), (int) by, (int) (bz >>> 32), (int) bz);
+    }
+
+    @JSRawCall
+    @JS(value = "const g = globalThis.mcWebGpu;"
+            + "globalThis.mcWebAudio.setListener(g._f64(xh, xl), g._f64(yh, yl), g._f64(zh, zl));",
+            args = {"xh", "xl", "yh", "yl", "zh", "zl"})
+    private static native void setListenerRaw(int xh, int xl, int yh, int yl, int zh, int zl);
 
     /** int rather than boolean for the same reason as {@link #playInstance}. */
     @JS.Coerce

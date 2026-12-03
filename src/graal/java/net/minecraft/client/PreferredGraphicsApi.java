@@ -2,6 +2,8 @@ package net.minecraft.client;
 
 import com.mojang.blaze3d.systems.GpuBackend;
 import com.mojang.serialization.Codec;
+import com.mojang.blaze3d.opengl.GlBackend;
+import dev.mcweb.graal.webgl.WebGl;
 import dev.mcweb.graal.webgpu.WebGpuBackend;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.StringRepresentable;
@@ -32,7 +34,15 @@ public enum PreferredGraphicsApi implements StringRepresentable {
         return serializedName;
     }
 
+    /**
+     * The page picks the renderer before Java starts: WebGPU when the browser
+     * offers an adapter, otherwise WebGL2, which runs vanilla's own OpenGL
+     * backend over web/dev/webgl2-host.js.
+     */
     public GpuBackend[] getBackendsToTry() {
+        if (WebGl.isActive()) {
+            return new GpuBackend[] {new GlBackend()};
+        }
         return new GpuBackend[] {new WebGpuBackend()};
     }
 }

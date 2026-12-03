@@ -74,8 +74,17 @@ public final class BrowserPersistentStorage {
 
     /** Restores the selected world's bulk region files immediately before launch. */
     public static void restoreWorld(String levelId, Path root) throws IOException {
+        restoreWorld(levelId, root, false);
+    }
+
+    /**
+     * @param metadataOnly build 24: the page sends the chunk files (region,
+     *                     entities, poi) to the server Worker itself, so the
+     *                     client restores only the small files
+     */
+    public static void restoreWorld(String levelId, Path root, boolean metadataOnly) throws IOException {
         String safeId = safeLevelId(levelId);
-        String json = worldSnapshot(safeId);
+        String json = metadataOnly ? worldSnapshotMetadata(safeId) : worldSnapshot(safeId);
         if (json == null || json.isEmpty()) {
             return;
         }
@@ -198,6 +207,46 @@ public final class BrowserPersistentStorage {
     static final String SERVER_PACK_ROOT = "server-resource-packs";
 
     /**
+     * The world map's tiles (BrowserMapStore, build 26 mods). Build 27: they
+     * are stored through {@link #storeClientFile} and {@link #deleteClientFile}
+     * as the map writes them, and the walk below skips the folder. A map holds
+     * up to 300 tiles per dimension per world, and the walk visited and stat'ed
+     * every one of them every 2 s.
+     */
+    static final String MAP_ROOT = "mcweb-map";
+
+    /** Stores one client file now (the caller writes it and knows it changed). */
+    public static void storeClientFile(Path path, byte[] bytes) {
+        if (gameRoot == null) {
+            return;
+        }
+        try {
+            JsonObject file = new JsonObject();
+            file.addProperty("path", relative(path));
+            file.addProperty("data", Base64.getEncoder().encodeToString(bytes));
+            JsonArray one = new JsonArray();
+            one.add(file);
+            storeFiles(one.toString());
+        } catch (Throwable failure) {
+            BrowserGpu.reportProgress("storage:store-failed " + failure.getClass().getName());
+        }
+    }
+
+    /** Removes one client file from storage (the caller deleted it). */
+    public static void deleteClientFile(Path path) {
+        if (gameRoot == null) {
+            return;
+        }
+        try {
+            JsonArray one = new JsonArray();
+            one.add(relative(path));
+            deleteFiles(one.toString());
+        } catch (Throwable failure) {
+            BrowserGpu.reportProgress("storage:delete-failed " + failure.getClass().getName());
+        }
+    }
+
+    /**
      * Lists the client-owned regular files, pruning excluded directories as it
      * walks rather than enumerating them and filtering afterwards.
      *
@@ -256,7 +305,8 @@ public final class BrowserPersistentStorage {
         // `storage:client-sync changed=19090` and an 8-second pump tick.
         return !"saves".equals(first) && !"logs".equals(first)
                 && !"crash-reports".equals(first)
-                && !SERVER_PACK_ROOT.equals(first);
+                && !SERVER_PACK_ROOT.equals(first)
+                && !MAP_ROOT.equals(first);
     }
 
     private static String relative(Path path) {
@@ -333,6 +383,30 @@ public final class BrowserPersistentStorage {
     @JS(value = "return globalThis.mcWebStorage?.worldSnapshot?.(levelId) || '';",
             args = {"levelId"})
     private static native String worldSnapshot(String levelId);
+
+    @JS.Coerce
+    @JS(value = "return globalThis.mcWebStorage?.worldSnapshot?.(levelId, true) || '';",
+            args = {"levelId"})
+    private static native String worldSnapshotMetadata(String levelId);
+
+    /**
+     * True when the page holds this world and its server host sends a world's
+     * chunk files to the Worker itself (build 24 web/dev scripts). The page
+     * copy is the newest one: every snapshot the Worker returns is stored there
+     * before the client sees it, autosaves included.
+     */
+    public static boolean pageSendsWorldChunks(String levelId) {
+        try {
+            return pageHasWorldChunks(safeLevelId(levelId));
+        } catch (Throwable unavailable) {
+            return false;
+        }
+    }
+
+    @JS.Coerce
+    @JS(value = "return globalThis.mcWebServer?.worldBulk === 1"
+            + " && globalThis.mcWebStorage?.hasWorld?.(levelId) === true;", args = {"levelId"})
+    private static native boolean pageHasWorldChunks(String levelId);
 
     @JS.Coerce
     @JS(value = "return globalThis.mcWebStorage?.worldIds?.() || '[]';", args = {})

@@ -23,3 +23,26 @@ src/graal/resources/assets/
 
 # macOS Finder metadata.
 .DS_Store
+
+# Portable local toolchains and caches (this workspace).
+.mcweb-home/
+.gradle-home/
+# Exported game files hold Minecraft built from local game files.
+*.mcweb
+
+# Local data backups (D1 exports hold password hashes and private messages). Never commit.
+mcweb-backups/
+
+# Wrangler local state and temp builds.
+.wrangler/
+
+# Streaming app build output and big binaries (rebuilt locally).
+tools/stream-app/target/
+tools/stream-app/*.exe
+tools/stream-app/ffmpeg/*.bin
+*.pdb
+
+# Holds the laptop server's secret key. Never commit.
+laptop-server/config.json
+.dev.vars
+.env

@@ -1,0 +1,12 @@
+@echo off
+title My Minecraft Server
+cd /d "%~dp0"
+if not exist "kit\bootstrap.ps1" (
+  echo Unzip the whole folder first: right-click the zip, choose "Extract All",
+  echo then open the new folder and double-click Start Server.
+  pause
+  exit /b 1
+)
+powershell -NoProfile -ExecutionPolicy Bypass -File "kit\bootstrap.ps1"
+echo.
+pause

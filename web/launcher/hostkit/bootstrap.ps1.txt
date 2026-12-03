@@ -1,0 +1,40 @@
+# Gets Node.js (which runs the kit) if this PC doesn't have it, then starts the kit.
+# Nothing is installed on the PC: it goes into %LOCALAPPDATA%\LauncherHost.
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+function Get-NodeMajor($command) {
+  try { return [int]((& $command --version) -replace '^v(\d+)\..*', '$1') } catch { return 0 }
+}
+
+try {
+  $runtime = Join-Path $env:LOCALAPPDATA 'LauncherHost\runtime'
+  New-Item -ItemType Directory -Force $runtime | Out-Null
+  $node = Join-Path $runtime 'node\node.exe'
+  if (-not (Test-Path $node)) {
+    if ((Get-NodeMajor 'node') -ge 20) {
+      $node = 'node'
+    } else {
+      Write-Host '[Host] Downloading Node.js (once, about 30 MB)...'
+      $base = 'https://nodejs.org/dist/latest-v22.x'
+      $sums = (Invoke-WebRequest "$base/SHASUMS256.txt" -UseBasicParsing).Content
+      $line = ($sums -split "`n" | Where-Object { $_ -match 'node-v[\d.]+-win-x64\.zip' } | Select-Object -First 1).Trim()
+      $hash, $name = $line -split '\s+'
+      $zip = Join-Path $runtime $name
+      Invoke-WebRequest "$base/$name" -OutFile $zip -UseBasicParsing
+      if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $hash.ToUpper()) {
+        Remove-Item $zip -Force
+        throw 'The Node.js download did not match its checksum. Run this again.'
+      }
+      & tar.exe -xf $zip -C $runtime
+      if ($LASTEXITCODE -ne 0) { throw 'Could not unpack Node.js.' }
+      $folder = Join-Path $runtime ($name -replace '\.zip$', '')
+      Rename-Item $folder 'node'
+      Remove-Item $zip -Force
+    }
+  }
+  & $node (Join-Path $PSScriptRoot 'host.mjs')
+} catch {
+  Write-Host "[Host] $($_.Exception.Message)"
+}

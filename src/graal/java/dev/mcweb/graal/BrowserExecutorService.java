@@ -36,32 +36,49 @@ public final class BrowserExecutorService {
         return InlineExecutorService.INSTANCE;
     }
 
+    /**
+     * ChunkMap's own background calls (chunk read/save serialisation) stay
+     * inline: {@code isExistingChunkFull} joins {@code readChunk} directly.
+     */
     public static ExecutorService serverWorldgenPool() {
         return InlineExecutorService.INSTANCE;
     }
 
+    /**
+     * MinecraftServer.executor: handed to every ServerLevel as the dispatcher
+     * for world generation and lighting (and used by /reload's preparation).
+     * Queued and run under a time budget; see {@link BrowserWorldgenExecutor}.
+     */
     public static ExecutorService serverExecutor(MinecraftServer server) {
-        return InlineExecutorService.INSTANCE;
+        return BrowserWorldgenExecutor.INSTANCE;
     }
 
     public static void maintain() {
     }
 
     public static int drainInlineIfStarved(int budget) {
+        BrowserWorldgenExecutor.runOne();
         InlineExecutorService.drainMainLoopFromFrame();
         return 0;
     }
 
     public static int drainInlineWhileWaiting(int budget) {
+        // Spawn-area preparation (prepareLevels) waits here between chunk-source
+        // polls; nothing else needs the Worker, so generation gets a long slice.
+        BrowserWorldgenExecutor.runUntil(System.nanoTime() + 40_000_000L);
         InlineExecutorService.drainMainLoopFromFrame();
         return 0;
     }
 
     public static void drainInlineForBlockedWait() {
+        // A blocked wait may be waiting on queued generation (a synchronous
+        // getChunk, a flushing save); run it one step per spin.
+        BrowserWorldgenExecutor.runOne();
         InlineExecutorService.drainMainLoopFromFrame();
     }
 
     public static void onBlockingWaitSpin(BlockableEventLoop<?> loop) {
+        BrowserWorldgenExecutor.runOne();
         InlineExecutorService.drainMainLoopFromFrame();
     }
 

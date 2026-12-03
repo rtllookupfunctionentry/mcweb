@@ -1,0 +1,34 @@
+diff --git a/SDL3/SDL3.Legacy.cs b/SDL3/SDL3.Legacy.cs
+index 5b5e453..c3a9d5a 100644
+--- a/SDL3/SDL3.Legacy.cs
++++ b/SDL3/SDL3.Legacy.cs
+@@ -2385,12 +2385,15 @@ namespace SDL3
+ 		[DllImport(nativeLibName, CallingConvention = CallingConvention.Cdecl)]
+ 		public static extern IntPtr SDL_GetWindows(out int count);
+ 
++		// Browser build: the flags cross as a plain ulong. Mono's interpreter passes a
++		// ulong-based enum to native code as 32 bits while AOT passes 64, so an enum here
++		// only works in one of the two.
+ 		[DllImport(nativeLibName, EntryPoint = "SDL_CreateWindow", CallingConvention = CallingConvention.Cdecl)]
+-		private static extern IntPtr INTERNAL_SDL_CreateWindow(byte* title, int w, int h, SDL_WindowFlags flags);
++		private static extern IntPtr INTERNAL_SDL_CreateWindow(byte* title, int w, int h, ulong flags);
+ 		public static IntPtr SDL_CreateWindow(string title, int w, int h, SDL_WindowFlags flags)
+ 		{
+ 			var titleUTF8 = EncodeAsUTF8(title);
+-			var result = INTERNAL_SDL_CreateWindow(titleUTF8, w, h, flags);
++			var result = INTERNAL_SDL_CreateWindow(titleUTF8, w, h, (ulong) flags);
+ 
+ 			SDL_free((IntPtr) titleUTF8);
+ 			return result;
+@@ -2414,8 +2417,9 @@ namespace SDL3
+ 		[DllImport(nativeLibName, CallingConvention = CallingConvention.Cdecl)]
+ 		public static extern uint SDL_GetWindowProperties(IntPtr window);
+ 
+-		[DllImport(nativeLibName, CallingConvention = CallingConvention.Cdecl)]
+-		public static extern SDL_WindowFlags SDL_GetWindowFlags(IntPtr window);
++		[DllImport(nativeLibName, EntryPoint = "SDL_GetWindowFlags", CallingConvention = CallingConvention.Cdecl)]
++		private static extern ulong INTERNAL_SDL_GetWindowFlags(IntPtr window);
++		public static SDL_WindowFlags SDL_GetWindowFlags(IntPtr window) => (SDL_WindowFlags) INTERNAL_SDL_GetWindowFlags(window);
+ 
+ 		[DllImport(nativeLibName, EntryPoint = "SDL_SetWindowTitle", CallingConvention = CallingConvention.Cdecl)]
+ 		private static extern SDLBool INTERNAL_SDL_SetWindowTitle(IntPtr window, byte* title);

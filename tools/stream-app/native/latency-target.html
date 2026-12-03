@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Launcher latency target</title>
+<style>
+  body { margin: 0; background: #28313a; color: white; font: 16px system-ui; }
+  p { text-align: center; padding: 16px; }
+  #target { position: absolute; inset: 25% 30%; border: 0; background: black; cursor: crosshair; }
+  #target.white { background: white; }
+  .marker { position: absolute; top: 48%; width: 4%; height: 4%; background: #f000f0; }
+  .left { left: 23%; }
+  .right { left: 73%; }
+</style>
+<p>Press F11 to fill the host screen. Click the square from the stream viewer.</p>
+<span class="marker left" aria-hidden="true"></span>
+<button id="target" aria-label="Toggle the latency target"></button>
+<span class="marker right" aria-hidden="true"></span>
+<script>
+  const target = document.getElementById("target");
+  target.addEventListener("pointerdown", (event) => {
+    if (event.button === 0) target.classList.toggle("white");
+  });
+  target.addEventListener("click", (event) => {
+    if (event.detail === 0) target.classList.toggle("white");
+  });
+</script>
+</html>

@@ -1,0 +1,276 @@
+diff --git a/YARG.Core/Audio/AudioHints.cs b/YARG.Core/Audio/AudioHints.cs
+new file mode 100644
+index 00000000..7de4c29f
+--- /dev/null
++++ b/YARG.Core/Audio/AudioHints.cs
+@@ -0,0 +1,46 @@
++using System;
++
++namespace YARG.Core.Audio
++{
++    /// <summary>
++    /// Hints the browser build gives its audio back end. A menu preview needs only
++    /// the backing track, so it is much smaller than a song loaded to be played.
++    /// </summary>
++    public static class AudioHints
++    {
++        /// <summary>True while a menu preview is being loaded.</summary>
++        public static bool Previewing { get; private set; }
++
++        private static readonly SongStem[] ALL_BUT_SONG =
++        {
++            SongStem.Guitar, SongStem.Bass, SongStem.Rhythm, SongStem.Keys,
++            SongStem.Vocals, SongStem.Drums, SongStem.Crowd,
++        };
++
++        private static readonly SongStem[] ONLY_CROWD = { SongStem.Crowd };
++
++        /// <summary>
++        /// Loads a preview. In the browser the backing track alone is tried first, and the
++        /// song's other stems only if it has no backing track.
++        /// </summary>
++        public static StemMixer? LoadPreview(Func<SongStem[], StemMixer?> load)
++        {
++            Previewing = true;
++            try
++            {
++#if UNITY_WEBGL
++                var mixer = load(ALL_BUT_SONG);
++                if (mixer != null)
++                {
++                    return mixer;
++                }
++#endif
++                return load(ONLY_CROWD);
++            }
++            finally
++            {
++                Previewing = false;
++            }
++        }
++    }
++}
+diff --git a/YARG.Core/Audio/PreviewContext.cs b/YARG.Core/Audio/PreviewContext.cs
+index 976e4750..eb9d222f 100644
+--- a/YARG.Core/Audio/PreviewContext.cs
++++ b/YARG.Core/Audio/PreviewContext.cs
+@@ -25,7 +25,7 @@ namespace YARG.Core.Audio
+             {
+                 if (delaySeconds > 0)
+                 {
+-                    await Task.Delay(TimeSpan.FromSeconds(delaySeconds), token);
++                    await Wait(delaySeconds, token);
+                 }
+ 
+                 // Check if canceled
+@@ -35,7 +35,14 @@ namespace YARG.Core.Audio
+                 }
+ 
+                 // Load the song
+-                var mixer = await Task.Run(() => entry.LoadPreviewAudio(speed), token);
++                var mixer = entry.LoadPreviewAudio(speed);
++                while (mixer != null && !mixer.IsReady && !token.IsCancellationRequested)
++                {
++                    await Task.Yield();
++                }
++                // Two more frames so the mixer has its length
++                await Task.Yield();
++                await Task.Yield();
+                 if (mixer == null || token.IsCancellationRequested)
+                 {
+                     mixer?.Dispose();
+@@ -109,6 +116,16 @@ namespace YARG.Core.Audio
+             }
+         }
+ 
++        private static async Task Wait(double seconds, CancellationToken token)
++        {
++            var watch = Stopwatch.StartNew();
++            while (watch.Elapsed.TotalSeconds < seconds)
++            {
++                token.ThrowIfCancellationRequested();
++                await Task.Yield();
++            }
++        }
++
+         private readonly StemMixer         _mixer;
+         private readonly Task              _task;
+         private readonly double            _previewStartTime;
+@@ -133,7 +150,7 @@ namespace YARG.Core.Audio
+             _volume = volume;
+             _token = token;
+ 
+-            _task = Task.Run(Loop);
++            _task = Loop();
+         }
+ 
+         public async Task WaitForCompletionAsync()
+@@ -159,7 +176,7 @@ namespace YARG.Core.Audio
+                             return;
+                         }
+                         // ReSharper disable once MethodSupportsCancellation
+-                        await Task.Delay(1);
++                        await Task.Yield();
+                     }
+ 
+                     watch.Restart();
+@@ -171,7 +188,7 @@ namespace YARG.Core.Audio
+                             return;
+                         }
+                         // ReSharper disable once MethodSupportsCancellation
+-                        await Task.Delay(1);
++                        await Task.Yield();
+                     }
+ 
+                     _mixer.Pause();
+diff --git a/YARG.Core/Audio/StemMixer.cs b/YARG.Core/Audio/StemMixer.cs
+index 1bafaf9e..8ec7754b 100644
+--- a/YARG.Core/Audio/StemMixer.cs
++++ b/YARG.Core/Audio/StemMixer.cs
+@@ -40,6 +40,7 @@ namespace YARG.Core.Audio
+         public readonly string Name;
+ 
+         public double Length => _length;
++        public virtual bool IsReady => true;
+         public IReadOnlyList<StemChannel> Channels => _channels;
+         public bool IsPaused => _isPaused;
+ 
+diff --git a/YARG.Core/IO/Images/YARGImage.cs b/YARG.Core/IO/Images/YARGImage.cs
+index 796e17d1..2a2ec734 100644
+--- a/YARG.Core/IO/Images/YARGImage.cs
++++ b/YARG.Core/IO/Images/YARGImage.cs
+@@ -109,10 +109,16 @@ namespace YARG.Core.IO
+             _Dispose(false);
+         }
+ 
+-        [DllImport("STB2CSharp", EntryPoint = "load_image_from_memory")]
++#if UNITY_WEBGL && !UNITY_EDITOR
++        private const string STB = "__Internal";
++#else
++        private const string STB = "STB2CSharp";
++#endif
++
++        [DllImport(STB, EntryPoint = "load_image_from_memory")]
+         private static extern unsafe byte* LoadNative(byte* data, int length, out int width, out int height, out int components);
+ 
+-        [DllImport("STB2CSharp", EntryPoint = "free_image")]
++        [DllImport(STB, EntryPoint = "free_image")]
+         private static extern unsafe void FreeNative(byte* image);
+     }
+ }
+diff --git a/YARG.Core/Logging/YargLogger.cs b/YARG.Core/Logging/YargLogger.cs
+index 30439e5c..90efb80f 100644
+--- a/YARG.Core/Logging/YargLogger.cs
++++ b/YARG.Core/Logging/YargLogger.cs
+@@ -33,7 +33,9 @@ namespace YARG.Core.Logging
+                 Name = "YargLogger Thread",
+                 IsBackground = true,
+             };
++#if !UNITY_WEBGL
+             logOutputterThread.Start();
++#endif
+         }
+ 
+         /// <summary>
+@@ -179,6 +181,9 @@ namespace YARG.Core.Logging
+             {
+                 LogQueue.Enqueue(item);
+             }
++#if UNITY_WEBGL
++            FlushLogQueue();
++#endif
+         }
+     }
+ }
+\ No newline at end of file
+diff --git a/YARG.Core/Song/Entries/Ini/SongEntry.Sng.cs b/YARG.Core/Song/Entries/Ini/SongEntry.Sng.cs
+index 321cacdc..ba93292f 100644
+--- a/YARG.Core/Song/Entries/Ini/SongEntry.Sng.cs
++++ b/YARG.Core/Song/Entries/Ini/SongEntry.Sng.cs
+@@ -65,7 +65,7 @@ namespace YARG.Core.Song
+                 }
+             }
+ 
+-            return CreateAudioMixer(speed, 0, sngFile, SongStem.Crowd);
++            return AudioHints.LoadPreview(ignore => CreateAudioMixer(speed, 0, sngFile, ignore));
+         }
+ 
+         public override YARGImage? LoadAlbumData()
+diff --git a/YARG.Core/Song/Entries/Ini/SongEntry.UnpackedIni.cs b/YARG.Core/Song/Entries/Ini/SongEntry.UnpackedIni.cs
+index 3117d188..d4f86589 100644
+--- a/YARG.Core/Song/Entries/Ini/SongEntry.UnpackedIni.cs
++++ b/YARG.Core/Song/Entries/Ini/SongEntry.UnpackedIni.cs
+@@ -89,7 +89,7 @@ namespace YARG.Core.Song
+                     return GlobalAudioHandler.LoadCustomFile(audioFile, speed, 0, true, SongStem.Preview);
+                 }
+             }
+-            return LoadAudio(speed, 0, SongStem.Crowd);
++            return AudioHints.LoadPreview(ignore => LoadAudio(speed, 0, ignore));
+         }
+ 
+         public override YARGImage? LoadAlbumData()
+diff --git a/YARG.Core/Song/Entries/RBCON/SongEntry.RBCON.cs b/YARG.Core/Song/Entries/RBCON/SongEntry.RBCON.cs
+index d2158a13..04ea5a6e 100644
+--- a/YARG.Core/Song/Entries/RBCON/SongEntry.RBCON.cs
++++ b/YARG.Core/Song/Entries/RBCON/SongEntry.RBCON.cs
+@@ -283,7 +283,7 @@ namespace YARG.Core.Song
+ 
+         public override StemMixer? LoadPreviewAudio(float speed)
+         {
+-            return LoadAudio(speed, 0, SongStem.Crowd);
++            return AudioHints.LoadPreview(ignore => LoadAudio(speed, 0, ignore));
+         }
+ 
+         internal void UpdateInfo(in AbridgedFileInfo? updateDirectory, in DateTime? updateMidi, RBProUpgrade? upgrade)
+diff --git a/YARG.Core/Song/Entries/SongEntry.Sorting.cs b/YARG.Core/Song/Entries/SongEntry.Sorting.cs
+index 6ce5ac3b..246075b4 100644
+--- a/YARG.Core/Song/Entries/SongEntry.Sorting.cs
++++ b/YARG.Core/Song/Entries/SongEntry.Sorting.cs
+@@ -186,10 +186,10 @@ namespace YARG.Core.Song
+             }
+         }
+ 
+-        private static readonly unsafe delegate*<SongCache, Dictionary<SongEntry, CacheWriteIndices>, List<string>>[] COLLECTORS =
++        private static readonly System.Func<SongCache, Dictionary<SongEntry, CacheWriteIndices>, List<string>>[] COLLECTORS =
+         {
+-            &CollectCacheTitles, &CollectCacheArtists,  &CollectCacheAlbums,    &CollectCacheGenres, &CollectCacheSubgenres,
+-            &CollectCacheYears,  &CollectCacheCharters, &CollectCachePlaylists, &CollectCacheSources,
++            CollectCacheTitles, CollectCacheArtists,  CollectCacheAlbums,    CollectCacheGenres, CollectCacheSubgenres,
++            CollectCacheYears,  CollectCacheCharters, CollectCachePlaylists, CollectCacheSources,
+         };
+ 
+         internal static void WriteCategoriesToCache(FileStream filestream, SongCache cache, Dictionary<SongEntry, CacheWriteIndices> nodes)
+diff --git a/YARG.Core/Utility/SingleThreadParallel.cs b/YARG.Core/Utility/SingleThreadParallel.cs
+new file mode 100644
+index 00000000..762a711b
+--- /dev/null
++++ b/YARG.Core/Utility/SingleThreadParallel.cs
+@@ -0,0 +1,28 @@
++using System;
++using System.Collections.Generic;
++
++namespace YARG
++{
++    /// <summary>
++    /// WebGL has no threads. Inside the YARG namespaces this type wins over
++    /// System.Threading.Tasks.Parallel, so every parallel loop runs in order.
++    /// </summary>
++    public static class Parallel
++    {
++        public static void For(int from, int to, Action<int> body)
++        {
++            for (int i = from; i < to; ++i)
++            {
++                body(i);
++            }
++        }
++
++        public static void ForEach<T>(IEnumerable<T> source, Action<T> body)
++        {
++            foreach (var item in source)
++            {
++                body(item);
++            }
++        }
++    }
++}

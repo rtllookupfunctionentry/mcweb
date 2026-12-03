@@ -1,6 +1,5 @@
 package dev.mcweb.graal;
 
-import java.lang.reflect.Method;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
@@ -29,13 +28,14 @@ import java.util.concurrent.TimeUnit;
  * Running the tasks makes the circular dependency visible to the same thread,
  * so after each task we drain the main loop's queue ({@code runAllTasks()});
  * any main-thread work the task queued — and is waiting on — then completes
- * before the task returns, breaking the deadlock. The lookup is cached and
- * reflection-based (the holder is not on Minecraft's classpath at compile time).
+ * before the task returns, breaking the deadlock. The drain is a direct static
+ * call into the transplanted method (this source set compiles against the
+ * transformed jar, where it is public); the old reflective Method.invoke cost
+ * a reflective call plus two exceptions on every task and every frame.
  */
 public final class InlineExecutorService extends AbstractExecutorService {
     public static final InlineExecutorService INSTANCE = new InlineExecutorService();
 
-    private static volatile Method drainMethod;
     private static volatile boolean drainEnabled;
     private static volatile boolean taskDiagnosticsEnabled;
     private static int taskCount;
@@ -51,11 +51,9 @@ public final class InlineExecutorService extends AbstractExecutorService {
      */
     public static void activateMainLoopDrain() {
         try {
-            Class<?> mc = Class.forName("net.minecraft.client.Minecraft");
-            drainMethod = mc.getMethod("mcwebDrainMainLoop");
+            Class.forName("net.minecraft.client.Minecraft");
             drainEnabled = true;
         } catch (Throwable failure) {
-            drainMethod = null;
             drainEnabled = false;
             try {
                 dev.mcweb.graal.webgpu.BrowserGpu.reportProgress(
@@ -118,23 +116,18 @@ public final class InlineExecutorService extends AbstractExecutorService {
     }
 
     /**
-     * Best-effort drain of Minecraft's main-thread task queue. Reflective
-     * because the transplanted {@code mcwebDrainMainLoop} lives in
-     * {@code net.minecraft.client.Minecraft} (same package as {@code
-     * runAllTasks()}, which is protected) and is not visible here at compile
-     * time. Cached; failures (class not loaded yet, not on the game thread) are
-     * swallowed — the next task retries.
+     * Best-effort drain of Minecraft's main-thread task queue through the
+     * transplanted {@code Minecraft.mcwebDrainMainLoop()}. Only called once
+     * {@link #activateMainLoopDrain()} ran (after the client constructor), so
+     * the call cannot initialize Minecraft early. Failures are reported in
+     * diagnostics mode; the next task retries.
      */
     private static void drainMainLoop() {
         if (!drainEnabled) {
             return;
         }
-        Method m = drainMethod;
-        if (m == null) {
-            return;
-        }
         try {
-            m.invoke(null);
+            net.minecraft.client.Minecraft.mcwebDrainMainLoop();
         } catch (Throwable failure) {
             if (taskDiagnosticsEnabled) {
                 try {

@@ -1,0 +1,72 @@
+/* The Getting Over It page: /site.css plus its header colour, the game frame
+   and the fastest-times board (on the page and over the game's summit). */
+/* The banner art: the header and the glow behind the top of the page (site.css). */
+:root { --hero-art: url(/launcher/art/gettingoverit-hero.webp); }
+.goi-hero { --hero-tint: linear-gradient(180deg, #6f9fc4, #3b5f80); }
+
+.step-get .howto { color: var(--text); }
+/* LOAD GAME FILE's look before and after the first install is shared in site.css. */
+.goi-ready #goi-get-help { display: none; }
+.goi-locked #goi-update-help { display: none; }
+
+/* The game: a full-window frame above the page. */
+.goi-stage { position: fixed; inset: 0; z-index: 10; background: #000; }
+.goi-stage iframe { display: block; width: 100%; height: 100%; border: 0; background: #000; }
+/* The Social button steps aside while the game runs; P still opens it. */
+body[data-game-active] .ls-fab { display: none; }
+.goi-window-quit { position: absolute; top: 10px; left: 10px; z-index: 2; display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px 6px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.16); border-radius: calc(10px * var(--sq, 1));  background: rgba(8, 12, 18, 0.8); color: #f4f7fa; font-weight: 650; font-size: 13px;
+  cursor: pointer; opacity: 0.55; transition: opacity 0.15s; }
+.goi-window-quit:hover, .goi-window-quit:focus-visible { opacity: 1; }
+.goi-return-row { display: flex; justify-content: center; gap: 22px; flex-wrap: wrap; }
+.goi-quit-link { color: var(--bad); }
+
+/* Locked until the game is unpacked (gettingoverit.js lifts it); the board shows either way. */
+/* (More stays while a half-unpacked file is left over, for its Remove button.) */
+.goi-locked .mc-steps > section:not(.step-get):not(.step-board), .goi-locked:not(.goi-leftovers) .mc-steps > details { display: none !important; }
+
+/* The board: the top three get medals, your row is gold. */
+.goi-board { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 3px; }
+.goi-board li { display: grid; grid-template-columns: 2.4em 28px 1fr auto auto; align-items: center; gap: 10px; padding: 7px 12px 7px 8px; border: 1px solid transparent; border-radius: calc(10px * var(--sq, 1));
+  transition: background 0.14s; }
+.goi-board li:nth-child(odd) { background: rgba(255, 255, 255, 0.03); }
+.goi-board li:hover { background: rgba(255, 255, 255, 0.055); }
+.goi-board li.goi-me { border-color: rgba(232, 201, 106, 0.28); background: linear-gradient(90deg, rgba(232, 201, 106, 0.2), rgba(232, 201, 106, 0.06)); }
+.goi-board .goi-rank { font-weight: 750; text-align: right; color: var(--muted, #9aa4ae); font-variant-numeric: tabular-nums; }
+.goi-board li:nth-child(-n + 3) .goi-rank { justify-self: end; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; corner-shape: round; color: #1d1608; font-size: 12.5px;
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.15), 0 2px 6px rgba(0, 0, 0, 0.3); }
+.goi-board li:nth-child(1) .goi-rank { background: linear-gradient(180deg, #f6dd8c, #c99f3a); }
+.goi-board li:nth-child(2) .goi-rank { background: linear-gradient(180deg, #e9eef3, #a9b3bd); }
+.goi-board li:nth-child(3) .goi-rank { background: linear-gradient(180deg, #eab489, #b5763f); }
+.goi-board .goi-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; color: var(--strong, #f4f7fa); }
+.goi-board .goi-time { font-weight: 750; font-variant-numeric: tabular-nums; color: var(--strong, #f4f7fa); }
+.goi-board .goi-remove { padding: 2px 8px; font-size: 12px; }
+.goi-board li.goi-empty { display: block; padding: 14px; border: 1px dashed var(--line2, #2c3a4b); color: var(--muted, #9aa4ae); background: none; text-align: center; }
+/* While the board loads: two quiet rows the size of real ones, pulsing (if it never comes, they fade out). */
+.goi-board:empty { animation: goi-gone 0.4s 8s forwards; }
+.goi-board:empty::before, .goi-board:empty::after { content: ""; height: 44px; border-radius: calc(10px * var(--sq, 1)); background: rgba(255, 255, 255, 0.05);
+  animation: goi-wait 0.9s ease-in-out infinite alternate; }
+.goi-board:empty::after { background: rgba(255, 255, 255, 0.03); animation-delay: 0.15s; }
+@keyframes goi-wait { from { opacity: 0.45; } }
+@keyframes goi-gone { to { opacity: 0; } }
+.goi-summit .goi-board:empty { display: none; }
+@media (prefers-reduced-motion: reduce) { .goi-board:empty::before, .goi-board:empty::after { animation: none; } }
+/* A phone: the rank column shrinks to the medal, so a name gets the room. */
+@media (max-width: 640px) {
+  .goi-board li { grid-template-columns: 26px 28px 1fr auto auto; gap: 8px; padding-right: 8px; }
+}
+
+/* Over the game: the board at the summit, top right, clicks through elsewhere. */
+.goi-summit { position: absolute; top: 14px; right: 14px; z-index: 3; width: min(360px, calc(100vw - 28px)); max-height: calc(100vh - 28px); overflow: auto;
+  box-sizing: border-box; padding: 14px 16px 12px; border-radius: calc(14px * var(--sq, 1)); border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(10, 14, 20, 0.9); color: #f1f4f7; box-shadow: 0 10px 34px rgba(0, 0, 0, 0.45); }
+.goi-summit h2 { margin: 0 28px 4px 0; font-size: 18px; }
+.goi-summit-run { margin: 0 0 6px; font-size: 13px; color: #d6dde4; }
+.goi-summit-run b { color: #e8c96a; }
+.goi-summit-close { position: absolute; top: 10px; right: 10px; display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: calc(8px * var(--sq, 1));
+  background: transparent; color: #cfd6dd; cursor: pointer; }
+.goi-summit-close:hover, .goi-summit-close:focus-visible { background: rgba(255, 255, 255, 0.1); }
+.goi-summit .goi-board li { grid-template-columns: 2.2em 24px 1fr auto; padding: 4px 6px; font-size: 13px; }
+/* (it rises in over the game; a finger gets a bigger close button) */
+.goi-summit { animation: site-rise var(--ls-t3, 0.25s) var(--ls-ease-out, ease-out); }
+@media (pointer: coarse) { .goi-summit-close { width: 40px; height: 40px; top: 6px; right: 6px; } .goi-summit h2 { margin-right: 40px; } }

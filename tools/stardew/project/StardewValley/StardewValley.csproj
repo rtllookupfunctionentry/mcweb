@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<!-- Stardew Valley, from the decompile of the player's own "Stardew Valley.dll"
+	     (port/ is rebuilt from work/ by scripts/prepare.mjs), built against FNA
+	     instead of MonoGame. The libraries the game ships as plain .NET code are
+	     referenced from the player's copy (libs/, copied by the builder).
+	     Steam, GOG and WeGame are left out: none of them runs in a browser. -->
+	<PropertyGroup>
+		<AssemblyName>Stardew Valley</AssemblyName>
+		<RootNamespace></RootNamespace>
+		<EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+	</PropertyGroup>
+	<ItemGroup>
+		<Compile Include="../../port/StardewValley/**/*.cs" Exclude="../../port/StardewValley/StardewValley/SDKs/Steam/**;../../port/StardewValley/StardewValley/SDKs/GogGalaxy/**;../../port/StardewValley/StardewValley/SDKs/WeGameRail/**" />
+		<Compile Include="../Shims/**/*.cs" />
+		<EmbeddedResource Include="../../port/StardewValley/StardewValley.Icon.bmp" LogicalName="StardewValley.Icon.bmp" WithCulture="false" />
+		<EmbeddedResource Include="../../port/StardewValley/StardewValley.Icon.ico" LogicalName="StardewValley.Icon.ico" WithCulture="false" />
+	</ItemGroup>
+	<ItemGroup>
+		<ProjectReference Include="../../src/FNA/FNA.Core.csproj" />
+		<ProjectReference Include="../GameData/StardewValley.GameData.csproj" />
+		<ProjectReference Include="../xTile/xTile.csproj" />
+		<ProjectReference Include="../BmFont/BmFont.csproj" />
+		<Reference Include="Lidgren.Network"><HintPath>../../libs/Lidgren.Network.dll</HintPath></Reference>
+		<Reference Include="System.Data.HashFunction.Interfaces"><HintPath>../../libs/System.Data.HashFunction.Interfaces.dll</HintPath></Reference>
+		<Reference Include="System.Data.HashFunction.Core"><HintPath>../../libs/System.Data.HashFunction.Core.dll</HintPath></Reference>
+		<Reference Include="System.Data.HashFunction.xxHash"><HintPath>../../libs/System.Data.HashFunction.xxHash.dll</HintPath></Reference>
+	</ItemGroup>
+</Project>

@@ -28,7 +28,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const STEPS = ["pack", "file"];
 // The newest build in patch-notes.json that needs a new game file: bump it
 // with every build that changes the game file.
-const GAME_FILE_BUILD = 10;
+const GAME_FILE_BUILD = 16;
 const STEAM_APP = 960090;
 
 const args = process.argv.slice(2);

@@ -151,8 +151,7 @@ public final class BrowserMinecraftMain {
                 throw t;
             }
             InlineExecutorService.activateMainLoopDrain();
-            clampRenderDistance();
-            configureFrameOptions();
+            applyBrowserOptions(gameDirectory);
             benchmarkSeedApplied = false;
             BrowserSkinTextureCompat.installRuntimeProbe();
             BrowserGpu.reportSuccess(
@@ -253,7 +252,10 @@ public final class BrowserMinecraftMain {
                         "26.2",
                         "release",
                         true,
-                        true,
+                        // disableChat. True restricted chat "by the launcher" on
+                        // every remote world (friends' worlds, MC-Web Server):
+                        // no sending and no player messages shown.
+                        false,
                         false,
                         false,
                         false,
@@ -373,68 +375,199 @@ public final class BrowserMinecraftMain {
             + ".get('mcweb_worldtype') || '';", args = {})
     private static native String requestedBenchmarkWorldType();
 
+    /** Written once the first-launch video defaults have been applied. */
+    private static final String OPTIONS_MARKER = "mcweb-options-v3.txt";
+    private static final String FPS_MARKER = "mcweb-fps60-v1.txt";
+    private static final String SPEED_MARKER = "mcweb-speed-v27.txt";
+    private static final int LOW_END_FRAMERATE_LIMIT = 60;
     /**
-     * Sets render distance after construction, defaulting to what the heap can mesh.
-     *
-     * <p>Set here rather than in the pre-seeded {@code options.txt}: the file
-     * is written before the client starts, but a {@code renderDistance:8} line
-     * in it demonstrably did not stick — the option still read 16 in-world —
-     * whereas this runs against the constructed {@code Options} and is
-     * verifiable from the same probe that reads it.</p>
-     *
-     * <p>Why at all: the default 16 gives a {@code ViewArea} of 33*33*24 =
-     * 26136 sections. The Wasm heap runs out a few frames into meshing, and the
-     * resulting bare {@code OutOfMemoryError} stops the frame pump permanently
-     * — which is the "terrain does not render" symptom, not anything wrong in
-     * the section pipeline (measured healthy: visible/compiled/renderable all
-     * climb until the crash). 8 is 17*17*24 = 6936 sections.</p>
+     * Render distance on weak devices, and the most they may select. v3 (build
+     * 17) re-applies the defaults once: render and simulation distance 3. The
+     * server fully generates everything within the simulation distance, so a
+     * lower render distance alone did not reduce generation (vanilla's
+     * simulation minimum of 5 is lowered to 2 by the build's Options patch).
      */
-    private static void clampRenderDistance() {
+    private static final int LOW_END_RENDER_DISTANCE = 3;
+    private static final int LOW_END_MAX_RENDER_DISTANCE = 8;
+    private static final int LOW_END_SIMULATION_DISTANCE = 3;
+    private static final int LOW_END_MAX_SIMULATION_DISTANCE = 6;
+
+    private static boolean lowEnd;
+
+    /** True on the weak-device path chosen by the page (see webgpu-host.js). */
+    public static boolean lowEnd() {
+        return lowEnd;
+    }
+
+    /**
+     * Video options for the browser, applied after construction.
+     *
+     * <p>The first launch of this build applies browser defaults once and
+     * writes a marker; after that the player's own choices in options.txt are
+     * kept (it syncs to IndexedDB with the other client files). Earlier builds
+     * forced render distance 8, VSync off and 260 FPS on every launch, which
+     * threw away whatever the player picked in Video Settings.</p>
+     *
+     * <p>Why defaults at all: Mojang's default render distance of 16 gives a
+     * {@code ViewArea} of 33*33*24 = 26136 sections and the Wasm heap runs out
+     * a few frames into meshing; 8 is 17*17*24 = 6936. On weak devices (the
+     * 2-core Chromebook) the lowest settings are the default instead.</p>
+     *
+     * <p>Query parameters still override, for that launch.</p>
+     */
+    private static void applyBrowserOptions(File gameDirectory) {
         try {
-            // Set unconditionally rather than only clamping down, so a requested
-            // distance is the distance measured. The old form was a one-sided
-            // clamp, which silently left Mojang's default in place whenever the
-            // request was at or above it.
-            int requested = requestedRenderDistance();
-            if (minecraft.options.renderDistance().get() != requested) {
-                minecraft.options.renderDistance().set(requested);
+            lowEnd = isLowEndDevice();
+            File marker = new File(gameDirectory, OPTIONS_MARKER);
+            boolean firstLaunch = !marker.exists();
+            if (firstLaunch) {
+                if (lowEnd) {
+                    applyLowEndDefaults(minecraft.options);
+                    trySet(minecraft.options.enableVsync(), false);
+                    trySet(minecraft.options.framerateLimit(), LOW_END_FRAMERATE_LIMIT);
+                } else {
+                    minecraft.options.renderDistance().set(BROWSER_RENDER_DISTANCE);
+                    minecraft.options.enableVsync().set(false);
+                    minecraft.options.framerateLimit().set(260);
+                }
             }
-            BrowserGpu.reportProgress(
-                    "options:renderDistance=" + minecraft.options.renderDistance().get()
-            );
+            // Build 19: vsync on a weak device snaps any frame slower than
+            // 16.7 ms to the next refresh, so 20 ms frames ran at 30 FPS.
+            // Vsync off with a 60 limit paces frames by time instead. Applied
+            // once to existing low-end installs without touching their other
+            // settings (the v3 marker stays as it is).
+            File fpsMarker = new File(gameDirectory, FPS_MARKER);
+            if (lowEnd && !fpsMarker.exists()) {
+                trySet(minecraft.options.enableVsync(), false);
+                trySet(minecraft.options.framerateLimit(), LOW_END_FRAMERATE_LIMIT);
+                minecraft.options.save();
+                java.nio.file.Files.writeString(fpsMarker.toPath(), "vsync off, 60 fps" + System.lineSeparator(), StandardCharsets.UTF_8);
+            }
+            // Build 27: once, on weak devices (now including every Chromebook),
+            // the three settings that keep sections off the fast terrain
+            // renderer or make each rebuild dearer. Smooth Lighting alone sends
+            // every section back to vanilla meshing. The rest stays the player's.
+            File speedMarker = new File(gameDirectory, SPEED_MARKER);
+            if (lowEnd && !firstLaunch && !speedMarker.exists()) {
+                trySet(minecraft.options.ambientOcclusion(), false);
+                trySet(minecraft.options.biomeBlendRadius(), 0);
+                trySet(minecraft.options.chunkSectionFadeInTime(), 0.0);
+                minecraft.options.save();
+                java.nio.file.Files.writeString(speedMarker.toPath(), "flat lighting, no biome blend, no fade-in" + System.lineSeparator(), StandardCharsets.UTF_8);
+            } else if (firstLaunch && !speedMarker.exists()) {
+                java.nio.file.Files.writeString(speedMarker.toPath(), "first launch defaults" + System.lineSeparator(), StandardCharsets.UTF_8);
+            }
+            String requestedDistance = requestedRenderDistanceParam();
+            if (requestedDistance != null && !requestedDistance.isEmpty()) {
+                minecraft.options.renderDistance().set(requestedRenderDistance());
+            }
+            if (hasQueryParam("mcweb_vsync")) {
+                minecraft.options.enableVsync().set(requestedVsync());
+            }
+            if (hasQueryParam("mcweb_max_fps")) {
+                minecraft.options.framerateLimit().set(requestedMaxFps());
+            }
+            enforceOptionLimits();
+            if (firstLaunch) {
+                minecraft.options.save();
+                java.nio.file.Files.writeString(marker.toPath(),
+                        lowEnd ? "low-end defaults\n" : "browser defaults\n", StandardCharsets.UTF_8);
+            }
+            BrowserGpu.reportProgress("options:lowEnd=" + lowEnd
+                    + " firstLaunch=" + firstLaunch
+                    + " renderDistance=" + minecraft.options.renderDistance().get()
+                    + " simulationDistance=" + minecraft.options.simulationDistance().get()
+                    + " vsync=" + minecraft.options.enableVsync().get()
+                    + " maxFps=" + minecraft.options.framerateLimit().get());
         } catch (Throwable optionFailure) {
-            // A clamp that fails is a performance problem, not a boot problem.
+            // Options that fail to apply are a performance problem, not a boot problem.
             BrowserGpu.reportProgress(
-                    "options:renderDistance-failed:" + optionFailure.getClass().getName()
+                    "options:apply-failed:" + optionFailure.getClass().getName()
             );
         }
     }
 
     /**
-     * Browser defaults for the real Minecraft video options.
-     *
-     * <p>The browser filesystem is in-memory, so the repository-level
-     * {@code minecraft/options.txt} is not the file read by the constructed
-     * client. Apply these defaults to Minecraft's own {@code OptionInstance}s,
-     * exactly as the Video Settings screen would. Query parameters retain a
-     * deterministic test/manual override; later in-game changes are observed
-     * by {@link BrowserFramePump} and immediately reconfigure the host.</p>
+     * The lowest-cost real Minecraft settings, set through the same
+     * {@code OptionInstance}s the Video Settings screen uses (which also
+     * switches the preset to Custom). Cheaper chunk meshing comes mostly from
+     * here: flat lighting, no biome blending and opaque leaves each remove
+     * work from every section rebuild.
      */
-    private static void configureFrameOptions() {
+    private static void applyLowEndDefaults(net.minecraft.client.Options options) {
+        trySet(options.renderDistance(), LOW_END_RENDER_DISTANCE);
+        trySet(options.simulationDistance(), LOW_END_SIMULATION_DISTANCE);
+        trySet(options.ambientOcclusion(), false);
+        trySet(options.biomeBlendRadius(), 0);
+        trySet(options.cutoutLeaves(), false);
+        trySet(options.improvedTransparency(), false);
+        trySet(options.cloudStatus(), net.minecraft.client.CloudStatus.OFF);
+        trySet(options.particles(), net.minecraft.server.level.ParticleStatus.MINIMAL);
+        trySet(options.entityShadows(), false);
+        trySet(options.entityDistanceScaling(), 0.5);
+        trySet(options.weatherRadius(), 3);
+        trySet(options.mipmapLevels(), 0);
+        trySet(options.textureFiltering(), net.minecraft.client.TextureFilteringMethod.NONE);
+        trySet(options.prioritizeChunkUpdates(), net.minecraft.client.PrioritizeChunkUpdates.NONE);
+        trySet(options.chunkSectionFadeInTime(), 0.0);
+        trySet(options.menuBackgroundBlurriness(), 0);
+        trySet(options.bobView(), false);
+        trySet(options.vignette(), false);
+        trySet(options.screenEffectScale(), 0.0);
+    }
+
+    /** One option at a time: a setter that throws must not cost the rest. */
+    private static <T> void trySet(net.minecraft.client.OptionInstance<T> option, T value) {
         try {
-            boolean vsync = requestedVsync();
-            int maxFps = requestedMaxFps();
-            minecraft.options.enableVsync().set(vsync);
-            minecraft.options.framerateLimit().set(maxFps);
-            BrowserGpu.reportProgress("options:vsync="
-                    + minecraft.options.enableVsync().get()
-                    + " maxFps=" + minecraft.options.framerateLimit().get());
-        } catch (Throwable optionFailure) {
-            BrowserGpu.reportProgress(
-                    "options:frame-pacing-failed:" + optionFailure.getClass().getName()
-            );
+            option.set(value);
+        } catch (Throwable failure) {
+            BrowserGpu.reportProgress("options:set-failed " + option + " " + failure.getClass().getName());
         }
     }
+
+    /**
+     * Weak devices only: keeps Video Settings from selecting settings that
+     * cannot run there. The Fancy and Fabulous presets set render distance 16
+     * (out of heap on the Chromebook: dragging the preset slider through Fancy
+     * crashed the game), so picking either falls back to the low-end defaults.
+     * Called before every frame: slider input arrives between frames, so this
+     * runs before the new value is ever rendered.
+     */
+    static void enforceOptionLimits() {
+        if (!lowEnd || minecraft == null) {
+            return;
+        }
+        net.minecraft.client.Options options = minecraft.options;
+        net.minecraft.client.GraphicsPreset preset = options.graphicsPreset().get();
+        if (preset == net.minecraft.client.GraphicsPreset.FANCY
+                || preset == net.minecraft.client.GraphicsPreset.FABULOUS) {
+            applyLowEndDefaults(options);
+            BrowserGpu.reportProgress("options:preset-" + preset.getSerializedName() + "-replaced-by-low-end");
+        }
+        if (options.renderDistance().get() > LOW_END_MAX_RENDER_DISTANCE) {
+            options.renderDistance().set(LOW_END_MAX_RENDER_DISTANCE);
+        }
+        if (options.simulationDistance().get() > LOW_END_MAX_SIMULATION_DISTANCE) {
+            options.simulationDistance().set(LOW_END_MAX_SIMULATION_DISTANCE);
+        }
+        if (options.improvedTransparency().get()) {
+            options.improvedTransparency().set(false);
+        }
+    }
+
+    @JS.Coerce
+    @JS(value = "const f = new URLSearchParams(globalThis.location?.search || '').get('mcweb_lowend');"
+            + "if (f === '1') return true; if (f === '0') return false;"
+            + "if (typeof globalThis.mcWebLowEnd === 'function') return globalThis.mcWebLowEnd() === true;"
+            + "const n = globalThis.navigator || {};"
+            + "return (Number(n.hardwareConcurrency) || 8) <= 4 || (Number(n.deviceMemory) || 8) <= 4"
+            + " || /\\bCrOS\\b/.test(n.userAgent || '');", args = {})
+    private static native boolean isLowEndDevice();
+
+    @JS.Coerce
+    @JS(value = "return new URLSearchParams(globalThis.location?.search || '').has(name);",
+            args = {"name"})
+    private static native boolean hasQueryParam(String name);
 
     @JS.Coerce
     @JS(value = "return new URLSearchParams(globalThis.location?.search || '')"

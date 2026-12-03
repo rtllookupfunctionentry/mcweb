@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<script src="/launcher/frame-shell.js"></script>
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="robots" content="noindex, nofollow, noarchive">
+	<title>Terraria</title>
+	<style>
+		html, body { margin: 0; height: 100%; background: #000; color: #ddd; font: 14px system-ui, sans-serif; overflow: hidden; }
+		#canvas { display: block; width: 100vw; height: 100vh; outline: none; }
+		#status { position: fixed; left: 12px; bottom: 12px; right: 12px; white-space: pre-wrap; text-shadow: 0 1px 2px #000; pointer-events: none; }
+		/* Bottom middle: the one edge Terraria leaves empty during play (hearts and map are
+		   top right, hotbar top left, chat bottom left). Clicks go through to the game. */
+		#host { position: fixed; left: 50%; bottom: 8px; transform: translateX(-50%); max-width: calc(100vw - 24px); box-sizing: border-box; padding: 5px 10px; background: rgba(0,0,0,.6); border-radius: 6px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+	</style>
+	<script type="module" src="./main.js"></script>
+</head>
+<body>
+	<!-- The game frame. The game itself comes from the player's own game file
+	     (served by ../sw.js from this browser's storage), never from the site. -->
+	<!-- class "canvas": the runtime finds the canvas to hand to the game thread by
+	     the selector ".canvas" (postpublish.mjs). -->
+	<canvas id="canvas" class="canvas" tabindex="0"></canvas>
+	<div id="status">Starting…</div>
+	<div id="host" hidden></div>
+</body>
+</html>

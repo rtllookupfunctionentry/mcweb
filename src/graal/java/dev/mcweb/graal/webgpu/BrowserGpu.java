@@ -44,9 +44,15 @@ public final class BrowserGpu {
     @JS(value = "globalThis.mcWebGpu.destroyTexture(handle);", args = {"handle"})
     public static native void destroyTexture(int handle);
 
-    @JS.Coerce
-    @JS(value = "return globalThis.mcWebGpu.createCommandEncoder();", args = {})
-    public static native int createCommandEncoder();
+    public static int createCommandEncoder() {
+        rawResult = 0;
+        createCommandEncoderRaw();
+        return rawResult;
+    }
+
+    @JSRawCall
+    @JS(value = "getExport('mcweb.gpu.result')(globalThis.mcWebGpu.createCommandEncoder() | 0);", args = {})
+    private static native void createCommandEncoderRaw();
 
     @JS.Coerce
     @JS(value = "return globalThis.mcWebGpu.createBuffer(label, usage, size);",
@@ -319,19 +325,18 @@ public final class BrowserGpu {
             int rowsPerImage
     );
 
-    @JS.Coerce
-    @JS(value = "globalThis.mcWebGpu.clearColorTexture(encoder, texture, r, g, b, a);",
-            args = {"encoder", "texture", "r", "g", "b", "a"})
-    public static native void clearColorTexture(
-            int encoder,
-            int texture,
-            float r,
-            float g,
-            float b,
-            float a
-    );
+    public static void clearColorTexture(int encoder, int texture, float r, float g, float b, float a) {
+        clearColorTextureRaw(encoder, texture, Float.floatToRawIntBits(r), Float.floatToRawIntBits(g),
+                Float.floatToRawIntBits(b), Float.floatToRawIntBits(a));
+    }
 
-    @JS.Coerce
+    @JSRawCall
+    @JS(value = "const h = globalThis.mcWebGpu;"
+            + "h.clearColorTexture(encoder, texture, h._f32(r), h._f32(g), h._f32(b), h._f32(a));",
+            args = {"encoder", "texture", "r", "g", "b", "a"})
+    private static native void clearColorTextureRaw(int encoder, int texture, int r, int g, int b, int a);
+
+    @JSRawCall
     @JS(value = "globalThis.mcWebGpu.copyTexture(encoder, source, destination, "
             + "sourceX, sourceY, destinationX, destinationY, width, height, mipLevel);",
             args = {"encoder", "source", "destination", "sourceX", "sourceY",
@@ -349,7 +354,7 @@ public final class BrowserGpu {
             int mipLevel
     );
 
-    @JS.Coerce
+    @JSRawCall
     @JS(value = "globalThis.mcWebGpu.copyBuffer(encoder, source, sourceOffset, destination, destinationOffset, size);",
             args = {"encoder", "source", "sourceOffset", "destination", "destinationOffset", "size"})
     public static native void copyBuffer(
@@ -361,7 +366,7 @@ public final class BrowserGpu {
             int size
     );
 
-    @JS.Coerce
+    @JSRawCall
     @JS(value = "globalThis.mcWebGpu.submit(encoder);", args = {"encoder"})
     public static native void submit(int encoder);
 
@@ -369,11 +374,17 @@ public final class BrowserGpu {
     @JS(value = "globalThis.mcWebGpu.configureCanvas(width, height);", args = {"width", "height"})
     public static native void configureCanvas(int width, int height);
 
-    @JS.Coerce
-    @JS(value = "return globalThis.mcWebGpu.acquireCanvasTexture();", args = {})
-    public static native int acquireCanvasTexture();
+    public static int acquireCanvasTexture() {
+        rawResult = 0;
+        acquireCanvasTextureRaw();
+        return rawResult;
+    }
 
-    @JS.Coerce
+    @JSRawCall
+    @JS(value = "getExport('mcweb.gpu.result')(globalThis.mcWebGpu.acquireCanvasTexture() | 0);", args = {})
+    private static native void acquireCanvasTextureRaw();
+
+    @JSRawCall
     @JS(value = "globalThis.mcWebGpu.present(handle);", args = {"handle"})
     public static native void present(int handle);
 
@@ -407,6 +418,44 @@ public final class BrowserGpu {
     @JS(value = "return globalThis.mcWebGpu.beginRenderPass(encoder, descriptorJson);",
             args = {"encoder", "descriptorJson"})
     public static native int beginRenderPass(int encoder, String descriptorJson);
+
+    /**
+     * Raw-call render pass for at most one colour attachment; see
+     * mcWebGpu.beginRenderPassRaw. Floats and the depth double travel as bit
+     * patterns so only i32 values cross the boundary.
+     */
+    public static int beginRenderPassSimple(int encoder, int colorMode, int colorView, boolean colorClear,
+            float r, float g, float b, float a, int depthView, boolean depthClear, double depth,
+            boolean hasArea, int x, int y, int width, int height, int passHeight) {
+        long depthBits = Double.doubleToRawLongBits(depth);
+        rawResult = 0;
+        beginRenderPassRaw(encoder, colorMode, colorView, colorClear ? 1 : 0,
+                Float.floatToRawIntBits(r), Float.floatToRawIntBits(g),
+                Float.floatToRawIntBits(b), Float.floatToRawIntBits(a),
+                depthView, depthClear ? 1 : 0, (int) (depthBits >>> 32), (int) depthBits,
+                hasArea ? 1 : 0, x, y, width, height, passHeight);
+        return rawResult;
+    }
+
+    @JSRawCall
+    @JS(value = "const g = globalThis.mcWebGpu;"
+            + "getExport('mcweb.gpu.result')(g.beginRenderPassRaw(encoder, colorMode, colorView, colorClear,"
+            + " g._f32(r), g._f32(gr), g._f32(b), g._f32(a), depthView, depthClear, g._f64(depthHi, depthLo),"
+            + " hasArea, x, y, width, height, passHeight) | 0);",
+            args = {"encoder", "colorMode", "colorView", "colorClear", "r", "gr", "b", "a",
+                    "depthView", "depthClear", "depthHi", "depthLo", "hasArea", "x", "y",
+                    "width", "height", "passHeight"})
+    private static native void beginRenderPassRaw(int encoder, int colorMode, int colorView, int colorClear,
+            int r, int gr, int b, int a, int depthView, int depthClear, int depthHi, int depthLo,
+            int hasArea, int x, int y, int width, int height, int passHeight);
+
+    /** Return slot for raw imports, which cannot return a value themselves. */
+    private static int rawResult;
+
+    @WasmExport(value = "mcweb.gpu.result", comment = "Receive an i32 result from a raw GPU import")
+    public static void setRawResult(int value) {
+        rawResult = value;
+    }
 
     @JS.Coerce
     @JS(value = "globalThis.mcWebGpu.rpEnd(pass);", args = {"pass"})
@@ -656,19 +705,21 @@ public final class BrowserGpu {
     @JS(value = "globalThis.mcWebGpu.rpPopDebugGroup(pass);", args = {"pass"})
     public static native void rpPopDebugGroup(int pass);
 
-    @JS.Coerce
-    @JS(value = "globalThis.mcWebGpu.clearColorAndDepth(encoder, colorTexture, r, g, b, a, depthTexture, depth);",
-            args = {"encoder", "colorTexture", "r", "g", "b", "a", "depthTexture", "depth"})
-    public static native void clearColorAndDepth(
-            int encoder,
-            int colorTexture,
-            float r,
-            float g,
-            float b,
-            float a,
-            int depthTexture,
-            double depth
-    );
+    public static void clearColorAndDepth(int encoder, int colorTexture, float r, float g, float b, float a,
+            int depthTexture, double depth) {
+        long bits = Double.doubleToRawLongBits(depth);
+        clearColorAndDepthRaw(encoder, colorTexture, Float.floatToRawIntBits(r), Float.floatToRawIntBits(g),
+                Float.floatToRawIntBits(b), Float.floatToRawIntBits(a), depthTexture,
+                (int) (bits >>> 32), (int) bits);
+    }
+
+    @JSRawCall
+    @JS(value = "const h = globalThis.mcWebGpu;"
+            + "h.clearColorAndDepth(encoder, colorTexture, h._f32(r), h._f32(g), h._f32(b), h._f32(a),"
+            + " depthTexture, h._f64(depthHi, depthLo));",
+            args = {"encoder", "colorTexture", "r", "g", "b", "a", "depthTexture", "depthHi", "depthLo"})
+    private static native void clearColorAndDepthRaw(int encoder, int colorTexture, int r, int g, int b, int a,
+            int depthTexture, int depthHi, int depthLo);
 
     @JS.Coerce
     @JS(value = "globalThis.mcWebGpu.clearColorAndDepthRegion(encoder, colorTexture, r, g, b, a, depthTexture, depth, x, y, width, height);",
@@ -689,10 +740,15 @@ public final class BrowserGpu {
             int height
     );
 
-    @JS.Coerce
-    @JS(value = "globalThis.mcWebGpu.clearDepth(encoder, texture, depth);",
-            args = {"encoder", "texture", "depth"})
-    public static native void clearDepth(int encoder, int texture, double depth);
+    public static void clearDepth(int encoder, int texture, double depth) {
+        long bits = Double.doubleToRawLongBits(depth);
+        clearDepthRaw(encoder, texture, (int) (bits >>> 32), (int) bits);
+    }
+
+    @JSRawCall
+    @JS(value = "const h = globalThis.mcWebGpu; h.clearDepth(encoder, texture, h._f64(depthHi, depthLo));",
+            args = {"encoder", "texture", "depthHi", "depthLo"})
+    private static native void clearDepthRaw(int encoder, int texture, int depthHi, int depthLo);
 
     /** Apply Minecraft's current VSync choice and effective frame limit. */
     @JS.Coerce
@@ -744,13 +800,57 @@ public final class BrowserGpu {
         inputDispatcher.dispatch(name, first, second, third, fourth);
     }
 
-    @JS.Coerce
+    /** Every frame, so a raw int: a coerced long crossed as an interop value. */
+    public static void reportFrame(long count) {
+        reportFrameRaw((int) count);
+    }
+
+    @JSRawCall
     @JS(value = "if (globalThis.mcWebPump) globalThis.mcWebPump.frameReported(count);", args = {"count"})
-    public static native void reportFrame(long count);
+    private static native void reportFrameRaw(int count);
+
+    /**
+     * Gameplay emits hundreds of telemetry markers a second (one per packet).
+     * Each coerced String crossing adds an entry to the interop proxy WeakMap,
+     * whose ephemeron marking dominates the long main-thread GC pauses, so the
+     * per-packet/per-frame families are dropped here, before they cross,
+     * unless ?mcweb_log_all=1. Same prefixes the page already treats as chatty.
+     */
+    public static void reportProgress(String stage) {
+        if (stage != null && !logAllStages() && isChatty(stage)) {
+            return;
+        }
+        reportProgressNative(stage);
+    }
+
+    private static int logAll = -1;
+
+    /** False when reportProgress would drop chatty stages ("evt:", "packet:", ...) anyway. */
+    public static boolean chattyStagesWanted() {
+        return logAllStages();
+    }
+
+    private static boolean logAllStages() {
+        if (logAll < 0) {
+            logAll = queryLogAllStages() ? 1 : 0;
+        }
+        return logAll == 1;
+    }
+
+    private static boolean isChatty(String stage) {
+        return stage.startsWith("evt:") || stage.startsWith("packet:") || stage.startsWith("terrain:")
+                || stage.startsWith("gameplay-state:") || stage.startsWith("threads:")
+                || stage.startsWith("chunk:") || stage.startsWith("pumpslow:")
+                || stage.startsWith("levelload:") || stage.startsWith("server:tick");
+    }
+
+    @JS.Coerce
+    @JS(value = "return new URLSearchParams(globalThis.location?.search || '').has('mcweb_log_all');", args = {})
+    private static native boolean queryLogAllStages();
 
     @JS.Coerce
     @JS(value = "globalThis.__mcWebLastStage = stage; if (globalThis.mcWebGpu) globalThis.mcWebGpu.reportProgress(stage);", args = {"stage"})
-    public static native void reportProgress(String stage);
+    private static native void reportProgressNative(String stage);
 
     /**
      * Dedicated reload-probe channel. Unlike the general progress ring, this retains

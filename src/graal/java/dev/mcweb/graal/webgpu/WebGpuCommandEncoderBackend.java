@@ -57,6 +57,11 @@ final class WebGpuCommandEncoderBackend implements CommandEncoderBackend {
         if (activePass != 0) {
             throw new IllegalStateException("a render pass is already active");
         }
+        if (descriptor.colorAttachments().size() <= 1) {
+            activePass = beginSimpleRenderPass(descriptor);
+            activeRenderPass = new WebGpuRenderPass(activePass, device);
+            return activeRenderPass;
+        }
         StringBuilder spec = new StringBuilder(256);
         spec.append("{\"color\":[");
         int passHeight = 0;
@@ -113,6 +118,57 @@ final class WebGpuCommandEncoderBackend implements CommandEncoderBackend {
         activePass = BrowserGpu.beginRenderPass(handle(), spec.toString());
         activeRenderPass = new WebGpuRenderPass(activePass, device);
         return activeRenderPass;
+    }
+
+    /** Same descriptor as the JSON path, sent as numbers through a raw call. */
+    private int beginSimpleRenderPass(RenderPassDescriptor descriptor) {
+        int passHeight = 0;
+        int colorMode = 0;
+        int colorView = 0;
+        boolean colorClear = false;
+        float r = 0, g = 0, b = 0, a = 0;
+        List<RenderPassDescriptor.Attachment<Optional<Vector4fc>>> colorAttachments =
+                descriptor.colorAttachments();
+        if (!colorAttachments.isEmpty()) {
+            RenderPassDescriptor.Attachment<Optional<Vector4fc>> attachment = colorAttachments.get(0);
+            GpuTextureView view = attachment.textureView();
+            colorMode = 1;
+            if (view != null) {
+                colorMode = 2;
+                colorView = ((WebGpuTextureView) view).handle();
+                passHeight = ((WebGpuTextureView) view).webGpuTexture().getHeight(0);
+                Optional<Vector4fc> clear = attachment.clearValue();
+                if (clear.isPresent()) {
+                    Vector4fc color = clear.get();
+                    colorClear = true;
+                    r = color.x();
+                    g = color.y();
+                    b = color.z();
+                    a = color.w();
+                }
+            }
+        }
+        int depthView = 0;
+        boolean depthClear = false;
+        double depth = 0;
+        RenderPassDescriptor.Attachment<OptionalDouble> depthAttachment = descriptor.depthAttachment();
+        if (depthAttachment != null && depthAttachment.textureView() != null) {
+            WebGpuTextureView view = (WebGpuTextureView) depthAttachment.textureView();
+            if (passHeight == 0) {
+                passHeight = view.webGpuTexture().getHeight(0);
+            }
+            depthView = view.handle();
+            OptionalDouble clear = depthAttachment.clearValue();
+            if (clear.isPresent()) {
+                depthClear = true;
+                depth = clear.getAsDouble();
+            }
+        }
+        RenderPass.RenderArea area = descriptor.renderArea;
+        return BrowserGpu.beginRenderPassSimple(handle(), colorMode, colorView, colorClear, r, g, b, a,
+                depthView, depthClear, depth, area != null,
+                area != null ? area.x() : 0, area != null ? area.y() : 0,
+                area != null ? area.width() : 0, area != null ? area.height() : 0, passHeight);
     }
 
     @Override

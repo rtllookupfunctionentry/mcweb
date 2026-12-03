@@ -1,0 +1,111 @@
+/* McUI (mcui.js): Minecraft-style inventory slots and item tooltips.
+   Two looks, picked by whether the player's own game files could be read:
+   .mc     the game's look: grey bevelled slots in a grey panel, the game's font
+           (drawn from the player's own files), a dark tooltip with a purple edge
+   (none)  the site's look: rounded tiles with the item's initials, the site's font
+   One game pixel is --mc-px (2px), so a slot is 18 game pixels = 36px. */
+.mcui-panel, .mcui-slot, .mcui-tip { --mc-px: 2px; }
+
+/* ---- the panel ---- */
+.mcui-panel { display: flex; flex-direction: column; gap: 10px; width: fit-content; max-width: 100%; padding: 12px; border: 1px solid var(--ls-line); border-radius: calc(10px * var(--sq, 1)); background: var(--ls-panel2); }
+.mcui-panel.mc { gap: calc(4 * var(--mc-px)); padding: calc(5 * var(--mc-px)) calc(6 * var(--mc-px)) calc(6 * var(--mc-px)); border: var(--mc-px) solid #000; border-radius: calc(2 * var(--mc-px)); background: #c6c6c6;
+  box-shadow: inset var(--mc-px) var(--mc-px) 0 #fff, inset calc(-1 * var(--mc-px)) calc(-1 * var(--mc-px)) 0 #555, 0 6px 18px rgba(0, 0, 0, 0.28); color: #404040; }
+.mcui-text { display: inline-flex; align-items: center; min-width: 0; }
+.mcui-px { display: block; flex: none; max-width: 100%; image-rendering: pixelated; image-rendering: crisp-edges; image-rendering: pixelated; user-select: none; }
+.mcui-title .mcui-t, .mcui-row-label .mcui-t { color: var(--ls-muted); font: 700 11px var(--ls-font); letter-spacing: 0.06em; text-transform: uppercase; }
+.mcui-panel.mc .mcui-title .mcui-t, .mcui-panel.mc .mcui-row-label .mcui-t { color: #404040; }
+.mcui-row { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.mcui-panel.mc .mcui-row { gap: calc(2 * var(--mc-px)); }
+.mcui-slots { display: flex; flex-wrap: wrap; gap: 6px; }
+.mcui-panel.mc .mcui-slots { gap: 0; }
+/* a slot with a line under it (a count too big to sit on the icon) */
+.mcui-stack { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: calc(18 * var(--mc-px)); }
+.mcui-slots:has(> .mcui-stack), .mcui-panel.mc .mcui-slots:has(> .mcui-stack) { gap: 8px 10px; }
+.mcui-caption .mcui-t { color: var(--ls-text); font: 700 11.5px var(--ls-font); font-variant-numeric: tabular-nums; }
+.mcui-panel.mc .mcui-caption .mcui-t { color: #404040; }
+.mcui-panel.mc .mcui-row + .mcui-row { margin-top: calc(2 * var(--mc-px)); }
+
+/* ---- a slot ---- */
+.mcui-slot { position: relative; flex: none; display: grid; place-items: center; width: calc(18 * var(--mc-px)); height: calc(18 * var(--mc-px)); padding: 0; border: 1px solid var(--ls-line); border-radius: calc(8px * var(--sq, 1));
+  background: var(--ls-panel3); color: var(--ls-strong); font: inherit; cursor: default; -webkit-tap-highlight-color: transparent; transition: border-color var(--ls-fast), background var(--ls-fast); }
+.mcui-slot:hover, .mcui-slot[aria-expanded="true"] { border-color: var(--ls-line-strong); background: var(--ls-raised, var(--ls-panel3)); }
+.mcui-slot:focus-visible { outline: none; box-shadow: var(--ls-ring); }
+/* (under the pointer the item inside lifts a touch, not the tile, so its edge doesn't slip out from under the pointer; the game's look stays flat) */
+.mcui-slot:not(.mc) > :not(.mcui-count) { transition: transform 0.22s var(--ls-spring, ease-out); }
+.mcui-slot:not(.mc):is(:hover, [aria-expanded="true"]) > :not(.mcui-count) { transform: translateY(-1px) scale(1.08); }
+.mcui-slot.glint:not(.mc) { border-color: rgba(155, 109, 255, 0.55); }
+.mcui-slot.dim > :not(.mcui-count) { opacity: 0.45; }
+.mcui-initials { font: 750 12px var(--ls-font); letter-spacing: 0.01em; color: var(--ls-text); }
+.mcui-slot.r-uncommon .mcui-initials { color: #e5c453; }
+.mcui-slot.r-rare .mcui-initials { color: #5fd3e6; }
+.mcui-slot.r-epic .mcui-initials { color: #d98cff; }
+.mcui-count { position: absolute; right: 1px; bottom: 0; display: flex; justify-content: flex-end; pointer-events: none; }
+.mcui-count .mcui-t { padding: 0 4px; border-radius: calc(10px * var(--sq, 1));  background: var(--ls-bg); color: var(--ls-strong); font: 750 10px/14px var(--ls-font); font-variant-numeric: tabular-nums; box-shadow: none; transform: translate(5px, 5px); }
+/* a filled quota: a tick in the corner */
+.mcui-slot.done::after { content: ""; position: absolute; left: -4px; top: -4px; width: 14px; height: 14px; border-radius: 50%; corner-shape: round; background: #5c9e1f url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 9px no-repeat; box-shadow: 0 0 0 2px var(--ls-panel); }
+
+/* the game's look */
+.mcui-slot.mc { border: 0; border-radius: 0; background: #8b8b8b; color: #fff; box-shadow: inset var(--mc-px) var(--mc-px) 0 #373737, inset calc(-1 * var(--mc-px)) calc(-1 * var(--mc-px)) 0 #fff; transition: none; }
+.mcui-slot.mc::before { content: ""; position: absolute; inset: var(--mc-px); background: rgba(255, 255, 255, 0.5); opacity: 0; pointer-events: none; z-index: 2; }
+.mcui-slot.mc:hover::before, .mcui-slot.mc:focus-visible::before, .mcui-slot.mc[aria-expanded="true"]::before { opacity: 1; }
+.mcui-slot.mc:hover, .mcui-slot.mc[aria-expanded="true"] { background: #8b8b8b; }
+.mcui-slot.mc:focus-visible { outline: 2px solid var(--ls-accent); outline-offset: 1px; box-shadow: inset var(--mc-px) var(--mc-px) 0 #373737, inset calc(-1 * var(--mc-px)) calc(-1 * var(--mc-px)) 0 #fff; z-index: 3; }
+.mcui-slot.mc .mcui-initials { color: #fff; font-size: 11px; text-shadow: 1px 1px 0 #3f3f3f; }
+.mcui-slot.mc .mcui-count { right: var(--mc-px); bottom: 0; z-index: 3; }
+.mcui-slot.mc .mcui-count .mcui-t { padding: 0; background: none; box-shadow: none; color: #fff; font: 700 11px/1 var(--ls-font); text-shadow: 1px 1px 0 #3f3f3f; transform: none; margin-bottom: 2px; }
+.mcui-slot.mc.done::after { left: -3px; top: -3px; box-shadow: 0 0 0 1px #2f5210; z-index: 3; }
+.mcui-icon { display: block; width: calc(16 * var(--mc-px)); height: calc(16 * var(--mc-px)); object-fit: cover; object-position: top; image-rendering: pixelated; user-select: none; }
+/* enchanted: a purple sheen that drifts across the icon (and only where the icon is drawn) */
+.mcui-glint { position: absolute; inset: var(--mc-px); pointer-events: none; mix-blend-mode: screen; opacity: 0.75;
+  background: linear-gradient(115deg, transparent 20%, rgba(150, 70, 255, 0.85) 38%, rgba(190, 120, 255, 0.35) 46%, transparent 60%, rgba(150, 70, 255, 0.6) 78%, transparent 92%) 0 0 / 300% 100%;
+  -webkit-mask: var(--mc-mask) top / 100% auto no-repeat; mask: var(--mc-mask) top / 100% auto no-repeat; animation: mcui-glint 5s linear infinite; }
+@keyframes mcui-glint { from { background-position: 150% 0; } to { background-position: -150% 0; } }
+/* a block: its texture on the three faces of a small cube */
+.mcui-cube { position: relative; display: block; width: calc(16 * var(--mc-px)); height: calc(16 * var(--mc-px)); }
+.mcui-cube i { position: absolute; width: 50%; height: 50%; transform-origin: 0 0; background: var(--mc-side) top / 100% auto no-repeat; image-rendering: pixelated; }
+.mcui-cube .t { left: 0; top: 25%; background-image: var(--mc-top); transform: matrix(1, -0.5, 1, 0.5, 0, 0); }
+.mcui-cube .l { left: 0; top: 25%; transform: matrix(1, 0.5, 0, 1, 0, 0); filter: brightness(0.8); }
+.mcui-cube .r { left: 50%; top: 50%; transform: matrix(1, -0.5, 0, 1, 0, 0); filter: brightness(0.6); }
+
+/* ---- the tooltip ---- */
+.mcui-tip { position: fixed; z-index: 1000; left: 0; top: 0; display: flex; flex-direction: column; gap: 3px; max-width: min(360px, calc(calc(100 * var(--lx-vw, 1vw)) - 12px)); padding: 9px 12px; border: 1px solid var(--ls-line-strong, var(--ls-line)); border-radius: calc(10px * var(--sq, 1));
+  background: var(--ls-panel); box-shadow: var(--ls-e2, var(--ls-shadow)); color: var(--ls-text); font: 13px/1.4 var(--ls-font); pointer-events: none; animation: mcui-tip 0.16s var(--ls-ease-out, ease-out); }
+/* (it fades and grows in a touch from where it points; JS places it by left/top, so transform is free) */
+@keyframes mcui-tip { from { opacity: 0; transform: translateY(3px) scale(0.96); } }
+.mcui-tip-line { display: flex; min-height: 0; overflow-wrap: anywhere; }
+.mcui-tip .mcui-t { font-weight: 550; }
+.mcui-tip-line:first-child .mcui-t { font-weight: 700; color: var(--ls-strong); }
+.mcui-tip .t-uncommon { color: #e5c453 !important; }
+.mcui-tip .t-rare { color: #5fd3e6 !important; }
+.mcui-tip .t-epic { color: #d98cff !important; }
+.mcui-tip .t-grey, .mcui-tip .t-note { color: var(--ls-muted); }
+.mcui-tip .t-curse { color: var(--ls-red); }
+.mcui-tip .t-lore { color: #b493ff; font-style: italic; }
+/* reward gear: the effects (the game's blue) and "Can't be renamed"; a blank line before them */
+.mcui-tip .t-effect { color: #8592ff; }
+.mcui-tip .t-dark { color: var(--ls-faint); }
+.mcui-tip-line.blank { height: 4px; }
+/* the game's: a near-black box with a purple edge, square corners, lines in the game's font */
+.mcui-tip.mc { gap: var(--mc-px); padding: calc(3 * var(--mc-px)) calc(4 * var(--mc-px)); border: var(--mc-px) solid; border-image: linear-gradient(180deg, rgba(80, 0, 255, 0.8), rgba(40, 0, 127, 0.8)) 1; border-radius: 0;
+  background: rgba(16, 0, 16, 0.96); background-clip: padding-box; box-shadow: 0 0 0 var(--mc-px) rgba(16, 0, 16, 0.96), 0 8px 24px rgba(0, 0, 0, 0.45); color: #fff; }
+.mcui-tip.mc .mcui-tip-line:first-child { margin-bottom: var(--mc-px); }
+.mcui-tip.mc .mcui-t { font: 600 13px/1.25 var(--ls-font); text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.6); }
+.mcui-tip.mc .t-common { color: #fff; }
+.mcui-tip.mc .mcui-tip-line:first-child .t-common { color: #fff; }
+.mcui-tip.mc .t-uncommon { color: #ffff55 !important; }
+.mcui-tip.mc .t-rare { color: #55ffff !important; }
+.mcui-tip.mc .t-epic { color: #ff55ff !important; }
+.mcui-tip.mc .t-grey, .mcui-tip.mc .t-note { color: #aaa; }
+.mcui-tip.mc .t-curse { color: #ff5555; }
+.mcui-tip.mc .t-lore { color: #c36bff; }
+.mcui-tip.mc .t-effect { color: #5555ff; }
+.mcui-tip.mc .t-dark { color: #555; }
+.mcui-tip.mc .mcui-tip-line.blank { height: calc(8 * var(--mc-px)); }
+
+@media (max-width: 420px) { .mcui-tip.mc { --mc-px: 1.5px; } }
+@media (prefers-reduced-motion: reduce) {
+  .mcui-glint { animation: none; background-position: 40% 0; }
+  .mcui-tip { animation: none; }
+  .mcui-slot, .mcui-slot > * { transition: none; }
+  .mcui-slot:not(.mc):is(:hover, [aria-expanded="true"]) > :not(.mcui-count) { transform: none; }
+}

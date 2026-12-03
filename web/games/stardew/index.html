@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en" class="sv-locked" data-game="stardew" data-lock="sv">
+<head>
+  <meta charset="utf-8">
+  <!-- The Launcher loading screen (covers the game until it is really showing): launcher/loading.js -->
+  <script src="/launcher/loading.js"></script>
+  <!-- Controllers on the page and in the game (a controller mouse for games without their own controls): launcher/gamepad.js -->
+  <script src="/launcher/gamepad.js" defer></script>
+  <!-- Fullscreen, screen awake, overlay mute, FPS, controls, maintenance: launcher/gameshell.js -->
+  <script src="/launcher/controls.js" defer></script>
+  <script src="/launcher/gameshell.js" defer></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <script>
+    // (the same on every game page) The first paint shows this game's install state as this browser
+    // last saw it, so nothing flashes "not loaded yet" while the page's own check runs. With nothing
+    // remembered, a quiet "checking" look until a quick look at the install record. The page's script
+    // confirms it (GamePage.settle), which is remembered for next time. The light theme is set here too.
+    (() => {
+      const root = document.documentElement, { game, lock } = root.dataset, KEY = `gp-page:${game}`;
+      const read = () => { try { return JSON.parse(localStorage.getItem(KEY)) || null; } catch { return null; } };
+      // (a Chromebook or a small machine: no idle motion here, the games need the GPU)
+      try { if (/CrOS/.test(navigator.userAgent) || (navigator.deviceMemory || 8) <= 4 || (navigator.hardwareConcurrency || 8) <= 4) root.classList.add("gp-lite"); } catch {}
+      const look = (state) => {
+        root.classList.toggle(`${lock}-locked`, state !== "ready");
+        root.classList.toggle(`${lock}-ready`, state === "ready");
+        root.classList.toggle(`${lock}-leftovers`, state === "leftovers");
+      };
+      const last = read();
+      if (last?.state) { look(last.state); root.classList.add("gp-confirming"); }
+      else {
+        root.classList.add("gp-checking");
+        const [cacheName, url] = game === "minecraft" ? ["mcweb-dev-build-v1", "/dev/graal/current.json"] : [`${game}-meta`, `/games/${game}/__install.json`];
+        const has = (path) => (globalThis.caches ? caches.match(path, { cacheName }).then(Boolean, () => false) : false);
+        Promise.all([has(url), game !== "minecraft" && has(`/games/${game}/__partial.json`)]).then(([ready, part]) => {
+          if (!root.classList.contains("gp-checking")) return; // the page's own check came first
+          look(ready ? "ready" : part ? "leftovers" : "none");
+          root.classList.replace("gp-checking", "gp-confirming");
+        });
+      }
+      // Each remembered part goes in as soon as the parser has closed its element (before it's painted).
+      const todo = new Map();
+      for (const [id, text, state] of last?.texts || [["runtime-status", "Checking this browser…", "checking"]]) {
+        todo.set(id, (el) => { el.textContent = text; if (state) el.dataset.state = state; else delete el.dataset.state; });
+      }
+      const banner = (id, text, open) => text && todo.set(id, (el) => {
+        el.querySelector(".lx-banner-text").textContent = text;
+        el.classList.toggle("open", !!open);
+        el.hidden = false;
+      });
+      // (first time here: the launcher's last banner for this game, else its main one, so it doesn't push the page down later)
+      banner("site-banner", last ? last.banner : (() => { try { return JSON.parse(localStorage.getItem("lx-game-banners") || "{}")[game] || localStorage.getItem("lx-banner"); } catch { return null; } })());
+      banner("end-banner", last?.end?.text, last?.end?.open);
+      // The update box, as launcher/builds.js paints it.
+      if (last?.update) todo.set("update-needed", (box) => {
+        const { optional, label, text, url } = last.update;
+        const strong = document.createElement("strong");
+        strong.textContent = label;
+        let parts = [strong, ` ${text}`];
+        if (/^https:\/\//.test(url)) {
+          const a = document.createElement("a"), go = document.createElement("span");
+          Object.assign(a, { href: url, target: "_blank", rel: "noopener noreferrer" });
+          go.className = "update-needed-go";
+          go.textContent = "UPDATE NOW ↗";
+          a.append(...parts, " ", go);
+          parts = [a];
+        }
+        box.classList.toggle("optional", !!optional);
+        box.replaceChildren(...parts);
+        box.hidden = false;
+      });
+      const fill = () => {
+        for (const [id, apply] of todo) {
+          const el = document.getElementById(id);
+          if (el && (el.nextSibling || document.readyState !== "loading")) { todo.delete(id); apply(el); }
+        }
+        if (!todo.size) watch.disconnect();
+      };
+      const watch = new MutationObserver(fill);
+      watch.observe(root, { childList: true, subtree: true });
+      document.addEventListener("DOMContentLoaded", () => { fill(); watch.disconnect(); }, { once: true });
+
+      globalThis.GamePage = Object.freeze({
+        // state: what the page's check found ("ready", "none" or "leftovers"). booted: signed in too, so
+        // PLAY, the update box and the banner are real now: the guess is over, and this is remembered.
+        settle(state, booted) {
+          root.classList.remove("gp-checking");
+          if (!booted) return;
+          root.classList.remove("gp-confirming");
+          const $ = (id) => document.getElementById(id);
+          // (an error on the status line isn't the state's usual look: keep the last good one)
+          if (($("runtime-status")?.dataset.state || "") !== { ready: "accepted", none: "", leftovers: "locked" }[state]) return;
+          const box = $("update-needed"), a = box?.querySelector("a");
+          const shown = (id) => ($(id) && !$(id).hidden ? $(id) : null);
+          try {
+            localStorage.setItem(KEY, JSON.stringify({
+              state,
+              texts: (root.dataset.remember || "runtime-status").split(" ").map((id) => [id, $(id)?.textContent || "", $(id)?.dataset.state || ""]),
+              update: shown("update-needed") && {
+                optional: box.classList.contains("optional"), label: box.querySelector("strong")?.textContent || "", url: a?.href || "",
+                text: [...(a || box).childNodes].filter((n) => n.nodeType === 3).map((n) => n.data).join("").trim(),
+              },
+              banner: shown("site-banner")?.textContent.trim() || "",
+              end: shown("end-banner") && { open: $("end-banner").classList.contains("open"), text: $("end-banner").textContent.trim() },
+            }));
+          } catch {}
+        },
+      });
+    })();
+  </script>
+  <link rel="stylesheet" href="/site.css">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="preload" href="/fonts/launcher-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/social/social.css">
+  <link rel="stylesheet" href="/games/stardew/stardew.css">
+  <link rel="icon" href="/mcweb-icon.svg" type="image/svg+xml">
+  <meta name="description" content="Stardew Valley in the browser.">
+  <title>Stardew Valley · Launcher</title>
+  <!-- The console layouts' look for this page (only with Row or Tiles on): launcher/gamepage-console.css -->
+  <link rel="stylesheet" href="/launcher/gamepage-console.css">
+</head>
+<body>
+  <div id="sv-stage" class="sv-stage" hidden>
+    <button id="sv-window-quit" class="sv-window-quit" type="button" hidden>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>Quit game
+    </button>
+  </div>
+
+  <div id="fullscreen-return" class="fullscreen-return" role="dialog" aria-modal="true" aria-labelledby="fullscreen-return-title" hidden>
+    <div class="panel fullscreen-return-panel">
+      <h2 id="fullscreen-return-title">You left fullscreen</h2>
+      <p>The game is still running. Go back to keep playing, or quit to the game page. The game saves when you go to bed at the end of each day.</p>
+      <button id="fullscreen-return-button" class="mc-button mc-button-green mc-button-big" type="button">BACK TO FULLSCREEN</button>
+      <div class="sv-return-row">
+        <button id="fullscreen-return-dismiss" class="text-button" type="button">Keep playing in a window</button>
+        <button id="fullscreen-return-quit" class="text-button sv-quit-link" type="button">Quit game</button>
+      </div>
+    </div>
+  </div>
+
+  <main class="site">
+    <div id="dev-shell" class="site-shell">
+      <div id="site-banner" class="lx-banner" role="status" hidden>
+        <span class="lx-banner-ic"><svg class="ls-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg></span>
+        <span class="lx-banner-text"></span>
+      </div>
+      <header class="mc-top">
+        <a class="mc-back" href="/#/library/stardew"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>Library</a>
+        <a class="mc-brand" href="/" title="Back to the launcher"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="gp-logo-f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#36afff"/><stop offset="1" stop-color="#1567c2"/></linearGradient><linearGradient id="gp-logo-h" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".3"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient></defs><rect width="24" height="24" rx="6.5" fill="#0c4a86"/><rect width="24" height="22.4" rx="6.5" fill="url(#gp-logo-f)"/><rect x=".5" y=".5" width="23" height="21.4" rx="6" fill="none" stroke="url(#gp-logo-h)"/><g fill="#fff" stroke="#fff" stroke-linecap="round" stroke-linejoin="round"><path d="M6.6 5.6v12.8h11" fill="none" stroke-width="2.7"/><path d="M11 7.4v7l5.9-3.5z" stroke-width="1.4"/></g></svg>LAUNCHER</a>
+      </header>
+      <div class="gp-layout">
+      <header class="hero sv-hero">
+        <div class="hero-text">
+          <h1><img class="hero-logo" src="/launcher/logos/stardew.webp" alt="Stardew Valley" draggable="false"></h1>
+          <p>Stardew Valley 1.6 in your browser,. No music in this version; sound effects and ambience stay.</p>
+        </div>
+      </header>
+
+      <aside class="gp-side" aria-label="Stardew Valley in this browser">
+        <div class="gp-action">
+          <p id="runtime-status" class="dev-status" role="status" aria-live="polite">Game: not loaded yet.</p>
+          <button id="sv-play" class="mc-button mc-button-green mc-button-big gp-play" type="button" disabled>PLAY STARDEW VALLEY</button>
+          <button id="load-game-file" class="mc-button" type="button">LOAD GAME FILE</button>
+          <div id="runtime-progress" class="dev-progress" hidden><span id="runtime-progress-bar"></span></div>
+          <p id="runtime-progress-label" class="fine-print" hidden></p>
+          <p id="update-needed" class="update-needed" role="status" hidden></p>
+        </div>
+      </aside>
+
+      <div class="mc-steps">
+      <section class="panel step step-get">
+        <h2><span class="step-n">1</span>Get the game</h2>
+        <div id="sv-get-help">
+          <ol class="howto">
+            <li>Download this game's file (<code>Stardew_&lt;build&gt;.svgame</code>) from the Downloads folder on Google Drive.</li>
+            <li>Click <strong>LOAD GAME FILE</strong> and pick it.</li>
+          </ol>
+          <p class="fine-print">It's installed in this browser, and your saves stay here. Once it's loaded you can delete the downloaded file. Do this once on each device.</p>
+        </div>
+        <div id="sv-update-help">
+          <p class="fine-print">To update, download the new game file from the Downloads folder on Google Drive and load it here with <strong>LOAD GAME FILE</strong>. It replaces the old version; your saves stay.</p>
+          <p class="fine-print">If loading stops because this browser is out of space (its storage quota), open <strong>More</strong> at the bottom of this page, press <strong>REMOVE FROM THIS BROWSER</strong>, then load the new file again.</p>
+        </div>
+        <input id="game-file-input" type="file" accept=".svgame" hidden>
+      </section>
+
+      <section class="panel step step-play">
+        <h2><span class="step-n">2</span>Play</h2>
+        <p class="fine-print">Opens fullscreen. <strong>Hold</strong> <kbd>Esc</kbd> to leave fullscreen. Press <kbd id="sv-hotkey">P</kbd> any time to chat and call friends.</p>
+        <p class="fine-print">The game saves when you go to bed at the end of each day, like on PC. Co-op: build cabins, then friends join with your farm code (Co-op → Join → Enter Invite Code, or Join on your name in Friends). Map screenshots download to this device.</p>
+        <div class="touchpad-option">
+          <label class="check-row" for="touchpad-mode"><input id="touchpad-mode" type="checkbox"> <span><strong>Touchpad mode</strong> (Chromebook or laptop without a mouse)</span></label>
+          <p id="touchpad-hint" class="touchpad-hint" hidden>Chromebook detected: turn this on if you are playing on the touchpad.</p>
+          <p class="fine-print">The <kbd>R</kbd> key is right-click: <strong>tap <kbd>R</kbd></strong> to talk, check things, plant seeds, eat, open chests and place items; <strong>hold <kbd>R</kbd></strong> to keep the right button down. In menus and chests, <kbd>R</kbd> right-clicks the slot under the cursor (take one item). In chat and name boxes it types an r as usual. Clicking the touchpad stays left-click (use tools). A two-finger tap on the touchpad also right-clicks. Needs game file build 4 or newer.</p>
+        </div>
+      </section>
+
+      <section class="panel step step-save">
+        <h2><span class="step-n step-n-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg></span>Farms <span class="optional">optional</span></h2>
+        <p id="sv-save-status" class="fine-print" role="status" aria-live="polite"></p>
+        <details class="fold">
+          <summary>Back up, restore, or bring them from a PC</summary>
+          <p class="fine-print">Your farms live in this browser, under your account. Back them up to keep them safe or to carry them to another device. You can also bring farms from Stardew Valley on a PC: they're in <code>%AppData%\StardewValley\Saves</code>. Pick a farm's folder (like <code>Name_123456789</code>), or a .zip of the Saves folder.</p>
+          <div class="button-row">
+            <button id="sv-save-export" class="mc-button mc-button-small" type="button">BACK UP (.ZIP)</button>
+            <button id="sv-save-folder" class="mc-button mc-button-small" type="button">ADD A FARM FOLDER</button>
+            <button id="sv-save-import" class="mc-button mc-button-small" type="button">RESTORE A .ZIP</button>
+          </div>
+          <input id="sv-save-input" type="file" accept=".zip" multiple hidden>
+          <input id="sv-folder-input" type="file" webkitdirectory hidden>
+        </details>
+      </section>
+
+      <details id="sv-more" class="panel fold fold-panel">
+        <summary>More: game version, remove the game</summary>
+        <p id="sv-install-info" class="fine-print"></p>
+        <p class="fine-print">Removing frees the space Stardew Valley takes in this browser. Your farms stay. Do it if a new game file won't fit, then load the new file with <strong>LOAD GAME FILE</strong>.</p>
+        <div class="button-row">
+          <button id="delete-local-install" class="mc-button mc-button-small" type="button">REMOVE FROM THIS BROWSER</button>
+        </div>
+      </details>
+      </div>
+      </div>
+
+      <footer class="site-footer">
+        <p class="disclaimer">NOT AN OFFICIAL STARDEW VALLEY PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH CONCERNEDAPE.</p>
+        <p class="credit"><span>The game runs in each player's own browser, with saves kept there for each account.</span></p>
+      </footer>
+    </div>
+  </main>
+  <script src="/social/core.js"></script>
+  <script src="/social/icons.js"></script>
+  <script src="/social/emoji.js"></script>
+  <script src="/social/gifs.js"></script>
+  <script src="/social/voice.js"></script>
+  <script src="/social/ui.js"></script>
+  <script src="/social/manage.js"></script>
+  <script src="/social/extras.js"></script>
+  <script src="/social/achievements.js"></script>
+  <script src="/launcher/builds.js"></script>
+  <script src="/games/terraria/zip.js"></script>
+  <script src="/games/stardew/stardew.js"></script>
+  <script type="module" src="/launcher/touchpad.js"></script>
+  <script src="/games/space.js"></script>
+</body>
+</html>

@@ -1,0 +1,1040 @@
+diff --git a/FNA.Core.csproj b/FNA.Core.csproj
+index 8fb1b52..688b3c5 100644
+--- a/FNA.Core.csproj
++++ b/FNA.Core.csproj
+@@ -8,7 +8,7 @@
+ 		<RootNamespace>Microsoft.Xna.Framework</RootNamespace>
+ 		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+ 		<GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+-		<LangVersion>9</LangVersion>
++		<LangVersion>latest</LangVersion>
+ 	</PropertyGroup>
+ 	<PropertyGroup>
+ 		<FNASettingsPropsFilePath>$(SolutionDir)FNA.Settings.props</FNASettingsPropsFilePath>
+@@ -19,13 +19,10 @@
+ 		<Message Importance="High" Text="Loaded property overrides from '$(FNASettingsPropsFilePath)'" Condition="Exists('$(FNASettingsPropsFilePath)')" />
+ 	</Target>
+ 	<ItemGroup>
+-		<Compile Include="src\Audio\AudioCategory.cs" />
+ 		<Compile Include="src\Audio\AudioChannels.cs" />
+ 		<Compile Include="src\Audio\AudioEmitter.cs" />
+-		<Compile Include="src\Audio\AudioEngine.cs" />
+ 		<Compile Include="src\Audio\AudioListener.cs" />
+ 		<Compile Include="src\Audio\AudioStopOptions.cs" />
+-		<Compile Include="src\Audio\Cue.cs" />
+ 		<Compile Include="src\Audio\DynamicSoundEffectInstance.cs" />
+ 		<Compile Include="src\Audio\InstancePlayLimitException.cs" />
+ 		<Compile Include="src\Audio\Microphone.cs" />
+@@ -33,11 +30,11 @@
+ 		<Compile Include="src\Audio\NoAudioHardwareException.cs" />
+ 		<Compile Include="src\Audio\NoMicrophoneConnectedException.cs" />
+ 		<Compile Include="src\Audio\RendererDetail.cs" />
+-		<Compile Include="src\Audio\SoundBank.cs" />
+ 		<Compile Include="src\Audio\SoundEffect.cs" />
+ 		<Compile Include="src\Audio\SoundEffectInstance.cs" />
+ 		<Compile Include="src\Audio\SoundState.cs" />
+-		<Compile Include="src\Audio\WaveBank.cs" />
++		<Compile Include="src\Audio\StardewAudio.cs" />
++		<Compile Include="src\Audio\Xact\*.cs" />
+ 		<Compile Include="src\BoundingBox.cs" />
+ 		<Compile Include="src\BoundingFrustum.cs" />
+ 		<Compile Include="src\BoundingSphere.cs" />
+@@ -146,6 +143,7 @@
+ 		<Compile Include="src\GameServiceContainer.cs" />
+ 		<Compile Include="src\GameTime.cs" />
+ 		<Compile Include="src\GameWindow.cs" />
++		<Compile Include="src\TextInputEventArgs.cs" />
+ 		<Compile Include="src\Graphics\ClearOptions.cs" />
+ 		<Compile Include="src\Graphics\ColorWriteChannels.cs" />
+ 		<Compile Include="src\Graphics\CubeMapFace.cs" />
+diff --git a/src/Audio/SoundEffect.cs b/src/Audio/SoundEffect.cs
+index 395f044..83a90b0 100644
+--- a/src/Audio/SoundEffect.cs
++++ b/src/Audio/SoundEffect.cs
+@@ -17,7 +17,7 @@ using System.Runtime.InteropServices;
+ namespace Microsoft.Xna.Framework.Audio
+ {
+ 	// http://msdn.microsoft.com/en-us/library/microsoft.xna.framework.audio.soundeffect.aspx
+-	public sealed class SoundEffect : IDisposable
++	public class SoundEffect : IDisposable
+ 	{
+ 		#region Public Properties
+ 
+@@ -183,6 +183,178 @@ namespace Microsoft.Xna.Framework.Audio
+ 
+ 		#endregion
+ 
++		#region Stardew Valley's XACT
++
++		/* Stardew Valley plays its sounds through the XACT classes of its own
++		 * MonoGame build, copied from the player's game into src/Audio/Xact by
++		 * mcweb/tools/stardew. These are the SoundEffect members they use.
++		 */
++
++		public static HashSet<SoundEffect> EffectsToRemove = new HashSet<SoundEffect>();
++
++		protected int _dependencies;
++		protected bool _waveBankSound;
++
++		/* How many samples a silent sound lasts. The browser build's game file
++		 * has no music: those wave bank entries keep their length but lose
++		 * their data, so the game still waits for a song to end as on PC.
++		 */
++		internal int silentSamples;
++
++		/* XACT reverb: the engine's settings, and how much of a sound with
++		 * reverb goes to it (MonoGame's PC build sets the reverb slot's gain
++		 * to half the wet/dry mix).
++		 */
++		private static readonly float[] xactReverb = new float[22];
++		private static bool hasXactReverb;
++		internal static float xactReverbSend = 0.5f;
++
++		// Only for the OggStreamSoundEffect stand-in, which never gets made.
++		internal SoundEffect()
++		{
++		}
++
++		// A wave bank entry.
++		internal SoundEffect(
++			MiniFormatTag codec,
++			byte[] buffer,
++			int channels,
++			int sampleRate,
++			int blockAlignment,
++			int loopStart,
++			int loopLength
++		) : this(buffer, XactFormat(codec, channels, sampleRate, blockAlignment), channels, sampleRate, loopStart, loopLength) {
++			_waveBankSound = true;
++		}
++
++		// A wave bank entry left out of the game file (music): silence that lasts.
++		internal SoundEffect(
++			int samples,
++			int channels,
++			int sampleRate,
++			int loopStart,
++			int loopLength
++		) : this(null, XactFormat(MiniFormatTag.Pcm, channels, sampleRate, channels * 2), channels, sampleRate, loopStart, loopLength) {
++			_waveBankSound = true;
++			silentSamples = Math.Max(samples, 1);
++			handle.PlayLength = (uint) silentSamples;
++		}
++
++		private SoundEffect(
++			byte[] buffer,
++			(ushort tag, uint avgBytes, ushort blockAlign, ushort bits, byte[] extra) format,
++			int channels,
++			int sampleRate,
++			int loopStart,
++			int loopLength
++		) : this(
++			null,
++			buffer,
++			0,
++			buffer == null ? 0 : buffer.Length,
++			format.extra,
++			format.tag,
++			(ushort) channels,
++			(uint) sampleRate,
++			format.avgBytes,
++			format.blockAlign,
++			format.bits,
++			loopStart,
++			loopLength
++		) {
++		}
++
++		// The WAVEFORMATEX of a wave bank entry, as MonoGame's PC build reads it.
++		private static (ushort, uint, ushort, ushort, byte[]) XactFormat(
++			MiniFormatTag codec,
++			int channels,
++			int sampleRate,
++			int blockAlignment
++		) {
++			if (codec == MiniFormatTag.Pcm)
++			{
++				// MonoGame takes wave bank PCM as 16-bit.
++				return (1, (uint) (sampleRate * channels * 2), (ushort) (channels * 2), 16, null);
++			}
++			if (codec == MiniFormatTag.Adpcm)
++			{
++				ushort blockAlign = (ushort) ((blockAlignment + 22) * channels);
++				ushort samplesPerBlock = (ushort) (((blockAlign / channels) - 6) * 2);
++				// ADPCMWAVEFORMAT's extra bytes: samples per block, then the 7 standard coefficient pairs.
++				short[] extra = { (short) samplesPerBlock, 7, 256, 0, 512, -256, 0, 0, 192, 64, 240, 0, 460, -208, 392, -232 };
++				byte[] bytes = new byte[extra.Length * 2];
++				Buffer.BlockCopy(extra, 0, bytes, 0, bytes.Length);
++				return (2, (uint) (sampleRate * blockAlign / samplesPerBlock), blockAlign, 4, bytes);
++			}
++			throw new NotSupportedException("Unsupported sound format!");
++		}
++
++		public virtual SoundEffectInstance GetPooledInstance(bool forXAct)
++		{
++			if (!SoundEffectInstancePool.SoundsAvailable)
++			{
++				return null;
++			}
++			/* An FNA instance belongs to one SoundEffect for life, so a
++			 * "pooled" one is new every time; the pool only counts the ones
++			 * playing, like MonoGame's.
++			 */
++			SoundEffectInstance instance = new SoundEffectInstance(this);
++			instance._isPooled = true;
++			instance._isXAct = forXAct;
++			return instance;
++		}
++
++		public void AddDependency()
++		{
++			if (!_waveBankSound)
++			{
++				_dependencies += 1;
++			}
++		}
++
++		public void RemoveDependency()
++		{
++			if (!_waveBankSound)
++			{
++				_dependencies -= 1;
++				EffectsToRemove.Add(this);
++			}
++		}
++
++		public bool ShouldBeRemoved()
++		{
++			return !_waveBankSound && _dependencies == 0;
++		}
++
++		internal static void PlatformSetReverbSettings(ReverbSettings settings)
++		{
++			// AudioEngine.Update calls this every frame: only pass changes on.
++			bool changed = !hasXactReverb;
++			for (int i = 0; i < xactReverb.Length; i += 1)
++			{
++				float value = settings[i];
++				if (xactReverb[i] != value)
++				{
++					xactReverb[i] = value;
++					changed = true;
++				}
++			}
++			if (!changed)
++			{
++				return;
++			}
++			hasXactReverb = true;
++			xactReverbSend = settings.WetDryMixPct / 200.0f;
++			FAudioContext dev = Device();
++			if (dev.ReverbVoice != IntPtr.Zero)
++			{
++				dev.SetXactReverb(xactReverb);
++			}
++		}
++
++		#endregion
++
+ 		#region Internal Constructor
+ 
+ 		internal unsafe SoundEffect(
+@@ -242,15 +414,18 @@ namespace Microsoft.Xna.Framework.Audio
+ 			handle.Flags = FAudio.FAUDIO_END_OF_STREAM;
+ 			handle.pContext = IntPtr.Zero;
+ 
+-			/* Buffer data */
++			/* Buffer data (none for a silent sound) */
+ 			handle.AudioBytes = (uint) count;
+-			handle.pAudioData = FNAPlatform.Malloc(count);
+-			Marshal.Copy(
+-				buffer,
+-				offset,
+-				handle.pAudioData,
+-				count
+-			);
++			if (buffer != null)
++			{
++				handle.pAudioData = FNAPlatform.Malloc(count);
++				Marshal.Copy(
++					buffer,
++					offset,
++					handle.pAudioData,
++					count
++				);
++			}
+ 
+ 			/* Play regions */
+ 			handle.PlayBegin = 0;
+@@ -382,6 +557,16 @@ namespace Microsoft.Xna.Framework.Audio
+ 			);
+ 		}
+ 
++		// Stardew Valley's MonoGame build can also read Ogg Vorbis here; only mods use that.
++		public static SoundEffect FromStream(Stream stream, bool vorbis)
++		{
++			if (vorbis)
++			{
++				throw new NotSupportedException("Ogg Vorbis sounds are not supported in the browser build.");
++			}
++			return FromStream(stream);
++		}
++
+ 		public static SoundEffect FromStream(Stream stream)
+ 		{
+ 			// Sample data
+@@ -624,6 +809,48 @@ namespace Microsoft.Xna.Framework.Audio
+ 				// Context = null;
+ 			}
+ 
++			/* XACT's reverb settings (ReverbSettings' order) on the reverb voice.
++			 * The voice stays fully wet: the dry sound goes to the master voice.
++			 */
++			public void SetXactReverb(float[] p)
++			{
++				FAudio.FAudioFXReverbParameters rvb = new FAudio.FAudioFXReverbParameters();
++				rvb.WetDryMix = 100.0f;
++				rvb.ReflectionsDelay = (uint) MathHelper.Clamp(p[0], 0, 300);
++				rvb.ReverbDelay = (byte) MathHelper.Clamp(p[1], 0, 85);
++				rvb.PositionLeft = (byte) MathHelper.Clamp(p[2], 0, 30);
++				rvb.PositionRight = (byte) MathHelper.Clamp(p[3], 0, 30);
++				rvb.PositionMatrixLeft = (byte) MathHelper.Clamp(p[4], 0, 30);
++				rvb.PositionMatrixRight = (byte) MathHelper.Clamp(p[5], 0, 30);
++				rvb.EarlyDiffusion = (byte) MathHelper.Clamp(p[6], 0, 15);
++				rvb.LateDiffusion = (byte) MathHelper.Clamp(p[7], 0, 15);
++				rvb.LowEQGain = (byte) MathHelper.Clamp(p[8], 0, 12);
++				rvb.LowEQCutoff = (byte) MathHelper.Clamp(p[9], 0, 9);
++				rvb.HighEQGain = (byte) MathHelper.Clamp(p[10], 0, 8);
++				rvb.HighEQCutoff = (byte) MathHelper.Clamp(p[11], 0, 14);
++				rvb.RearDelay = (byte) MathHelper.Clamp(p[12], 0, 5);
++				rvb.RoomFilterFreq = MathHelper.Clamp(p[13], 20, 20000);
++				rvb.RoomFilterMain = MathHelper.Clamp(p[14], -100, 0);
++				rvb.RoomFilterHF = MathHelper.Clamp(p[15], -100, 0);
++				rvb.ReflectionsGain = MathHelper.Clamp(p[16], -100, 20);
++				rvb.ReverbGain = MathHelper.Clamp(p[17], -100, 20);
++				rvb.DecayTime = Math.Max(p[18], 0.1f);
++				rvb.Density = MathHelper.Clamp(p[19], 0, 100);
++				rvb.RoomSize = MathHelper.Clamp(p[20], 1, 100);
++				IntPtr rvbParamsPtr = FNAPlatform.Malloc(
++					MarshalHelper.SizeOf<FAudio.FAudioFXReverbParameters>()
++				);
++				Marshal.StructureToPtr(rvb, rvbParamsPtr, false);
++				FAudio.FAudioVoice_SetEffectParameters(
++					ReverbVoice,
++					0,
++					rvbParamsPtr,
++					(uint) MarshalHelper.SizeOf<FAudio.FAudioFXReverbParameters>(),
++					0
++				);
++				FNAPlatform.Free(rvbParamsPtr);
++			}
++
+ 			public unsafe void AttachReverb(IntPtr voice)
+ 			{
+ 				// Only create a reverb voice if they ask for it!
+@@ -700,6 +927,10 @@ namespace Microsoft.Xna.Framework.Audio
+ 						0
+ 					);
+ 					FNAPlatform.Free(rvbParamsPtr);
++					if (hasXactReverb)
++					{
++						SetXactReverb(xactReverb);
++					}
+ 
+ 					reverbSends = new FAudio.FAudioVoiceSends();
+ 					reverbSends.SendCount = 2;
+diff --git a/src/Audio/SoundEffectInstance.cs b/src/Audio/SoundEffectInstance.cs
+index 7524eb6..3b814c1 100644
+--- a/src/Audio/SoundEffectInstance.cs
++++ b/src/Audio/SoundEffectInstance.cs
+@@ -9,6 +9,7 @@
+ 
+ #region Using Statements
+ using System;
++using System.Diagnostics;
+ using System.Runtime.InteropServices;
+ #endregion
+ 
+@@ -25,12 +26,11 @@ namespace Microsoft.Xna.Framework.Audio
+ 			protected set;
+ 		}
+ 
+-		private bool INTERNAL_looped = false;
+ 		public virtual bool IsLooped
+ 		{
+ 			get
+ 			{
+-				return INTERNAL_looped;
++				return INTERNAL_loopCount != 0;
+ 			}
+ 			set
+ 			{
+@@ -38,7 +38,21 @@ namespace Microsoft.Xna.Framework.Audio
+ 				{
+ 					throw new InvalidOperationException();
+ 				}
+-				INTERNAL_looped = value;
++				INTERNAL_loopCount = value ? 255u : 0u;
++			}
++		}
++
++		// Stardew Valley's MonoGame build: times to repeat, 255 for ever (XACT clips set it).
++		private uint INTERNAL_loopCount = 0;
++		public virtual uint LoopCount
++		{
++			get
++			{
++				return INTERNAL_loopCount;
++			}
++			set
++			{
++				INTERNAL_loopCount = value;
+ 			}
+ 		}
+ 
+@@ -92,7 +106,8 @@ namespace Microsoft.Xna.Framework.Audio
+ 			}
+ 			set
+ 			{
+-				INTERNAL_pitch = MathHelper.Clamp(value, -1.0f, 1.0f);
++				// XACT pitch goes past an octave (MonoGame skips the range check for it).
++				INTERNAL_pitch = _isXAct ? value : MathHelper.Clamp(value, -1.0f, 1.0f);
+ 				if (handle != IntPtr.Zero)
+ 				{
+ 					UpdatePitch();
+@@ -105,6 +120,14 @@ namespace Microsoft.Xna.Framework.Audio
+ 		{
+ 			get
+ 			{
++				if (IsSilent)
++				{
++					if (INTERNAL_state == SoundState.Playing && SilenceOver())
++					{
++						INTERNAL_state = SoundState.Stopped;
++					}
++					return INTERNAL_state;
++				}
+ 				if (	!isDynamic &&
+ 					handle != IntPtr.Zero &&
+ 					INTERNAL_state == SoundState.Playing	)
+@@ -167,6 +190,98 @@ namespace Microsoft.Xna.Framework.Audio
+ 			"FNA_SOUNDEFFECT_UNCAPPED_PITCH"
+ 		) == "1" ? FAudio.FAUDIO_MAX_FREQ_RATIO : FAudio.FAUDIO_DEFAULT_FREQ_RATIO;
+ 
++		// XACT pitch reaches two octaves up.
++		private static readonly float xactMaxFreqRatio = Math.Max(maxFreqRatio, 4.0f);
++
++		#endregion
++
++		#region Stardew Valley's XACT
++
++		/* Members the XACT classes of Stardew Valley's MonoGame build use
++		 * (src/Audio/Xact): pooled and XACT instances, reverb mix and filters.
++		 */
++
++		internal bool _isPooled;
++		internal bool _isXAct;
++
++		private float xactReverbMix;
++
++		// MonoGame's PC build keeps these but its filter does nothing, so neither does this one.
++		internal FilterMode _filterMode;
++		internal float _filterQ;
++		internal float _filterFrequency;
++
++		// Silent sounds (music left out of the game file) only keep time.
++		private long silenceStart;
++		private long silencePlayed;
++
++		private bool IsSilent
++		{
++			get
++			{
++				return parentEffect != null && parentEffect.silentSamples > 0;
++			}
++		}
++
++		internal void PlatformSetReverbMix(float mix)
++		{
++			xactReverbMix = mix;
++			if (handle == IntPtr.Zero || (mix <= 0.0f && !usingReverb))
++			{
++				return;
++			}
++			INTERNAL_applyReverb(mix > 0.0f ? SoundEffect.xactReverbSend : 0.0f);
++			if (!is3D)
++			{
++				/* INTERNAL_applyReverb borrows the pan matrix, and attaching the
++				 * reverb voice resets the dry send: put the pan back.
++				 */
++				SetPanMatrixCoefficients();
++				FAudio.FAudioVoice_SetOutputMatrix(
++					handle,
++					SoundEffect.Device().MasterVoice,
++					dspSettings.SrcChannelCount,
++					dspSettings.DstChannelCount,
++					dspSettings.pMatrixCoefficients,
++					0
++				);
++			}
++		}
++
++		private bool filterEnabled;
++
++		internal void PlatformSetFilter(FilterMode mode, float filterQ, float frequency)
++		{
++			filterEnabled = true;
++			_filterMode = mode;
++			_filterQ = filterQ;
++			_filterFrequency = frequency;
++		}
++
++		internal bool IsFilterEnabled()
++		{
++			return filterEnabled;
++		}
++
++		internal void PlatformClearFilter()
++		{
++			filterEnabled = false;
++		}
++
++		private bool SilenceOver()
++		{
++			if (INTERNAL_loopCount >= 255)
++			{
++				return false;
++			}
++			SoundEffect effect = parentEffect;
++			double loop = effect.loopLength > 0 ? effect.loopLength : effect.silentSamples;
++			double samples = effect.silentSamples + loop * INTERNAL_loopCount;
++			double seconds = samples / (effect.sampleRate * Math.Pow(2.0, INTERNAL_pitch));
++			long played = silencePlayed + Stopwatch.GetTimestamp() - silenceStart;
++			return played >= seconds * Stopwatch.Frequency;
++		}
++
+ 		#endregion
+ 
+ 		#region Internal Constructor
+@@ -283,6 +398,18 @@ namespace Microsoft.Xna.Framework.Audio
+ 			{
+ 				return;
+ 			}
++			if (IsSilent)
++			{
++				if (INTERNAL_state != SoundState.Paused)
++				{
++					silencePlayed = 0;
++				}
++				silenceStart = Stopwatch.GetTimestamp();
++				INTERNAL_state = SoundState.Playing;
++				hasStarted = true;
++				SoundEffectInstancePool.Add(this);
++				return;
++			}
+ 			if (State == SoundState.Paused)
+ 			{
+ 				/* Just resume the existing handle */
+@@ -314,7 +441,7 @@ namespace Microsoft.Xna.Framework.Audio
+ 					out handle,
+ 					parentEffect.formatPtr,
+ 					FAudio.FAUDIO_VOICE_USEFILTER,
+-					maxFreqRatio,
++					_isXAct ? xactMaxFreqRatio : maxFreqRatio,
+ 					IntPtr.Zero,
+ 					IntPtr.Zero,
+ 					IntPtr.Zero
+@@ -350,7 +477,7 @@ namespace Microsoft.Xna.Framework.Audio
+ 			{
+ 				if (IsLooped)
+ 				{
+-					parentEffect.handle.LoopCount = 255;
++					parentEffect.handle.LoopCount = Math.Min(INTERNAL_loopCount, 255u);
+ 					parentEffect.handle.LoopBegin = parentEffect.loopStart;
+ 					parentEffect.handle.LoopLength = parentEffect.loopLength;
+ 				}
+@@ -367,14 +494,32 @@ namespace Microsoft.Xna.Framework.Audio
+ 				);
+ 			}
+ 
++			if (xactReverbMix > 0.0f)
++			{
++				PlatformSetReverbMix(xactReverbMix);
++			}
++
+ 			/* Play, finally. */
+ 			FAudio.FAudioSourceVoice_Start(handle, 0, 0);
+ 			INTERNAL_state = SoundState.Playing;
+ 			hasStarted = true;
++			if (!isDynamic)
++			{
++				SoundEffectInstancePool.Add(this);
++			}
+ 		}
+ 
+ 		public void Pause()
+ 		{
++			if (IsSilent)
++			{
++				if (State == SoundState.Playing)
++				{
++					silencePlayed += Stopwatch.GetTimestamp() - silenceStart;
++					INTERNAL_state = SoundState.Paused;
++				}
++				return;
++			}
+ 			if (handle != IntPtr.Zero && State == SoundState.Playing)
+ 			{
+ 				FAudio.FAudioSourceVoice_Stop(handle, 0, 0);
+@@ -385,6 +530,14 @@ namespace Microsoft.Xna.Framework.Audio
+ 		public void Resume()
+ 		{
+ 			SoundState state = State; // Triggers a query, update
++			if (IsSilent)
++			{
++				if (state != SoundState.Playing)
++				{
++					Play();
++				}
++				return;
++			}
+ 			if (handle == IntPtr.Zero)
+ 			{
+ 				// XNA4 just plays if we've not started yet.
+@@ -404,6 +557,11 @@ namespace Microsoft.Xna.Framework.Audio
+ 
+ 		public void Stop(bool immediate)
+ 		{
++			if (IsSilent)
++			{
++				INTERNAL_state = SoundState.Stopped;
++				return;
++			}
+ 			if (handle == IntPtr.Zero)
+ 			{
+ 				return;
+diff --git a/src/Audio/StardewAudio.cs b/src/Audio/StardewAudio.cs
+new file mode 100644
+index 0000000..ced1e41
+--- /dev/null
++++ b/src/Audio/StardewAudio.cs
+@@ -0,0 +1,85 @@
++#region License
++/* FNA - XNA4 Reimplementation for Desktop Platforms
++ * Copyright 2009-2024 Ethan Lee and the MonoGame Team
++ *
++ * Released under the Microsoft Public License.
++ * See LICENSE for details.
++ */
++#endregion
++
++#region Using Statements
++using System;
++using System.Collections.Generic;
++#endregion
++
++namespace Microsoft.Xna.Framework.Audio
++{
++	/* The rest of what the XACT classes of Stardew Valley's MonoGame build
++	 * (src/Audio/Xact) expect from the engine.
++	 */
++
++	// MonoGame's limit on sounds playing at once, which XACT checks before playing one.
++	internal static class SoundEffectInstancePool
++	{
++		private static readonly List<SoundEffectInstance> playing = new List<SoundEffectInstance>(256);
++
++		internal static bool SoundsAvailable
++		{
++			get
++			{
++				lock (playing)
++				{
++					return playing.Count < 256;
++				}
++			}
++		}
++
++		internal static void Add(SoundEffectInstance instance)
++		{
++			lock (playing)
++			{
++				if (!playing.Contains(instance))
++				{
++					playing.Add(instance);
++				}
++			}
++		}
++
++		// Once a frame (FrameworkDispatcher.Update): drop the ones that ended, which also frees their voices.
++		internal static void Update()
++		{
++			lock (playing)
++			{
++				for (int i = playing.Count - 1; i >= 0; i -= 1)
++				{
++					SoundEffectInstance instance = playing[i];
++					if (instance.IsDisposed || instance.State == SoundState.Stopped)
++					{
++						playing.RemoveAt(i);
++					}
++				}
++			}
++		}
++	}
++
++	/* Stardew Valley streams .ogg files only for mods (Data/AudioChanges entries
++	 * marked StreamedVorbis); its own sounds are all in the wave banks. The
++	 * browser build has no Ogg streaming: these are here for the code that
++	 * names them.
++	 */
++	public class OggStreamSoundEffect : SoundEffect
++	{
++		public OggStreamSoundEffect(string oggFileName)
++		{
++			throw new NotSupportedException("Streamed Ogg sounds are not supported in the browser build.");
++		}
++	}
++
++	public class OggStreamSoundEffectInstance : SoundEffectInstance
++	{
++		private OggStreamSoundEffectInstance()
++		{
++			throw new NotSupportedException("Streamed Ogg sounds are not supported in the browser build.");
++		}
++	}
++}
+diff --git a/src/FNAPlatform/SDL3_FNAPlatform.cs b/src/FNAPlatform/SDL3_FNAPlatform.cs
+index 2b88b3a..c339793 100644
+--- a/src/FNAPlatform/SDL3_FNAPlatform.cs
++++ b/src/FNAPlatform/SDL3_FNAPlatform.cs
+@@ -1337,6 +1337,15 @@ namespace Microsoft.Xna.Framework
+ 					}
+ 				}
+ 				SDL.SDL_free((IntPtr) displayModes);
++				// Browsers have no fullscreen modes: the desktop's mode stands in (Stardew
++				// Valley sizes its window from the last mode in this list).
++				if (modes.Count == 0)
++				{
++					SDL.SDL_DisplayMode* desktop = (SDL.SDL_DisplayMode*) SDL.SDL_GetDesktopDisplayMode(displays[i]);
++					modes.Add(desktop != null && desktop->w > 0 && desktop->h > 0
++						? new DisplayMode(desktop->w, desktop->h, SurfaceFormat.Color)
++						: new DisplayMode(1280, 720, SurfaceFormat.Color));
++				}
+ 				adapters[i] = new GraphicsAdapter(
+ 					new DisplayModeCollection(modes),
+ 					@"\\.\DISPLAY" + (i + 1).ToString(),
+diff --git a/src/FrameworkDispatcher.cs b/src/FrameworkDispatcher.cs
+index fcf92c0..c6d4752 100644
+--- a/src/FrameworkDispatcher.cs
++++ b/src/FrameworkDispatcher.cs
+@@ -46,6 +46,7 @@ namespace Microsoft.Xna.Framework
+ 					}
+ 				}
+ 			}
++			SoundEffectInstancePool.Update();
+ 			if (Microphone.micList != null)
+ 			{
+ 				for (int i = 0; i < Microphone.micList.Count; i += 1)
+diff --git a/src/GameWindow.cs b/src/GameWindow.cs
+index b292dc5..3d2e74e 100644
+--- a/src/GameWindow.cs
++++ b/src/GameWindow.cs
+@@ -11,6 +11,7 @@
+ using System;
+ using System.ComponentModel;
+ 
++using Microsoft.Xna.Framework.Graphics;
+ using Microsoft.Xna.Framework.Input;
+ #endregion
+ 
+@@ -127,6 +128,75 @@ namespace Microsoft.Xna.Framework
+ 
+ 		#endregion
+ 
++		#region Stardew Valley's MonoGame build
++
++		/* Stardew Valley types through this event: every character, and
++		 * Backspace, Tab and Enter with their keys. FNA's TextInputEXT gives
++		 * the same characters.
++		 */
++		private EventHandler<TextInputEventArgs> textInput;
++		public event EventHandler<TextInputEventArgs> TextInput
++		{
++			add
++			{
++				if (textInput == null)
++				{
++					TextInputEXT.TextInput += OnTextInputEXT;
++					TextInputEXT.StartTextInput();
++				}
++				textInput += value;
++			}
++			remove
++			{
++				textInput -= value;
++				if (textInput == null)
++				{
++					TextInputEXT.TextInput -= OnTextInputEXT;
++					TextInputEXT.StopTextInput();
++				}
++			}
++		}
++
++		private void OnTextInputEXT(char character)
++		{
++			Keys key = Keys.None;
++			switch (character)
++			{
++				case '\b': key = Keys.Back; break;
++				case '\t': key = Keys.Tab; break;
++				case '\r': key = Keys.Enter; break;
++				case (char) 127: key = Keys.Delete; break;
++			}
++			EventHandler<TextInputEventArgs> handler = textInput;
++			if (handler != null)
++			{
++				handler(this, new TextInputEventArgs(character, key));
++			}
++		}
++
++		// The browser has one display: the page the game is on.
++		public virtual int GetDisplayIndex()
++		{
++			return 0;
++		}
++
++		public virtual Rectangle GetDisplayBounds(int index)
++		{
++			if (index != 0)
++			{
++				return Rectangle.Empty;
++			}
++			DisplayMode mode = GraphicsAdapter.DefaultAdapter.CurrentDisplayMode;
++			return new Rectangle(0, 0, mode.Width, mode.Height);
++		}
++
++		public virtual bool CenterOnDisplay(int index)
++		{
++			return index == 0;
++		}
++
++		#endregion
++
+ 		#region Protected Methods
+ 
+ 		protected void OnActivated()
+diff --git a/src/Graphics/SpriteBatch.cs b/src/Graphics/SpriteBatch.cs
+index 5b3b251..ced4f91 100644
+--- a/src/Graphics/SpriteBatch.cs
++++ b/src/Graphics/SpriteBatch.cs
+@@ -203,6 +203,36 @@ namespace Microsoft.Xna.Framework.Graphics
+ 
+ 		#endregion
+ 
++		#region Stardew Valley's MonoGame build
++
++		/* Texels to pull every sprite's texture coordinates in by, on each
++		 * side, so neighbouring sprites in a sheet don't bleed in.
++		 */
++		public static float TextureTuckAmount;
++
++		// MonoGame's Begin: every argument optional, null for the defaults.
++		public void Begin(
++			SpriteSortMode sortMode = SpriteSortMode.Deferred,
++			BlendState blendState = null,
++			SamplerState samplerState = null,
++			DepthStencilState depthStencilState = null,
++			RasterizerState rasterizerState = null,
++			Effect effect = null,
++			Matrix? transformMatrix = null
++		) {
++			Begin(
++				sortMode,
++				blendState,
++				samplerState,
++				depthStencilState,
++				rasterizerState,
++				effect,
++				transformMatrix ?? Matrix.Identity
++			);
++		}
++
++		#endregion
++
+ 		#region Public Begin Methods
+ 
+ 		public void Begin()
+@@ -1071,6 +1101,16 @@ namespace Microsoft.Xna.Framework.Graphics
+ 			float depth,
+ 			int effects
+ 		) {
++			if (TextureTuckAmount != 0.0f)
++			{
++				float tuckX = TextureTuckAmount / texture.Width;
++				float tuckY = TextureTuckAmount / texture.Height;
++				sourceX += tuckX;
++				sourceY += tuckY;
++				sourceW -= tuckX * 2.0f;
++				sourceH -= tuckY * 2.0f;
++			}
++
+ 			if (numSprites >= vertexInfo.Length)
+ 			{
+ 				if (vertexInfo.Length >= MAX_ARRAYSIZE)
+diff --git a/src/Graphics/Texture2D.cs b/src/Graphics/Texture2D.cs
+index fd9b7a7..7accb8d 100644
+--- a/src/Graphics/Texture2D.cs
++++ b/src/Graphics/Texture2D.cs
+@@ -31,6 +31,28 @@ namespace Microsoft.Xna.Framework.Graphics
+ 			private set;
+ 		}
+ 
++		/* Stardew Valley's MonoGame build: the size of the texture's data,
++		 * which SetImageSize can make bigger than the image in it (Width and
++		 * Height). The base game never does; its content has no such textures.
++		 */
++		public int ActualWidth
++		{
++			get;
++			private set;
++		}
++
++		public int ActualHeight
++		{
++			get;
++			private set;
++		}
++
++		public void SetImageSize(int width, int height)
++		{
++			Width = width;
++			Height = height;
++		}
++
+ 		public Rectangle Bounds
+ 		{
+ 			get
+@@ -60,7 +82,7 @@ namespace Microsoft.Xna.Framework.Graphics
+ 			GraphicsDevice graphicsDevice,
+ 			int width,
+ 			int height,
+-			bool mipMap,
++			bool mipmap,
+ 			SurfaceFormat format
+ 		) {
+ 			if (graphicsDevice == null)
+@@ -69,9 +91,9 @@ namespace Microsoft.Xna.Framework.Graphics
+ 			}
+ 
+ 			GraphicsDevice = graphicsDevice;
+-			Width = width;
+-			Height = height;
+-			LevelCount = mipMap ? CalculateMipLevels(width, height) : 1;
++			Width = ActualWidth = width;
++			Height = ActualHeight = height;
++			LevelCount = mipmap ? CalculateMipLevels(width, height) : 1;
+ 
+ 			// TODO: Use QueryRenderTargetFormat!
+ 			if (this is IRenderTarget)
+diff --git a/src/GraphicsDeviceManager.cs b/src/GraphicsDeviceManager.cs
+index 7c8927f..4914222 100644
+--- a/src/GraphicsDeviceManager.cs
++++ b/src/GraphicsDeviceManager.cs
+@@ -43,11 +43,23 @@ namespace Microsoft.Xna.Framework
+ 			}
+ 			set
+ 			{
+-				INTERNAL_isFullScreen = value;
++				// A browser page can't take over the screen from the game's thread (the
++				// page has its own full screen button), and a windowed game follows the
++				// page's size.
++				INTERNAL_isFullScreen = value && !OperatingSystem.IsBrowser();
+ 				prefsChanged = true;
+ 			}
+ 		}
+ 
++		/* Stardew Valley's MonoGame build: real (exclusive) fullscreen or a
++		 * borderless window. In the browser, fullscreen is always the page's.
++		 */
++		public bool HardwareModeSwitch
++		{
++			get;
++			set;
++		}
++
+ 		private bool INTERNAL_preferMultiSampling;
+ 		public bool PreferMultiSampling
+ 		{
+diff --git a/src/MathHelper.cs b/src/MathHelper.cs
+index 9b8b5b9..0f44e8f 100644
+--- a/src/MathHelper.cs
++++ b/src/MathHelper.cs
+@@ -347,7 +347,8 @@ namespace Microsoft.Xna.Framework
+ 		/// will be returned.
+ 		/// </param>
+ 		/// <returns>The clamped value.</returns>
+-		internal static int Clamp(int value, int min, int max)
++		// Public in Stardew Valley's MonoGame build, which the game uses.
++		public static int Clamp(int value, int min, int max)
+ 		{
+ 			value = (value > max) ? max : value;
+ 			value = (value < min) ? min : value;
+diff --git a/src/TextInputEventArgs.cs b/src/TextInputEventArgs.cs
+new file mode 100644
+index 0000000..621189d
+--- /dev/null
++++ b/src/TextInputEventArgs.cs
+@@ -0,0 +1,28 @@
++#region License
++/* FNA - XNA4 Reimplementation for Desktop Platforms
++ * Copyright 2009-2024 Ethan Lee and the MonoGame Team
++ *
++ * Released under the Microsoft Public License.
++ * See LICENSE for details.
++ */
++#endregion
++
++#region Using Statements
++using Microsoft.Xna.Framework.Input;
++#endregion
++
++namespace Microsoft.Xna.Framework
++{
++	// GameWindow.TextInput's arguments, as in Stardew Valley's MonoGame build.
++	public struct TextInputEventArgs
++	{
++		public readonly char Character;
++		public readonly Keys Key;
++
++		public TextInputEventArgs(char character, Keys key = Keys.None)
++		{
++			Character = character;
++			Key = key;
++		}
++	}
++}
+diff --git a/src/TitleContainer.cs b/src/TitleContainer.cs
+index e0dd2d2..6728a82 100644
+--- a/src/TitleContainer.cs
++++ b/src/TitleContainer.cs
+@@ -27,6 +27,19 @@ namespace Microsoft.Xna.Framework
+ {
+ 	public static class TitleContainer
+ 	{
++		#region Internal Static Properties
++
++		// MonoGame's name for the title folder: Stardew Valley reads it by reflection.
++		internal static string Location
++		{
++			get
++			{
++				return TitleLocation.Path;
++			}
++		}
++
++		#endregion
++
+ 		#region Public Static Methods
+ 
+ 		public static Stream OpenStream(string name)

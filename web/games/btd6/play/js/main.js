@@ -37,6 +37,29 @@ const dev = document.getElementById("dev");
 
 // the page's address for the menus (no map), keeping ?dev
 const menusUrl = () => (Q.has("dev") ? "?dev" : location.pathname);
+const achievements = (ids) => {
+	if (parent !== self && !Q.has("dev") && !Q.has("bench") && !Q.has("round")) {
+		parent.LauncherSocial?.ach?.report("btd6", ids);
+	}
+};
+
+function reportProfile(profile, maps) {
+	const wins = (maps || []).filter((m) => !/tutorial/i.test(m.id) && Object.keys(profile.d.medals[m.id] || {}).length);
+	const winsAt = (tier) => wins.filter((m) => m.difficulty === tier);
+	const hasMode = (map, mode) => Object.keys(profile.d.medals[map.id]).some((k) => k.endsWith("-" + mode));
+	const chimps = wins.filter((m) => hasMode(m, "Clicks")).length;
+	const goals = [
+		["7", winsAt(0).length >= 1], ["8", winsAt(0).length >= 9],
+		["9", winsAt(1).length >= 1], ["10", winsAt(1).length >= 5], ["11", winsAt(2).length >= 1],
+		["23", profile.d.mk.length >= 1], ["24", profile.d.mk.length >= 10], ["25", profile.d.mk.length >= 106],
+		["36", wins.some((m) => hasMode(m, "Reverse"))],
+		["38", winsAt(0).reduce((n, m) => n + Object.keys(profile.d.medals[m.id]).length, 0) >= 36],
+		["47", chimps >= 1], ["48", chimps >= 5], ["49", chimps >= 15],
+		["89", Object.keys(profile.d.insta).reduce((n, tower) => n + profile.instaTotal(tower), 0) >= 200],
+		["148", profile.d.xp.BeastHandler >= 150000], ["149", Object.values(profile.d.xp).some((xp) => xp >= 5368709)],
+	];
+	achievements(goals.filter(([, met]) => met).map(([id]) => id));
+}
 
 // co-op: the build areas of a map's split (its CoopAreaDivisionType) for n players: the
 // two-player layout, the four-player one for three or four, else free for all (anyone's)
@@ -52,6 +75,7 @@ async function boot() {
 	const scene = new Scene(G, pack, new Programs(G));
 	const [data, model] = await Promise.all([pack.json("data.json"), loadModel(pack)]);
 	const profile = new Profile(model);
+	reportProfile(profile, pack.ix.game?.maps);
 	const app = { G, pack, scene, data, model, profile };
 	parent.BTD6Host?.started?.();
 	// no map: the menus; picking a mode loads the page again with the game (a co-op match's
@@ -457,8 +481,23 @@ async function play(app, opts, coop = null) {
 	// (else the shop's first tower's) over the game, which waits while it's up (not in co-op);
 	// its Back comes back. A locked upgrade's arrow opens it on that upgrade (sel)
 	let upScreen = null, upOpen = false, upPaused = false;
+	// a rank reached in the game (as each round ends and at its end): the game's own level-up screens
+	// over it (LevelUpUI, its Monkey Money, Knowledge points, a tower pick: Menus.rankUpInGame), the
+	// game held while they're up (not in co-op). A picked tower is in the shop at once (the HUD's
+	// lock marks follow the profile); a pick left unclaimed stays owed for the main menu
+	let popMenus = null, rankOpen = false, rankBusy = false, rankPaused = false;
+	const rankCheck = async () => {
+		if (rankBusy || rankOpen) return;
+		rankBusy = true;
+		try {
+			popMenus ||= new Menus({ ...app, canvas });
+			if (await popMenus.rankUpInGame()) { rankPaused = !coop && !paused; rankOpen = true; game.hold(); }
+		} catch (e) { console.error("btd6: rank up", e); } finally { rankBusy = false; }
+	};
+	game.rankCheck = rankCheck;
+	game.closeRank = () => { rankOpen = false; if (rankPaused && !upOpen) paused = false; rankPaused = false; hud.updateUpgradeMarks(); };
 	game.openUpgrades = async (base = null, sel = null) => {
-		if (upOpen || hud.modal || ended) return;
+		if (upOpen || rankOpen || hud.modal || ended) return;
 		const t = hud.selected;
 		const id = base || (t && !t.hero && model.towerFiles[t.def.base] ? t.def.base : hud.buttons.find((b) => !b.hero && profile.towerUnlocked(b.id))?.id);
 		if (!id) return;
@@ -509,6 +548,7 @@ async function play(app, opts, coop = null) {
 		const dp = sim.pops - popsGiven;
 		popsGiven = sim.pops;
 		profile.addGoalPops(dp, profile.rank(pack.ix.game?.ranks || []).rank);
+		rankCheck();
 	};
 	// InGame.CheckAndGiftInsta: each 100th round done (not in Sandbox) gives a random Insta
 	// Monkey of the mode's tower set (Primary/Military/Magic Only), its tier by the map's
@@ -563,6 +603,10 @@ async function play(app, opts, coop = null) {
 		const mm = game.mode === "Sandbox" ? 0 : Math.floor(mmReward(mapInfo?.difficulty ?? 0, game.difficulty, game.mode, repeat) * (mo ? 1.1 : 1));
 		if (mm) profile.addMonkeyMoney(mm);
 		if (game.mode !== "Sandbox") profile.medal(mapName, game.difficulty, game.mode);
+		if (game.mode !== "Sandbox" && !/tutorial/i.test(mapName)) {
+			reportProfile(profile, pack.ix.game?.maps);
+			if (coop) achievements(["51", ...(players?.length === 4 ? ["52"] : players?.length === 3 ? ["53"] : [])]);
+		}
 		const on = game.mode === "Standard" ? hud.str(game.difficulty) : hud.str("Mode " + game.mode, game.mode);
 		const body = hud.str("Victory Body", "Congratulations! You completed this track on: {0}").replace("{0}", on);
 		hud.showVictory({ body, mm, freeplay: true }); // freeplay never runs out (Sim.freeplayRound)
@@ -575,7 +619,7 @@ async function play(app, opts, coop = null) {
 	const pixel = (e) => { const rc = canvas.getBoundingClientRect(); return [((e.clientX - rc.left) / rc.width) * canvas.width, ((e.clientY - rc.top) / rc.height) * canvas.height]; };
 	canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 	canvas.addEventListener("pointermove", (e) => {
-		if (upOpen) return;
+		if (upOpen || rankOpen) return;
 		mouse = pixel(e);
 		over = toSim(e.clientX, e.clientY);
 		if (ghost) { ghost.x = over[0]; ghost.y = over[1]; }
@@ -586,6 +630,7 @@ async function play(app, opts, coop = null) {
 	canvas.addEventListener("pointerdown", (e) => {
 		canvas.focus();
 		const px = pixel(e);
+		if (rankOpen) { if (e.button === 0 && popMenus.popup) popMenus.click(px[0], px[1]); return; }
 		if (upOpen) { if (e.button === 0 && upScreen?.cur) upScreen.click(px[0], px[1]); return; }
 		if (e.button === 2) { dropGhost(); hud.select(null); return; }
 		if (hud.click(px[0], px[1])) return;
@@ -646,6 +691,7 @@ async function play(app, opts, coop = null) {
 	let last = performance.now(), frames = 0, fpsT = last, fps = 0, simMs = 0, cpuMs = 0;
 	addEventListener("keydown", (e) => {
 		if (e.target instanceof HTMLInputElement) return;
+		if (rankOpen) return;
 		if (upOpen) { if (e.code === "Escape" || e.code === "Backspace") upScreen?.back(); return; }
 		// the game's default hotkeys: Space plays / fast-forwards, , . / buy
 		// the three paths' upgrades, Tab changes targeting, Backspace sells
@@ -851,6 +897,7 @@ async function play(app, opts, coop = null) {
 		hud.range = rangeOf ? { x: rangeOf.x, y: rangeOf.y, r: rangeOf.ghost ? rangeOf.def.range : sim.rangeOf(rangeOf, rangeOf.def.range), bad: !!ghost && (placingItem >= 0 ? !game.geraldo.check(placingItem, ghost.x, ghost.y) : !sim.canPlace(ghost.def, ghost.x, ghost.y)), vp } : null;
 		hud.draw();
 		if (upOpen && upScreen?.cur) upScreen.drawOver();
+		if (rankOpen) { if (popMenus.popup) popMenus.drawPopup(); else game.closeRank(); }
 		cpuMs = cpuMs * 0.9 + (performance.now() - f0) * 0.1;
 		frames++;
 		if (now - fpsT > 500) { fps = (frames * 1000) / (now - fpsT); frames = 0; fpsT = now; }

@@ -909,6 +909,23 @@ Report: "it was monkey abilities, not powers": ability projectiles fly the wrong
   abilities whose own models are still unsupported (Overcharge, Carpet Bomb, hero
   abilities like Drone Swarm, Sword Charge, MOAB Barrage...).
 
+## Build 16 (2026-12-02, not deployed): map paths and in-game rank-ups
+- Map paths (scripts/map.mjs): a Path GameObject's own BezierLineNodes / CurvedLineNodes script
+  turns its plain point children into the curve (a cubic every 3 points, a spline); before, only a
+  child that was itself a group got its curve and a script on the Path GameObject made straight
+  lines. Groups nest (Encrypted: a polyline of curve groups of points; a group's own transform
+  was being used as a point, drawing a fan of lines through the middle). 41 of the 88 maps' paths
+  changed: Four Circles, High Finance, In The Loop, Tree Stump, Alpine Run, Cornfield, Downstream,
+  End Of The Road, Frozen Over, Hedge, Haunted, Rake, Spice Islands, Streambed, Underground,
+  Muddy Puddles, Off The Coast, Peninsula, Firing Range, Workshop, Encrypted and more.
+  Checked with tools/btd6/repack-maps.mjs (re-exports every map's data into a copy of a pack,
+  keeping the graphs; a full build-pack gives the same files). A pack build is needed: new game file.
+- In-game rank-ups (main.js rankCheck, menus.js rankUpInGame / drawPopup): as each round ends (and
+  at the game's end) applyRanks runs, and a new rank shows the menus' own LevelUpUI, its Monkey
+  Money / Knowledge popups and the LevelUpTowerUnlockUI pick over the game (held while up, not in
+  co-op). The picked tower is in the shop at once (the HUD's lock marks follow the profile).
+  The main menu still shows anything not reached in a game. Site-only (play/js).
+
 ## To do next
 1. A general refine pass ("the game needs refined even more"): ask the user
    what felt off, or play through and compare with the real game.

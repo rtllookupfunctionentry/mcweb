@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
@@ -11,7 +12,7 @@ import { EXPECTED_BUILD_GRADLE_SHA256, inspectBuildGradle } from "../tools/sourc
 import { applyWindowsToolchain, loadWindowsToolchain } from "../tools/windows-toolchain.mjs";
 
 const execFileAsync = promisify(execFile);
-const ROOT = new URL("..", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const realFetch = globalThis.fetch;
 const NODE_ARCHIVE_URL = "https://nodejs.org/dist/v24.19.0/node-v24.19.0-darwin-arm64.tar.gz";
 const GRAAL_ARCHIVE_URL = "https://gds.oracle.com/download/graal/25i2/archive/graalvm-jdk-25i2-25.0.4_macos-aarch64_bin.tar.gz";

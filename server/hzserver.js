@@ -163,7 +163,13 @@ export async function hzRegister({ request, env }) {
   if (url === null) {
     await env.DB.prepare("DELETE FROM settings WHERE k IN (?, ?)").bind(URL_KEY, SEEN_KEY).run();
   } else {
-    await env.DB.batch([put(URL_KEY, url), put(SEEN_KEY, String(now))]);
+    // (only what changed: the address when it's new, "seen" when it's 2 minutes old; the
+    // page counts a server as up for 3 minutes. Was 4 row writes a minute, per server)
+    const upsert = "INSERT INTO settings (k, v, updated, by) VALUES (?1, ?2, ?3, NULL) ON CONFLICT (k) DO UPDATE SET v = excluded.v, updated = excluded.updated ";
+    await env.DB.batch([
+      env.DB.prepare(upsert + "WHERE settings.v != excluded.v").bind(URL_KEY, url, now),
+      env.DB.prepare(upsert + "WHERE CAST(settings.v AS INTEGER) < ?4").bind(SEEN_KEY, String(now), now, now - 110_000),
+    ]);
   }
   return json({ ok: true });
 }

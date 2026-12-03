@@ -104,9 +104,28 @@
   }
   // opts.below: "start" | "end" drops it under the anchor (header menus, the pins
   // button), lined up with that edge, instead of beside it.
+  // On a phone a popover that would hang beside its anchor (a profile, a call tile's menu) is a
+  // sheet from the bottom of the screen over a dim instead (.ls-sheet). Every popover leaves
+  // the way it came (pop.remove() plays .out first; the old one goes at once when a new one opens).
   function popover(anchor, content, opts = {}) {
-    document.querySelector(".ls-pop")?.remove();
-    const pop = h("div.ls-pop.ls-theme" + (opts.below ? ".below" : ""), { onclick: (e) => e.stopPropagation(), onmousedown: (e) => e.stopPropagation(), onkeydown: (e) => { e.stopPropagation(); ui.helpers.keyClick(e); } }, content);
+    for (const old of document.querySelectorAll(".ls-pop")) (old._gone || old.remove).call(old);
+    const sheet = !opts.below && matchMedia("(max-width: 640px)").matches;
+    const pop = h("div.ls-pop.ls-theme" + (opts.below ? ".below" : "") + (sheet ? ".ls-sheet" : ""), { onclick: (e) => e.stopPropagation(), onmousedown: (e) => e.stopPropagation(), onkeydown: (e) => { e.stopPropagation(); ui.helpers.keyClick(e); } }, content);
+    const dim = sheet ? h("div.ls-pop-dim.ls-theme", { "aria-hidden": "true", onclick: () => pop.remove() }) : null;
+    if (dim) for (const type of ["mousedown", "mouseup", "pointerdown", "wheel", "contextmenu"]) dim.addEventListener(type, (e) => e.stopPropagation());
+    const gone = () => { Element.prototype.remove.call(pop); dim?.remove(); };
+    pop._gone = gone;
+    pop.remove = () => {
+      if (!pop.isConnected) { dim?.remove(); return; }
+      if (pop.classList.contains("out")) return;
+      if (matchMedia("(prefers-reduced-motion: reduce)").matches) { gone(); return; }
+      if (pop.contains(document.activeElement)) document.activeElement.blur();
+      pop.inert = true;
+      pop.classList.add("out");
+      dim?.classList.add("out");
+      setTimeout(gone, sheet ? 190 : 130);
+    };
+    if (dim) document.body.append(dim);
     document.body.append(pop);
     const r = anchor?.getBoundingClientRect?.() || { left: innerWidth / 2, right: innerWidth / 2, top: innerHeight / 3, bottom: innerHeight / 3 };
     // Never taller than the window (scrolls inside instead).
@@ -232,6 +251,8 @@
         acts.append(btn("ls-btn.small.grey", "Add friend", () => core.run("request", { name }).then(() => toast(`Friend request sent to ${name}.`)).catch((e) => toast(e.message, true))));
       }
       acts.append(btn("ls-btn.small.red.ls-soft", "Block", async () => { if (await M.confirm(`Block ${name}`, `Block ${name}? This also removes them as a friend, and they can't message you.`, { ok: "Block", danger: true })) core.run("block", { name }).catch((e) => toast(e.message, true)); }));
+      if (S.extras) acts.append(btn("ls-btn.small.red.ls-soft", "Report", () => S.extras.report({ name })));
+      if (S.extras && srv) acts.append(btn("ls-btn.small.grey", S.extras.isHidden(name) ? "Show messages" : "Hide in servers", () => { S.extras.toggleHidden(name); document.querySelector(".ls-pop")?.remove(); }, "Hide this person's messages in servers, just for you"));
       card.append(acts);
     }
     // (no empty button row when there's nothing they may do to this member)
@@ -428,6 +449,8 @@
     const topic = h("textarea.ls-input", { value: ch.topic || "", maxLength: 300, rows: 3 });
     const cats = srv.channels.filter((c) => c.kind === "category");
     const parentSel = h("select.ls-input", null, h("option", { value: "", text: "No category" }), ...cats.map((c) => h("option", { value: c.id, text: c.name, selected: c.id === ch.parent })));
+    // Q: online games a text channel can be linked to.
+    const gameSel = h("select.ls-input", null, h("option", { value: "", text: "None" }), ...(core.boot?.games || []).filter((g) => g.tags?.includes("online") || g.id === ch.game).map((g) => h("option", { value: g.id, text: g.name, selected: g.id === ch.game })));
     const tabs = h("div.ls-seg");
     const body = h("div.ls-form");
     let tab = "overview";
@@ -437,11 +460,11 @@
       body.replaceChildren(tabs);
       if (tab === "overview") {
         body.append(field(ch.kind === "category" ? "Category name" : "Channel name", name));
-        if (ch.kind === "text") body.append(field("Topic", topic));
+        if (ch.kind === "text") body.append(field("Topic", topic), field("Linked game", gameSel), h("div.ls-sub", { text: "When a member hosts this game, a Join card is posted here." }));
         if (ch.kind !== "category") body.append(field("Category", parentSel));
         body.append(err, h("div.ls-row-gap", null,
           btn("ls-btn", "Save", () => attempt(err, async () => {
-            await core.api("channel_update", { channel: ch.id, name: name.value, topic: topic.value, parent: ch.kind === "category" ? undefined : parentSel.value ? Number(parentSel.value) : null });
+            await core.api("channel_update", { channel: ch.id, name: name.value, topic: topic.value, game: ch.kind === "text" ? gameSel.value || null : undefined, parent: ch.kind === "category" ? undefined : parentSel.value ? Number(parentSel.value) : null });
             m.close(); refreshServer(srv.server.id);
           })),
           btn("ls-btn.red", ch.kind === "category" ? "Delete category" : "Delete channel", async () => {
@@ -524,13 +547,17 @@
     const err = errorLine();
     const reload = async () => { await refreshServer(srv.server.id); srv = ui.helpers.currentServer() || srv; paint(); };
     const tabs = [
-      ["overview", "Overview", P.MANAGE_SERVER], ["roles", "Roles", P.MANAGE_ROLES], ["members", "Members", 0],
+      ["overview", "Overview", P.MANAGE_SERVER], ["roles", "Roles", P.MANAGE_ROLES], ["members", "Members", 0], ["invites", "Invites", P.CREATE_INVITE],
       ["bans", "Bans", P.BAN_MEMBERS], ["audit", "Audit Log", P.MANAGE_SERVER],
     ];
+    let shownTab = null;
     const paint = () => {
+      // (another tab's page fades in; a repaint of the same one doesn't)
+      if (shownTab !== tab && shownTab !== null && !matchMedia("(prefers-reduced-motion: reduce)").matches) pane.animate?.([{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }], { duration: 200, easing: "cubic-bezier(0.16, 1, 0.3, 1)" });
+      shownTab = tab;
       const focused = nav.contains(document.activeElement) ? document.activeElement.dataset.fk : null;
       nav.replaceChildren(h("div.ls-sect", { text: srv.server.name }));
-      for (const [id, label, perm] of tabs) if ((!perm || has(srv.perms, perm)) && !(id === "bans" && srv.server.general)) nav.append(h("div.ls-side-row" + (tab === id ? ".on" : ""), { ...ui.helpers.rowKeys("set-" + id), "aria-current": tab === id ? "page" : null, onclick: () => { tab = id; paint(); } }, label));
+      for (const [id, label, perm] of tabs) if ((!perm || has(srv.perms, perm)) && !((id === "bans" || id === "invites") && srv.server.general)) nav.append(h("div.ls-side-row" + (tab === id ? ".on" : ""), { ...ui.helpers.rowKeys("set-" + id), "aria-current": tab === id ? "page" : null, onclick: () => { tab = id; paint(); } }, label));
       if (srv.server.mine && !srv.server.general) nav.append(h("div.ls-side-row.danger" + (tab === "danger" ? ".on" : ""), { ...ui.helpers.rowKeys("set-danger"), onclick: () => { tab = "danger"; paint(); } }, "Ownership & delete"));
       if (focused) nav.querySelector(`[data-fk="${focused}"]`)?.focus();
       pane.replaceChildren();
@@ -538,6 +565,7 @@
       if (tab === "overview") overview();
       else if (tab === "roles") roles();
       else if (tab === "members") members();
+      else if (tab === "invites") S.extras?.invitesTab(pane, srv);
       else if (tab === "bans") bans();
       else if (tab === "audit") audit();
       else danger();
@@ -620,7 +648,7 @@
       const hoist = h("input", { type: "checkbox", checked: r.hoist, disabled: r.everyone || locked });
       const mention = h("input", { type: "checkbox", checked: r.mentionable, disabled: r.everyone || locked });
       box.append(field("Role name", name));
-      if (!r.everyone) box.append(h("div.ls-row-gap", null, field("Colour", color), btn("ls-btn.small.grey", "No colour", () => { color.dataset.none = "1"; color.value = "#99aab5"; }, null, { disabled: locked })),
+      if (!r.everyone) box.append(h("div.ls-row-gap", null, field("Color", color), btn("ls-btn.small.grey", "No color", () => { color.dataset.none = "1"; color.value = "#99aab5"; }, null, { disabled: locked })),
         h("label.ls-check", null, hoist, h("span", { text: "Show members with this role separately in the member list" })),
         h("label.ls-check", null, mention, h("span", { text: "Anyone can @mention this role" })));
       for (const [group, list] of PERM_INFO) {
@@ -774,8 +802,6 @@
         h("div.ls-sect", { text: "Notifications" }), toggle("sounds", "Sounds"), toggle("dmToasts", "Pop-ups for direct messages"), toggle("mentionsOnly", "Only pop up for @mentions"),
         h("div.ls-sect", { text: "Voice" }), toggle("ptt", "Push to talk"),
         core.pref("ptt") ? btn("ls-btn.grey", S.binding === "pttKey" ? "Press a key… (Esc cancels)" : `Talk key: ${core.keyLabel(core.pref("pttKey"))} · change`, () => bindKey("pttKey", paint)) : null,
-        h("div.ls-sect", { text: "Theme" }),
-        h("div.ls-seg", null, ...[["dark", "Dark"], ["light", "Light"], ["system", "Match device"]].map(([k, l]) => btn("ls-seg-btn" + (core.pref("theme") === k ? ".on" : ""), l, () => core.setPrefs({ theme: k }).then(paint)))),
         h("p.ls-sub", null, "More settings (password, devices, picture) are on the launcher's Settings page."));
     };
     paint();

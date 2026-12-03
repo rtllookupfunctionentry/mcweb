@@ -1,0 +1,194 @@
+/* A game's own page (/games/<id>/) in the console layouts: laid out like the launcher's game
+   page in Row / Tiles (launcher/console.css .lx-cxpage, #/library/<id>): the console top bar,
+   the game's picture full width, a wide card under it with PLAY and the game's name, the
+   help panels below. So leaving the console for a game page, or opening one directly, never
+   drops into the Classic look.
+   On when loading.js finds the layout is Row or Tiles: html.gp-cx (+ .gp-cx-tiles). It also
+   builds the top bar (.gpc-top) and the name beside PLAY (.gpc-info).
+   Everything here is under html.gp-cx, so the Classic look is untouched. */
+
+.gpc-top { display: none; }
+
+html.gp-cx {
+  color-scheme: dark;
+  --cx-pad: clamp(20px, 4.2vw, 64px);
+  --cx-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --bg: var(--t-color-05070c);
+  --ls-bg: var(--t-color-05070c);
+  --text: var(--t-color-ffffff-alpha-0_86);
+  --strong: var(--t-color-ffffff);
+  --muted: var(--t-color-ffffff-alpha-0_62);
+  --line: var(--t-color-ffffff-alpha-0_08);
+  --line2: var(--t-color-ffffff-alpha-0_16);
+  --ls-line-soft: var(--t-color-ffffff-alpha-0_06);
+  --ls-card: var(--t-color-10141f-alpha-0_8);
+  --well: var(--t-color-ffffff-alpha-0_06);
+  --accent: var(--t-color-8cc4ff);
+  --ring: 0 0 0 3px var(--t-color-ffffff);
+  --gpc-r: calc(22px * var(--sq, 1));     /* the picture */
+  --gpc-r-card: calc(20px * var(--sq, 1)); /* the button card */
+  --gpc-r-sm: calc(16px * var(--sq, 1));  /* panels */
+  --gpc-pill: 999px; /* buttons */
+  --gpc-play: var(--t-color-ffffff);
+  --gpc-play-text: var(--t-color-0b0f19);
+  background: var(--t-color-05070c);
+}
+html.gp-cx.gp-cx-tiles {
+  --accent: var(--t-color-6fd36f);
+  --gpc-r: calc(16px * var(--sq, 1));
+  --gpc-r-card: calc(16px * var(--sq, 1));
+  --gpc-r-sm: calc(10px * var(--sq, 1));
+  --gpc-pill: calc(10px * var(--sq, 1));
+  --gpc-play: var(--t-color-107c10);
+  --gpc-play-text: var(--t-color-ffffff);
+}
+
+/* ---- behind everything: the game's picture, dimmed well down (as on the console pages) ---- */
+/* (the body's own background would paint over the picture layers below it) */
+html.gp-cx body:not([data-game-active]) { background: transparent; }
+html.gp-cx body:not([data-game-active])::before { content: ""; position: fixed; inset: 0; z-index: -2; pointer-events: none;
+  background: var(--hero-art, none) var(--hero-pos, center) / cover no-repeat, var(--t-color-0b1220); }
+html.gp-cx body:not([data-game-active])::after { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(180deg, var(--t-color-05070c-alpha-0_55) 0%, var(--t-color-05070c-alpha-0_82) 38%, var(--t-color-05070c-alpha-0_93) 100%); }
+html.gp-cx .site { isolation: auto; padding: 0; }
+html.gp-cx .site::before { display: none; }
+html.gp-cx .site-shell { width: 100%; gap: 0; padding: 0 var(--cx-pad) 56px; box-sizing: border-box; }
+
+/* ---- the console top bar (launcher/console.js top(); the same sizes as console.css) ---- */
+html.gp-cx .mc-top { display: none; }
+html.gp-cx body:not([data-game-active]) .gpc-top { display: flex; }
+html.gp-cx .gpc-top { position: sticky; top: 0; z-index: 30; align-items: center; gap: 14px; padding: 20px var(--cx-pad) 14px; color: var(--t-color-ffffff);
+  background: var(--t-color-06080d-alpha-0_94); box-shadow: 0 1px 0 var(--t-color-ffffff-alpha-0_05);
+  font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif; animation: gpc-down 0.5s var(--cx-ease) both; }
+html.gp-cx .gpc-top::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 22px; pointer-events: none;
+  background: linear-gradient(180deg, var(--t-color-06080d-alpha-0_7), var(--t-color-06080d-alpha-0)); }
+@keyframes gpc-down { from { opacity: 0; transform: translateY(-10px); } }
+html.gp-cx .gpc-top a { color: var(--t-color-ffffff); text-decoration: none; }
+html.gp-cx .gpc-top .cx-grow { flex: 1; }
+html.gp-cx .gpc-top .cx-tabs { display: flex; gap: 30px; }
+html.gp-cx .gpc-top .cx-tab { position: relative; padding: 4px 0; font-size: 22px; font-weight: 600; letter-spacing: 0.01em; opacity: 0.6; transition: opacity 0.2s; }
+html.gp-cx .gpc-top .cx-tab:hover, html.gp-cx .gpc-top .cx-tab.on, html.gp-cx .gpc-top .cx-tab:focus-visible { opacity: 1; }
+html.gp-cx .gpc-top .cx-tab:focus-visible { outline: none; box-shadow: 0 2px 0 var(--t-color-ffffff); }
+html.gp-cx .gpc-top .cx-dot { position: absolute; top: 2px; right: -10px; width: 7px; height: 7px; border-radius: 50%; corner-shape: round; background: var(--t-color-3fa2ff); }
+html.gp-cx .gpc-top .cx-round { position: relative; display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 50%; corner-shape: round; color: var(--t-color-ffffff);
+  background: var(--t-color-ffffff-alpha-0_08); transition: background 0.2s, transform 0.2s var(--cx-ease), box-shadow 0.2s; }
+html.gp-cx .gpc-top .cx-round svg { width: 20px; height: 20px; }
+html.gp-cx .gpc-top .cx-round:hover { background: var(--t-color-ffffff-alpha-0_18); }
+html.gp-cx .gpc-top .cx-round:focus-visible, html.gp-cx .gpc-top .cx-round.lxp-focus { outline: none; background: var(--t-color-ffffff); color: var(--t-color-0b0f19); transform: scale(1.12); box-shadow: 0 6px 20px var(--t-color-000000-alpha-0_5); }
+html.gp-cx .gpc-top .cx-me { display: block; flex: none; border-radius: 50%; corner-shape: round; transition: transform 0.2s var(--cx-ease), box-shadow 0.2s; }
+html.gp-cx .gpc-top .cx-me:hover { transform: scale(1.06); }
+html.gp-cx .gpc-top .cx-me:focus-visible, html.gp-cx .gpc-top .cx-me.lxp-focus { outline: none; box-shadow: 0 0 0 3px var(--t-color-ffffff); transform: scale(1.12); }
+html.gp-cx .gpc-top .gpc-me-blank { display: block; width: 36px; height: 36px; border-radius: 50%; corner-shape: round; background: var(--t-color-ffffff-alpha-0_14); }
+html.gp-cx .gpc-top .cx-clock { margin-left: 10px; font-size: 20px; font-weight: 500; font-variant-numeric: tabular-nums; opacity: 0.95; }
+html.gp-cx .gpc-top .cx-me-name { font-size: 15px; font-weight: 600; opacity: 0.9; }
+html.gp-cx.gp-cx-tiles .gpc-top { gap: 10px; padding-top: 22px; }
+html.gp-cx.gp-cx-tiles .gpc-top .cx-me { margin-right: 6px; }
+@media (max-width: 760px) {
+  html.gp-cx .gpc-top { gap: 8px; padding-top: 16px; }
+  html.gp-cx .gpc-top .cx-tabs { gap: 18px; }
+  html.gp-cx .gpc-top .cx-tab { font-size: 18px; }
+  html.gp-cx .gpc-top .cx-clock, html.gp-cx .gpc-top .cx-me-name { display: none; }
+}
+
+/* ---- the site banner: a floating glass strip under the top bar ---- */
+html.gp-cx .site-shell > .lx-banner { justify-self: center; width: auto; max-width: min(980px, 100%); margin: 8px 0 0; border: 0; border-radius: calc(14px * var(--sq, 1));
+  background: var(--t-color-0e1624-alpha-0_82); box-shadow: 0 12px 30px var(--t-color-000000-alpha-0_4); }
+html.gp-cx.gp-cx-tiles .site-shell > .lx-banner { border-radius: calc(10px * var(--sq, 1)); }
+/* folded ("Show message"): a glass pill, as in the launcher's console pages (launcher/console.css) */
+html.gp-cx .site-shell > .lx-banner.lx-folded { height: auto; margin: 8px 0 0 !important; padding: 0 !important; background: none; box-shadow: none !important; overflow: visible; }
+html.gp-cx .site-shell > .lx-banner.lx-folded::after { display: none; }
+html.gp-cx .site-shell > .lx-banner.lx-folded .lx-banner-fold { position: static; transform: none; height: 34px; padding: 0 14px 0 6px; gap: 8px; border-radius: calc(10px * var(--sq, 1)); 
+  background: var(--t-color-0e1624-alpha-0_86); color: var(--t-color-ffffff); font-size: 13px; font-weight: 650; text-shadow: none; box-shadow: 0 10px 26px var(--t-color-000000-alpha-0_4); }
+html.gp-cx .site-shell > .lx-banner.lx-folded .lx-banner-fold .lx-fold-ic { box-sizing: content-box; width: 13px; height: 13px; padding: 5px; border-radius: 50%; corner-shape: round; opacity: 1; background: var(--t-color-ffffff-alpha-0_16); }
+html.gp-cx .site-shell > .lx-banner.lx-folded .lx-banner-fold:hover { filter: none; transform: none; background: var(--t-color-1e283a-alpha-0_92); }
+html.gp-cx .site-shell > .lx-banner.lx-folded .lx-banner-fold:focus-visible, html.gp-cx .site-shell > .lx-banner.lx-folded .lx-banner-fold.lxp-focus { outline: none; transform: scale(1.06); background: var(--t-color-ffffff); color: var(--t-color-0b0f19); }
+html.gp-cx.gp-cx-tiles .site-shell > .lx-banner.lx-folded .lx-banner-fold { border-radius: calc(4px * var(--sq, 1)); }
+html.gp-cx.gp-cx-tiles .site-shell > .lx-banner.lx-folded .lx-banner-fold .lx-fold-ic { border-radius: calc(3px * var(--sq, 1)); }
+
+/* ---- one column: the picture, the button card over its bottom edge, the panels ---- */
+html.gp-cx .gp-layout { display: block; margin-top: 18px; }
+html.gp-cx .gp-side { position: relative; top: auto; z-index: 2; display: grid; gap: 12px; margin: -64px 32px 0; }
+html.gp-cx .mc-steps { display: grid; gap: 16px; margin: 24px 32px 0; }
+
+/* the picture: wide and tall, its logo on the left, no line under it (the launcher shows none) */
+html.gp-cx .hero { aspect-ratio: auto; height: clamp(260px, 45vh, 343px); min-height: 0; align-items: center; border-radius: var(--gpc-r);
+  box-shadow: 0 24px 60px -12px var(--t-color-000000-alpha-0_75); }
+html.gp-cx .hero::after { box-shadow: none;
+  background: linear-gradient(90deg, var(--t-color-080c11-alpha-0_5), var(--t-color-080c11-alpha-0_08) 55%, transparent 80%), linear-gradient(0deg, var(--t-color-080c11-alpha-0_55), transparent 45%); }
+html.gp-cx .hero-text { padding: 0 48px 64px; }
+html.gp-cx .hero-text p, html.gp-cx .hero-text .kicker, html.gp-cx .hero-kicker { display: none; }
+html.gp-cx .hero-logo { margin-bottom: 0; height: var(--logo-h, 120px); max-width: min(100%, 480px); }
+html.gp-cx .hero h1:not(:has(.hero-logo)) { margin-bottom: 0; font-size: 56px; }
+
+/* the button card: PLAY (or LOAD GAME FILE), then the game's name over its status line */
+html.gp-cx .gp-action { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 18px 24px 18px 18px; border: 0;
+  border-radius: var(--gpc-r-card); background: var(--t-color-101520-alpha-0_86);
+  box-shadow: 0 16px 40px var(--t-color-000000-alpha-0_35); }
+html.gp-cx .gp-action::before { display: none; }
+html.gp-cx .gp-action > * { margin: 0; }
+html.gp-cx .gp-action > :not(.gp-play, #load-game-file, #install-from-site, .gpc-info) { flex: 1 1 100%; }
+html.gp-cx .gpc-info { flex: 1 1 240px; min-width: 0; margin-left: 10px; }
+html.gp-cx .gpc-name { color: var(--t-color-ffffff); font-size: 16px; font-weight: 700; line-height: 1.3; margin-bottom: 2px; }
+html.gp-cx .gpc-info > .dev-status { margin: 0; padding: 0; border: 0; background: none; box-shadow: none; color: var(--t-color-ffffff-alpha-0_62); font-size: 12.5px; }
+html.gp-cx .gpc-info > .dev-status[data-state="accepted"] { color: var(--t-color-a6dc6a); }
+html.gp-cx .gpc-info > .dev-status[data-state="locked"] { color: var(--t-color-ff9a9a); }
+
+html.gp-cx .mc-button { --lip: transparent; --hi: transparent; --glow: none; --sheen: none; border-radius: var(--gpc-r-sm);
+  background: var(--t-color-ffffff-alpha-0_13); color: var(--t-color-ffffff); box-shadow: none;
+  transition: transform 0.18s var(--cx-ease), background 0.18s, box-shadow 0.18s; }
+html.gp-cx .mc-button:hover:not(:disabled) { transform: none; background: var(--t-color-ffffff-alpha-0_22); }
+html.gp-cx .mc-button:active:not(:disabled) { transform: scale(0.98); box-shadow: none; }
+html.gp-cx .mc-button:focus-visible { transform: scale(1.03); background: var(--t-color-ffffff); color: var(--t-color-0b0f19); box-shadow: 0 10px 28px var(--t-color-000000-alpha-0_45); }
+html.gp-cx .mc-button:disabled { opacity: 0.45; box-shadow: none; }
+
+/* PLAY / LOAD GAME FILE: pills the launcher's size (56 px tall, 17 px bold) */
+html.gp-cx .gp-action > .gp-play, html.gp-cx .gp-action > #load-game-file, html.gp-cx .gp-action > #install-from-site { flex: none; width: auto; min-width: 200px; min-height: 56px; padding: 0 30px;
+  border-radius: calc(10px * var(--sq, 1));  font-size: 17px; font-weight: 700; letter-spacing: 0.04em; }
+html.gp-cx .gp-play, html.gp-cx .mc-button-green { background: var(--gpc-play); color: var(--gpc-play-text); box-shadow: 0 10px 28px var(--t-color-000000-alpha-0_35); }
+html.gp-cx .gp-play:hover:not(:disabled), html.gp-cx .mc-button-green:hover:not(:disabled) { background: var(--gpc-play); filter: brightness(1.06); }
+html.gp-cx .gp-play:focus-visible, html.gp-cx .mc-button-green:focus-visible { background: var(--gpc-play); color: var(--gpc-play-text); transform: scale(1.04);
+  box-shadow: 0 0 0 3px var(--t-color-ffffff-alpha-0_45), 0 14px 34px var(--t-color-000000-alpha-0_5); }
+/* (nothing to play yet: PLAY steps aside and LOAD GAME FILE is the button, as Install is in the launcher) */
+html.gp-cx .gp-action > .gp-play:disabled { display: none; }
+html.gp-cx #load-game-file { background: var(--t-color-ffffff-alpha-0_13); color: var(--t-color-ffffff); }
+html.gp-cx #load-game-file::before { background: var(--t-color-8cc4ff); }
+html.gp-cx #load-game-file:hover:not(:disabled) { background: var(--t-color-ffffff-alpha-0_22); }
+html.gp-cx #load-game-file:focus-visible { background: var(--t-color-ffffff); color: var(--t-color-0b0f19); }
+html.gp-cx #load-game-file:focus-visible::before { background: var(--t-color-0b0f19); }
+html.gp-cx .gp-play:disabled + #load-game-file, html.gp-cx .gp-play[hidden] + #load-game-file { background: var(--gpc-play); color: var(--gpc-play-text); box-shadow: 0 10px 28px var(--t-color-000000-alpha-0_35); }
+html.gp-cx .gp-play:disabled + #load-game-file::before, html.gp-cx .gp-play[hidden] + #load-game-file::before { background: currentColor; }
+/* (a hosted game: INSTALL is the button; LOAD GAME FILE, for your own file, stays beside it plain) */
+html.gp-cx .gp-play:disabled + #install-from-site[hidden] + #load-game-file { background: var(--gpc-play); color: var(--gpc-play-text); box-shadow: 0 10px 28px var(--t-color-000000-alpha-0_35); }
+html.gp-cx #install-from-site[hidden] { display: none; }
+html.gp-cx .dev-progress { border-radius: calc(10px * var(--sq, 1));  background: var(--t-color-ffffff-alpha-0_12); }
+html.gp-cx .gp-side > .lx-end-banner { margin: 0; border-radius: var(--gpc-r-sm); }
+
+/* ---- the panels underneath: the launcher's cards ---- */
+html.gp-cx .panel { border: 0; border-radius: var(--gpc-r-sm); background: var(--t-color-141925-alpha-0_74);
+  box-shadow: 0 16px 40px var(--t-color-000000-alpha-0_32); }
+html.gp-cx .panel h2 { font-size: 17px; }
+html.gp-cx .step-n, html.gp-cx .step-play .step-n { border-radius: 50%; corner-shape: round; background: var(--t-color-ffffff); color: var(--t-color-0b0f19); box-shadow: none; }
+html.gp-cx.gp-cx-tiles .step-n, html.gp-cx.gp-cx-tiles .step-play .step-n { border-radius: calc(4px * var(--sq, 1)); background: var(--t-color-107c10); color: var(--t-color-ffffff); }
+html.gp-cx .howto > li::before { background: var(--t-color-ffffff-alpha-0_12); color: var(--t-color-ffffff); box-shadow: none; }
+html.gp-cx code, html.gp-cx kbd { border-color: var(--t-color-ffffff-alpha-0_14); background: var(--t-color-ffffff-alpha-0_08); color: var(--t-color-ffffff); }
+html.gp-cx .text-button { color: var(--t-color-ffffff); }
+html.gp-cx .fold > summary { border-radius: var(--gpc-r-sm); }
+html.gp-cx .site-footer { margin: 28px 32px 0; opacity: 0.7; }
+
+/* ---- small screens ---- */
+@media (max-width: 760px) {
+  html.gp-cx .gp-side, html.gp-cx .mc-steps, html.gp-cx .site-footer { margin-left: 0; margin-right: 0; }
+  html.gp-cx .gp-side { margin-top: 14px; }
+  html.gp-cx .hero-text { padding: 0 24px 24px; }
+  html.gp-cx .hero-logo { height: var(--logo-h, 84px); }
+}
+
+/* Between a game's page and the launcher, both ways: a short crossfade instead of a cut
+   (loading.js skips it unless a console layout is on). */
+@view-transition { navigation: auto; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 0.2s; animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1); }
+@media (prefers-reduced-motion: reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; } }
+/* Quitting back to the console: the page goes to the console's dark at once (loading.js), never
+   showing this page for a moment before the launcher. */
+#gpc-leave { position: fixed; inset: 0; z-index: 2147483000; background: var(--t-color-05070c); pointer-events: none; animation: gpc-leave 0.16s ease-out both; }
+@keyframes gpc-leave { from { opacity: 0; } }

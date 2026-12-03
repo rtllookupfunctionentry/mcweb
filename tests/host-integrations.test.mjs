@@ -1,9 +1,10 @@
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 
-const ROOT = new URL("..", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const read = (name) => readFile(`${ROOT}/${name}`, "utf8");
 
 test("self-hosted runtime loads the skin and resource-pack seams before WebGPU", async () => {
@@ -11,7 +12,10 @@ test("self-hosted runtime loads the skin and resource-pack seams before WebGPU",
   const hostList = bootstrap.slice(bootstrap.indexOf("const HOST_FILES"), bootstrap.indexOf("function profile"));
   assert.match(hostList, /"persistent-storage\.js",\s*"resource-packs\.js",\s*"mc-net\.js",\s*"skin-fetch\.js",/s);
   assert.match(hostList, /"webgpu-texture-lifetime\.js",\s*"webgpu-frame-pacing\.js",\s*"input-mapping\.js",\s*"webgpu-host\.js",/s);
-  assert.match(bootstrap, /for \(const name of HOST_FILES\) await loadScript\(name\)/);
+  // Modules before webgpu-host.js download together and run in list order; it runs last.
+  assert.match(bootstrap, /await Promise\.all\(HOST_FILES\.slice\(0, last\)\.map\(loadScript\)\)/);
+  assert.match(bootstrap, /script\.async = false/);
+  assert.match(bootstrap, /for \(const name of HOST_FILES\.slice\(last\)\) await loadScript\(name\)/);
   assert.match(await read("web/dev/resource-packs.js"), /globalThis\.mcWebServerPacks/);
   assert.match(await read("web/dev/skin-fetch.js"), /globalThis\.mcWebSkinFetch/);
 });
@@ -68,7 +72,7 @@ test("unlocked points retain backing-store scaling while locked deltas stay raw"
 
 test("local launcher exposes the pre-Play resource-pack controls and lifecycle handoff", async () => {
   const [html, bootstrap] = await Promise.all([
-    read("web/index.html"),
+    read("web/games/minecraft/index.html"),
     read("web/dev/runtime-bootstrap.js"),
   ]);
   for (const id of ["pack-toggle", "pack-drop", "pack-pick-file", "pack-pick-dir",

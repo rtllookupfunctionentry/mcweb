@@ -1,0 +1,32 @@
+fnaf1-grid: steamgriddb asset 97154 by kiezly
+fnaf1-hero: steamgriddb asset 141056 by NekoFoxFox
+fnaf1-icon: steamgriddb asset 32738 by Nickstar
+fnaf1-logo: steamgriddb asset 6730 by DankKnight
+fnaf2-grid: steamgriddb asset 97155 by kiezly
+fnaf2-hero: steamgriddb asset 9146 by Onyx8011
+fnaf2-icon: steamgriddb asset 986 by Daisy Lavender
+fnaf2-logo: steamgriddb asset 115806 by ahriana
+fnaf3-grid: steamgriddb asset 97156 by kiezly
+fnaf3-hero: steamgriddb asset 4666 by RedPandaPaws
+fnaf3-icon: steamgriddb asset 985 by Daisy Lavender
+fnaf3-logo: steamgriddb asset 117728 by Snakerov
+fnaf4-grid: steamgriddb asset 97157 by kiezly
+fnaf4-hero: steamgriddb asset 155895 by Filex348
+fnaf4-icon: steamgriddb asset 59479 by -_K Z_-
+fnaf4-logo: steamgriddb asset 20061 by WhosDisGui52
+fnaf4he-grid: steamgriddb asset 350573
+fnaf4he-hero: steamgriddb asset 112397 by Snakerov
+fnaf4he-icon: steamgriddb asset 46229
+fnaf4he-logo: steamgriddb asset 137794
+fnafsl-grid: steamgriddb asset 97158 by kiezly
+fnafsl-hero: steamgriddb asset 46376 by Kutejikashi
+fnafsl-icon: steamgriddb asset 987 by Daisy Lavender
+fnafsl-logo: steamgriddb asset 4245 by RedPandaPaws
+fnafucn-grid: steamgriddb asset 157891 by tomast123_
+fnafucn-hero: steamgriddb asset 45506 by Takeda Iesyu
+fnafucn-icon: steamgriddb asset 2812 by Daisy Lavender
+fnafucn-logo: steamgriddb asset 7851 by BigHungryChicken
+fnafucn-slice: steamgriddb asset 156008 by ohminecraft20
+fnafworld-grid: steamgriddb asset 484856 by Furglitch
+fnafworld-hero: steamgriddb asset 81178 by J3223
+fnafworld-logo: steamgriddb asset 4111 by RedPandaPaws

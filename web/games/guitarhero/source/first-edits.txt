@@ -1,0 +1,282 @@
+// One-time source edits for the WebGL port. Run from the YARG checkout root.
+import fs from 'node:fs';
+const read = f => fs.readFileSync(f, 'utf8');
+const write = (f, s) => fs.writeFileSync(f, s);
+function edit(file, from, to, all = false) {
+  let s = read(file);
+  const eol = s.includes('\r\n') ? '\r\n' : '\n';
+  s = s.replace(/\r\n/g, '\n');
+  const found = typeof from === 'string' ? s.includes(from) : from.test(s);
+  if (!found) throw new Error(`no match in ${file}: ${from}`);
+  s = all ? s.split(from).join(to) : s.replace(from, to);
+  write(file, s.replace(/\n/g, eol));
+}
+const rm = (...p) => p.forEach(x => { fs.rmSync(x, { recursive: true, force: true }); fs.rmSync(x + '.meta', { force: true }); });
+const S = 'Assets/Script/', C = 'YARG.Core/YARG.Core/';
+
+// ---- packages and native plugins
+const man = JSON.parse(read('Packages/manifest.json'));
+for (const k of ['com.alexeyperov.unity-dependencies-hunter','com.cysharp.csprojmodifier','com.github-glitchenzo.nugetforunity',
+  'com.marijnzwemmer.unity-toolbar-extender','com.thenathannator.hidrogen','com.vrmc.gltf','com.vrmc.vrm','jp.keijiro.minis',
+  'com.unity.multiplayer.center','com.unity.ide.rider','com.unity.ide.visualstudio']) delete man.dependencies[k];
+write('Packages/manifest.json', JSON.stringify(man, null, 2) + '\n');
+fs.rmSync('Packages/packages-lock.json', { force: true });
+rm(S + 'Audio/Bass', 'Assets/Plugins/BassNative', 'Assets/Plugins/DiscordGameSDK', 'Assets/Plugins/LibUSB',
+  'Assets/Plugins/Sqlite3', 'Assets/Plugins/STB2CSharp', 'Assets/Plugins/Editor', 'Assets/Editor/StartScene.cs');
+for (const d of fs.readdirSync('Assets/Packages'))
+  if (/^(ManagedBass|Microsoft\.VisualStudio|Microsoft\.IO\.Redist|System\.Diagnostics|NETStandard|Microsoft\.NETCore)/.test(d)) rm('Assets/Packages/' + d);
+
+// ---- native code compiled into the wasm
+const W = 'Assets/Plugins/WebGL/';
+for (const f of ['STB2CSharp.cpp','STB2CSharp.h','stb_image.h']) fs.copyFileSync('YARG.Core/STB2CSharp/' + f, W + f);
+fs.copyFileSync('C:/Program Files/Unity 6000.3.21f1/Editor/Data/PlaybackEngines/WebGLSupport/BuildTools/Emscripten/emscripten/cache/ports/sqlite3/sqlite-amalgamation-3390000/sqlite3.c', W + 'sqlite3.c');
+edit(C + 'IO/Images/YARGImage.cs', '        [DllImport("STB2CSharp", EntryPoint = "load_image_from_memory")]',
+  '#if UNITY_WEBGL && !UNITY_EDITOR\n        private const string STB = "__Internal";\n#else\n        private const string STB = "STB2CSharp";\n#endif\n\n        [DllImport(STB, EntryPoint = "load_image_from_memory")]');
+edit(C + 'IO/Images/YARGImage.cs', '[DllImport("STB2CSharp", EntryPoint = "free_image")]', '[DllImport(STB, EntryPoint = "free_image")]');
+edit('Assets/Packages/sqlite-net.1.6.292/content/SQLite.cs', 'const string LibraryPath = "sqlite3";',
+  '#if UNITY_WEBGL && !UNITY_EDITOR\n\t\tconst string LibraryPath = "__Internal";\n#else\n\t\tconst string LibraryPath = "sqlite3";\n#endif');
+
+// ---- no threads: Parallel runs in a plain loop
+write(C + 'Utility/SingleThreadParallel.cs', `using System;
+using System.Collections.Generic;
+
+namespace YARG
+{
+    /// <summary>
+    /// WebGL has no threads. Inside the YARG namespaces this type wins over
+    /// System.Threading.Tasks.Parallel, so every parallel loop runs in order.
+    /// </summary>
+    public static class Parallel
+    {
+        public static void For(int from, int to, Action<int> body)
+        {
+            for (int i = from; i < to; ++i)
+            {
+                body(i);
+            }
+        }
+
+        public static void ForEach<T>(IEnumerable<T> source, Action<T> body)
+        {
+            foreach (var item in source)
+            {
+                body(item);
+            }
+        }
+    }
+}
+`);
+
+// ---- logger without its thread
+edit(C + 'Logging/YargLogger.cs', '            logOutputterThread.Start();', '#if !UNITY_WEBGL\n            logOutputterThread.Start();\n#endif');
+edit(C + 'Logging/YargLogger.cs', '                LogQueue.Enqueue(item);\n            }', '                LogQueue.Enqueue(item);\n            }\n#if UNITY_WEBGL\n            FlushLogQueue();\n#endif');
+
+// ---- mixers report when browser decoding is done
+edit(C + 'Audio/StemMixer.cs', '        public double Length => _length;', '        public double Length => _length;\n        public virtual bool IsReady => true;');
+
+// ---- song previews without thread pool or timers
+const P = C + 'Audio/PreviewContext.cs';
+edit(P, 'await Task.Delay(TimeSpan.FromSeconds(delaySeconds), token);', 'await Wait(delaySeconds, token);');
+edit(P, 'var mixer = await Task.Run(() => entry.LoadPreviewAudio(speed), token);',
+  'var mixer = entry.LoadPreviewAudio(speed);\n                while (mixer != null && !mixer.IsReady && !token.IsCancellationRequested)\n                {\n                    await Task.Yield();\n                }\n                // Two more frames so the mixer has its length\n                await Task.Yield();\n                await Task.Yield();');
+edit(P, '_task = Task.Run(Loop);', '_task = Loop();');
+edit(P, 'await Task.Delay(1);', 'await Task.Yield();', true);
+edit(P, '        private readonly StemMixer         _mixer;', `        private static async Task Wait(double seconds, CancellationToken token)
+        {
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed.TotalSeconds < seconds)
+            {
+                token.ThrowIfCancellationRequested();
+                await Task.Yield();
+            }
+        }
+
+        private readonly StemMixer         _mixer;`);
+
+// ---- UniTask thread pool calls run on the main thread
+write(S + 'Helpers/WebTasks.cs', `using System;
+using Cysharp.Threading.Tasks;
+
+namespace YARG
+{
+    /// <summary>Stand-in for UniTask.RunOnThreadPool: wait a frame, then run on the main thread.</summary>
+    public static class WebTasks
+    {
+        public static async UniTask Run(Action action)
+        {
+            await UniTask.NextFrame();
+            action();
+        }
+
+        public static async UniTask<T> Run<T>(Func<T> func)
+        {
+            await UniTask.NextFrame();
+            return func();
+        }
+
+        public static async UniTask Run(Action<object> action, object state)
+        {
+            await UniTask.NextFrame();
+            action(state);
+        }
+    }
+}
+`);
+for (const f of ['Gameplay/GameManager.Loading.cs','Gameplay/TextureManager.cs','Helpers/Extensions/ImageExtensions.cs','Localization/LocalizationManager.cs',
+  'Menu/MusicLibrary/Sidebar.cs','Persistent/LoadingScreen.cs','Song/SongContainer.cs','Song/SongSources.cs'])
+  edit(S + f, 'UniTask.RunOnThreadPool(', 'YARG.WebTasks.Run(', true);
+edit(S + 'Gameplay/GameManager.Loading.cs', '            await context.Wait();\n', '            await context.Wait();\n            context.SetLoadingText("Decoding audio...");\n            await YARG.Audio.Web.WebAudio.WaitForDecodes();\n');
+
+const MP = S + 'Menu/Persistent/MusicPlayer.cs';
+edit(MP, '_current = task = Task.Run(() => entry.LoadAudio(SPEED, SettingsManager.Settings.MusicPlayerVolume.Value, SongStem.Crowd));',
+  '_current = task = Task.FromResult(entry.LoadAudio(SPEED, SettingsManager.Settings.MusicPlayerVolume.Value, SongStem.Crowd));');
+edit(MP, '                var mixer = await task;\n', '                var mixer = await task;\n                await YARG.Audio.Web.WebAudio.WaitForDecodes();\n');
+edit(S + 'Settings/SettingsManager.Settings.cs', 'await Task.Delay(200);', 'await Cysharp.Threading.Tasks.UniTask.Delay(200);', true);
+for (const f of ['Song/Genrelizer.cs','Song/SongSources.cs']) {
+  write(S + f, read(S + f).replace(/await File\.ReadAllTextAsync\(([^;]+)\);/g, 'File.ReadAllText($1);')
+    .replace(/await File\.Write(AllText|AllBytes)Async\(([^;]+)\);/g, 'File.Write$1($2);'));
+}
+
+// ---- audio sync runs once a frame instead of on its own thread
+const R = S + 'Playback/SongRunner.cs';
+edit(R, '        private Thread _syncThread;', '        private readonly object _syncLock = new();');
+edit(R, '            _syncThread = new Thread(SyncThread) { IsBackground = true };\n\n', '');
+edit(R, /                if \(disposing\)\n                \{\n                    if \(_syncThread\.IsAlive\)[\s\S]*?_syncThread = null;\n                \}\n/, '');
+edit(R, '            _syncThread.Start();\n', '');
+edit(R, '            // Update times\n            UpdateTimes();\n', '            // Update times\n            UpdateTimes();\n            SyncStep();\n');
+{
+  let s = read(R).replace(/\r\n/g, '\n');
+  const a = s.indexOf('        private void SyncThread()');
+  const b = s.indexOf('        private void ResetSync()');
+  if (a < 0 || b < 0) throw new Error('SongRunner sync not found');
+  const body = `        private void SyncStep()
+        {
+            // Web Audio can't stretch tempo, so small drift is left alone, medium drift is
+            // nudged by 1% and large drift (a late frame, a tab switch) is fixed by seeking.
+            const double INITIAL_SYNC_THRESH = 0.020;
+            const double ADJUST_SYNC_THRESH = 0.005;
+            const double SEEK_THRESH = 0.075;
+            const float SPEED_ADJUSTMENT = 0.01f;
+
+            lock (_syncLock)
+            {
+                double audioOffset = SongOffset - (AudioCalibration * SongSpeed);
+
+                SyncVisualTime = GetRelativeInputTime(InputManager.CurrentInputTime) - audioOffset;
+                SyncAudioTime = _mixer.GetPosition();
+
+                if (Paused || SyncVisualTime < 0 || SyncVisualTime >= _mixer.Length)
+                {
+                    return;
+                }
+
+                if (_mixer.IsPaused)
+                {
+                    _mixer.SetPosition(SyncVisualTime);
+                    _mixer.Play();
+                    return;
+                }
+
+                if (SyncAudioTime >= _mixer.Length)
+                {
+                    return;
+                }
+
+                double delta = SyncVisualTime - SyncAudioTime;
+                double deltaAbs = Math.Abs(delta);
+
+                if (deltaAbs > SEEK_THRESH * SongSpeed)
+                {
+                    _mixer.SetPosition(SyncVisualTime);
+                    ResetSync();
+                    return;
+                }
+
+                if (_syncSpeedMultiplier == 0)
+                {
+                    if (deltaAbs < INITIAL_SYNC_THRESH * SongSpeed)
+                    {
+                        return;
+                    }
+                    _syncSpeedMultiplier = delta > 0 ? 1 : -1;
+                    _syncStartDelta = (float) delta;
+                    _syncWorstDelta = _syncStartDelta;
+                    _syncSpeedAdjustment = SPEED_ADJUSTMENT * _syncSpeedMultiplier;
+                    _mixer.SetSpeed(RealSongSpeed, false);
+                }
+                else if (deltaAbs < ADJUST_SYNC_THRESH * SongSpeed ||
+                    (delta > 0.0 && _syncStartDelta < 0.0) ||
+                    (delta < 0.0 && _syncStartDelta > 0.0))
+                {
+                    ResetSync();
+                }
+            }
+        }
+
+`;
+  s = s.slice(0, a) + body + s.slice(b);
+  write(R, s.replace(/lock \(_syncThread\)/g, 'lock (_syncLock)'));
+}
+
+// ---- boot: Web Audio, offline, files in the memory file system
+const G = S + 'Persistent/GlobalVariables.cs';
+edit(G, 'using YARG.Audio.BASS;', 'using YARG.Audio.Web;');
+edit(G, 'GlobalAudioHandler.Initialize<BassAudioManager>();', 'GlobalAudioHandler.Initialize<WebAudioManager>();');
+edit(G, '            // Command line arguments\n', '#if UNITY_WEBGL\n            // No update or icon downloads from the web build\n            OfflineMode = true;\n#endif\n\n            // Command line arguments\n');
+edit(S + 'Helpers/PathHelper.cs', 'StreamingAssetsPath = SanitizePath(Application.streamingAssetsPath);',
+  '#if UNITY_WEBGL && !UNITY_EDITOR\n            // The page unpacks these into the memory file system before the game starts\n            StreamingAssetsPath = "/streamingAssets";\n#else\n            StreamingAssetsPath = SanitizePath(Application.streamingAssetsPath);\n#endif');
+edit(S + 'Song/SongContainer.cs', '            var stopwatch = System.Diagnostics.Stopwatch.StartNew();\n', '            // Songs the player added on the page\n            if (System.IO.Directory.Exists("/songs") && !directories.Contains("/songs"))\n            {\n                directories.Add("/songs");\n            }\n\n            var stopwatch = System.Diagnostics.Stopwatch.StartNew();\n');
+
+// ---- Discord: do nothing
+write(S + 'Integration/DiscordController.cs', `namespace YARG.Integration
+{
+    public enum DiscordRichPresenceMode
+    {
+        Show,
+        Limited,
+        Hide
+    }
+
+    /// <summary>No Discord in the web build. The scene object stays.</summary>
+    public class DiscordController : MonoSingleton<DiscordController>
+    {
+        public void Initialize() { }
+        public void CreateInstance() { }
+        public void TryDispose() { }
+    }
+}
+`);
+
+// ---- MIDI (Minis)
+const B = S + 'Menu/ProfileInfo/EditBinds/BindGroups/ButtonBindGroup.cs';
+edit(B, 'using Minis;\n', '');
+edit(B, /                if \(control\.Control is MidiNoteControl\)\n[\s\S]*?                else\n                \{\n(                    _header[\s\S]*?\n)                \}\n/, '$1');
+
+// ---- VRM characters
+write(S + 'Venue/Characters/VRMCharacter.cs', `namespace YARG.Venue.Characters
+{
+    /// <summary>VRM avatars are not in the web build.</summary>
+    public class VRMCharacter : VenueCharacter
+    {
+        public bool UseCustomAnimations;
+        public int ActionsPerAnimationCycle { get; set; }
+        public int FramesToFirstHit { get; set; }
+        public void Initialize() { }
+        public void SetPreviewIdle() { }
+    }
+}
+`);
+const V = S + 'Venue/Characters/VenueCharacter.cs';
+edit(V, 'using UniVRM10;\n', '');
+edit(V, '        protected Vrm10Instance VrmInstance;\n', '');
+edit(V, /            if \(note is Note<VocalNote> vocalNote\)\n            \{\n                if \(VrmInstance != null\)[\s\S]*?\n                \}\n            \}\n\n/, '');
+const CP = S + 'Settings/Preview/CharacterPreview.cs';
+edit(CP, 'using UniVRM10;\n', '');
+edit(CP, '        private Vrm10Instance _vrmInstance;\n', '');
+const CU = S + 'Settings/Preview/CharacterPreviewUI.cs';
+edit(CU, 'using UniVRM10;\n', '');
+edit(CU, /            var vrmInstance = character[\s\S]*?_characterAuthor\.SetText\(author\);\n/, '            _characterName.SetText(character.name);\n            _characterAuthor.SetText(string.Empty);\n');
+const CS = S + 'Settings/Types/CustomCharacterSetting.cs';
+edit(CS, 'using UniVRM10;\n', '');
+edit(CS, /            string\[\] files = [\s\S]*?bundle\.Unload\(true\);\n            \}\n        \}\n/, '        }\n');
+console.log('patched');

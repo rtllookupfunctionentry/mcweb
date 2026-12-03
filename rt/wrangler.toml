@@ -1,0 +1,28 @@
+name = "mcweb-rt"
+main = "index.js"
+compatibility_date = "2026-09-01"
+workers_dev = false
+preview_urls = false
+
+[[durable_objects.bindings]]
+name = "HUB"
+class_name = "Hub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Hub"]
+
+# The casino tables (rt/tables.js): one Table object per table, and the same database as the site
+# (chip balances, ledger and leaderboards: friends/migrate-60.sql).
+[[durable_objects.bindings]]
+name = "TABLE"
+class_name = "Table"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Table"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "mcweb-friends"
+database_id = "e87e4415-3687-404a-9be6-92b181f6cfdd"

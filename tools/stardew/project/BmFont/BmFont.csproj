@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<!-- BmFont, from the decompile of the player's own copy (port/ is rebuilt from
+	     work/ by scripts/prepare.mjs), built against FNA instead of MonoGame. -->
+	<PropertyGroup>
+		<AssemblyName>BmFont</AssemblyName>
+		<RootNamespace></RootNamespace>
+		<EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+	</PropertyGroup>
+	<ItemGroup>
+		<Compile Include="../../port/BmFont/**/*.cs" />
+		<ProjectReference Include="../../src/FNA/FNA.Core.csproj" />
+	</ItemGroup>
+</Project>
