@@ -79,34 +79,132 @@
     }
   }
 
-  // The website's own Play button opens the Roblox app (roblox-player:, which the frame's
-  // sandbox refuses). On an experience's page, "Play here" opens it in the web player instead.
+  // The signed-in Roblox user's id, from the page in the frame, or Roblox's API through it.
+  async function robloxUserId(el) {
+    try {
+      const id = el.contentDocument.querySelector('meta[name="user-data"]')?.dataset.userid;
+      if (id) return id;
+      const r = await el.contentWindow.fetch("https://users.roblox.com/v1/users/authenticated", { credentials: "include" });
+      if (r.ok) return String((await r.json()).id);
+    } catch {}
+    return null;
+  }
+
+  // Roblox's site adds wasmJoinId to its own "Play in browser" button for the experiences it
+  // offers it on; with it, the web player joins the others too. Its form, from
+  // gist.github.com/a55uka/01c1ed93f5f9848cf6b762173842779f: "3f" + sha256("wasm-hash-v1:" + userId), 16 hex.
+  async function wasmJoinId(userId) {
+    const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`wasm-hash-v1:${userId}`));
+    return "3f" + Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("").slice(0, 16);
+  }
+
+  // Roblox's site launches its app by loading a roblox-player: link in a hidden frame
+  // (Roblox.ProtocolHandlerClientInterface.setLocationHref). Its join request rides inside, as
+  // placelauncherurl: what to join. (The rest carries a sign-in ticket for the app: dropped.)
+  function launchRequest(link) {
+    const part = String(link).split("+").find((p) => p.startsWith("placelauncherurl:"));
+    if (!part) return null;
+    try {
+      const q = new URL(decodeURIComponent(part.slice("placelauncherurl:".length))).searchParams;
+      return Object.fromEntries(["request", "placeId", "gameId", "accessCode", "linkCode", "userId", "launchData", "eventId"].map((k) => [k, q.get(k)]));
+    } catch { return null; }
+  }
+
+  // Where a followed player is: Roblox's presence API (POST, so it wants its CSRF token first).
+  async function presenceOf(w, userId) {
+    const ask = (token) => w.fetch("https://presence.roblox.com/v1/presence/users", {
+      method: "POST", credentials: "include",
+      headers: { "content-type": "application/json", ...(token ? { "x-csrf-token": token } : {}) },
+      body: JSON.stringify({ userIds: [Number(userId)] }),
+    });
+    let r = await ask();
+    if (r.status === 403 && r.headers.get("x-csrf-token")) r = await ask(r.headers.get("x-csrf-token"));
+    return r.ok ? (await r.json()).userPresences?.[0] : null;
+  }
+
+  // In the frame's window: the launch frame never gets its roblox-player: link; the join goes to onLaunch.
+  function hookLaunches(w, onLaunch) {
+    if (!w || w.__launcherHooked) return;
+    w.__launcherHooked = true;
+    const launch = (v) => /^roblox-player:/i.test(String(v)) && (onLaunch(launchRequest(v)), true);
+    const setAttribute = w.Element.prototype.setAttribute;
+    w.Element.prototype.setAttribute = function (name, value) {
+      if (this instanceof w.HTMLIFrameElement && String(name).toLowerCase() === "src" && launch(value)) return;
+      return setAttribute.call(this, name, value);
+    };
+    const src = Object.getOwnPropertyDescriptor(w.HTMLIFrameElement.prototype, "src");
+    Object.defineProperty(w.HTMLIFrameElement.prototype, "src", { ...src, set(v) { if (!launch(v)) src.set.call(this, v); } });
+  }
+
+  // Joins happen in Roblox's web player: the site's own Play and Join buttons (caught above),
+  // or "Play here" on an experience's page. Leaving a game comes back to that experience's page.
   function watchGamePages(el, frame) {
     const here = $("roblox-here");
     let placeId = null;
-    let tried = null; // {placeId, at}: "Play here" pressed; Roblox sends experiences its web player doesn't run back to their page
-    here.addEventListener("click", () => {
-      if (!placeId) return;
-      tried = { placeId, at: Date.now() };
+    let query = null; // the experience page's own query: a server or private server to join
+    let tried = null; // {placeId, at}: a join sent; Roblox sends experiences its web player doesn't run back to their page
+    let inGame = null; // the placeId of the web player's game, to come back to
+
+    async function join(p) {
+      const userId = await robloxUserId(el);
+      if (!userId) return status("Sign in to Roblox first.", "locked");
+      const url = new URL("https://play.roblox.com/games/start");
+      for (const k of ["placeId", "gameInstanceId", "privateServerLinkCode", "launchData", "eventId"]) if (p[k]) url.searchParams.set(k, p[k]);
+      url.searchParams.set("joinAttemptId", crypto.randomUUID());
+      url.searchParams.set("wasmJoinId", await wasmJoinId(userId));
+      tried = { placeId: p.placeId, at: Date.now() };
       status("");
-      frame.go(`https://play.roblox.com/games/start?placeId=${placeId}`);
+      frame.go(url.href);
+    }
+
+    async function onLaunch(r) {
+      if (!r) return status("Couldn't read that join. Use Play here on the experience's page.", "locked");
+      let p = { placeId: r.placeId, launchData: r.launchData, eventId: r.eventId };
+      if (r.request === "RequestGameJob") p.gameInstanceId = r.gameId;
+      else if (r.request === "RequestPrivateGame") {
+        if (!r.linkCode) return status("The web player only joins private servers from their link.", "locked");
+        p.privateServerLinkCode = r.linkCode;
+      } else if (r.request === "RequestFollowUser") {
+        const at = await presenceOf(el.contentWindow, r.userId).catch(() => null);
+        if (!at?.placeId) return status("Couldn't see which game they're in.", "locked");
+        p = { placeId: String(at.placeId), gameInstanceId: at.gameId };
+      }
+      if (!/^\d{1,20}$/.test(p.placeId || "")) return status("Couldn't read that join. Use Play here on the experience's page.", "locked");
+      join(p);
+    }
+
+    here.addEventListener("click", () => {
+      if (placeId) join({ placeId, ...Object.fromEntries(["gameInstanceId", "privateServerLinkCode", "launchData", "eventId"].map((k) => [k, query?.get(k)])) });
     });
     setInterval(() => {
+      let w = null, href = "";
+      try { w = el.contentWindow; href = w.location.href; } catch {}
+      hookLaunches(w, onLaunch);
+      // Leaving the game (or its error screen's Leave): the web player closes its tab, or in a frame goes to about:blank.
+      if (href === "about:blank" || /\/~\/sj\/[^/]+\/[^/]+\/about%3Ablank$/i.test(href)) {
+        if (inGame) frame.go(`https://www.roblox.com/games/${inGame}`);
+        inGame = null;
+        return;
+      }
       let real = "";
       try {
         // The frame's address is <prefix><controller>/<frame>/<encoded Roblox URL>.
-        const m = el.contentWindow.location.pathname.match(/\/~\/sj\/[^/]+\/[^/]+\/(.+)$/);
+        const m = w.location.pathname.match(/\/~\/sj\/[^/]+\/[^/]+\/(.+)$/);
         real = m ? decodeURIComponent(m[1]) : "";
       } catch {}
       // An experience's page: /games/<placeId>/..., or /games/start?placeId=<n> (where the web
       // player sends experiences it doesn't run).
       let id = null;
+      query = null;
       try {
         const u = new URL(real);
+        query = u.searchParams;
+        if (u.hostname === "play.roblox.com" && u.pathname === "/games/start") inGame = u.searchParams.get("placeId");
         const m = u.hostname === "www.roblox.com" && u.pathname.match(/^\/(?:[a-z]{2}\/)?games\/(\d{1,20}|start)(?:\/|$)/);
         id = !m ? null : m[1] === "start" ? u.searchParams.get("placeId") : m[1];
       } catch {}
       placeId = id && /^\d{1,20}$/.test(id) ? id : null;
+      if (placeId) inGame = null;
       here.hidden = !placeId;
       if (tried && placeId === tried.placeId && Date.now() - tried.at < 30_000) {
         status("Roblox doesn't run this experience in its web player yet. Try another one.", "locked");
