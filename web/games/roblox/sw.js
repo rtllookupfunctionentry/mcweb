@@ -18,9 +18,83 @@ function isolated(res) {
 	return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
+// Roblox answers bursts with 429 (Too Many Requests), and every player here reaches it from the
+// tunnel's few addresses, so it happens. A rate-limited request waits and goes again, for as long
+// as the page that asked is open: the game sees a slow answer, never an error. Meanwhile that
+// host is paused for every request (no hammering), and no host has more than PER_HOST requests
+// starting at once, which spreads out the bursts that get limited in the first place.
+const PER_HOST = 8;
+const MAX_WAIT = 30_000;
+const gates = new Map(); // Roblox host -> { busy, until, waiting: [resolve] }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function gate(host) {
+	let g = gates.get(host);
+	if (!g) gates.set(host, (g = { busy: 0, until: 0, waiting: [] }));
+	return g;
+}
+async function take(g) {
+	for (;;) {
+		const wait = g.until - Date.now();
+		if (wait > 0) await sleep(wait);
+		else if (g.busy < PER_HOST) { g.busy++; return; }
+		else await new Promise((r) => g.waiting.push(r));
+	}
+}
+function give(g) {
+	g.busy--;
+	g.waiting.shift()?.();
+}
+// The Roblox host a proxied address is for (<prefix>…/<encoded https://host/…>).
+function realHost(url) {
+	try {
+		const path = new URL(url).pathname, at = path.search(/https?%3A%2F%2F/i);
+		return at < 0 ? "" : new URL(decodeURIComponent(path.slice(at))).hostname;
+	} catch { return ""; }
+}
+// How long to wait: the answer's Retry-After (seconds), or a doubling wait with jitter.
+function backoff(res, attempt) {
+	const after = Number(res.headers.get("retry-after"));
+	const ms = Number.isFinite(after) && after >= 0 && res.headers.has("retry-after") ? after * 1000 : 500 * 2 ** Math.min(attempt, 6);
+	return Math.min(MAX_WAIT, ms) * (0.75 + Math.random() / 2);
+}
+const limited = (res) => res.status === 429 || (res.status === 503 && res.headers.has("retry-after"));
+// Resolves when the page that asked is gone. Scramjet answers through that page, so its request
+// would otherwise wait forever, and an unfinished request keeps an updated worker from taking over.
+// (`answered` stops the watch once the request has its answer.)
+async function gone(clientId, answered) {
+	if (!clientId) return new Promise(() => {});
+	while (!answered.v && (await self.clients.get(clientId))) await sleep(5000);
+	return new Response(null, { status: 504, statusText: "Page closed" });
+}
+
+async function routeRetrying(event) {
+	const r = event.request;
+	// Scramjet hands an ArrayBuffer body over (transferred), so each try gets its own copy.
+	const body = r.method === "GET" || r.method === "HEAD" ? null : await r.arrayBuffer();
+	const g = gate(realHost(r.url));
+	for (let attempt = 0; ; attempt++) {
+		await take(g);
+		let res;
+		const answered = { v: false };
+		try {
+			res = await Promise.race([gone(event.clientId, answered), $scramjetController.route({
+				clientId: event.clientId, resultingClientId: event.resultingClientId,
+				request: { url: r.url, referrer: r.referrer, destination: r.destination, mode: r.mode, method: r.method, cache: r.cache, headers: r.headers, body: body && body.slice(0) },
+			})]);
+		} finally { answered.v = true; give(g); }
+		if (!limited(res) || res.status === 504) return res;
+		const wait = backoff(res, attempt);
+		g.until = Math.max(g.until, Date.now() + wait);
+		// Nobody left to answer (the page closed): stop.
+		if (event.clientId && !(await self.clients.get(event.clientId))) return res;
+		await sleep(wait);
+	}
+}
+
 self.addEventListener("fetch", (event) => {
 	if ($scramjetController.shouldRoute(event)) {
-		event.respondWith($scramjetController.route(event));
+		event.respondWith(routeRetrying(event));
 		return;
 	}
 	const request = event.request;

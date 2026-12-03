@@ -25,7 +25,8 @@
 
   async function worker() {
     const reg = await navigator.serviceWorker.register(OWN + "sw.js", { scope: OWN, updateViaCache: "none" });
-    const w = reg.installing || reg.waiting || reg.active;
+    // An active worker serves the page; an update waits until the old one has finished its requests.
+    const w = reg.active || reg.installing || reg.waiting;
     if (w && w.state !== "activated") {
       await new Promise((resolve) => {
         const check = () => { if (w.state === "activated" || w.state === "redundant") resolve(); };
@@ -152,7 +153,7 @@
       const userId = await robloxUserId(el);
       if (!userId) return status("Sign in to Roblox first.", "locked");
       const url = new URL("https://play.roblox.com/games/start");
-      for (const k of ["placeId", "gameInstanceId", "privateServerLinkCode", "launchData", "eventId"]) if (p[k]) url.searchParams.set(k, p[k]);
+      for (const k of ["placeId", "gameInstanceId", "privateServerLinkCode", "accessCode", "launchData", "eventId"]) if (p[k]) url.searchParams.set(k, p[k]);
       url.searchParams.set("joinAttemptId", crypto.randomUUID());
       url.searchParams.set("wasmJoinId", await wasmJoinId(userId));
       tried = { placeId: p.placeId, at: Date.now() };
@@ -165,8 +166,11 @@
       let p = { placeId: r.placeId, launchData: r.launchData, eventId: r.eventId };
       if (r.request === "RequestGameJob") p.gameInstanceId = r.gameId;
       else if (r.request === "RequestPrivateGame") {
-        if (!r.linkCode) return status("The web player only joins private servers from their link.", "locked");
-        p.privateServerLinkCode = r.linkCode;
+        // From a share link: its linkCode. From the server list's Join: the server's accessCode,
+        // which the web player takes as well.
+        if (r.linkCode) p.privateServerLinkCode = r.linkCode;
+        else if (r.accessCode) p.accessCode = r.accessCode;
+        else return status("Couldn't read that private server. Try its link in the bar above.", "locked");
       } else if (r.request === "RequestFollowUser") {
         const at = await presenceOf(el.contentWindow, r.userId).catch(() => null);
         if (!at?.placeId) return status("Couldn't see which game they're in.", "locked");
