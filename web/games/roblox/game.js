@@ -4,8 +4,43 @@
 // browser (epoxy-tls) and carried by the site's tunnel (server/wisp.js), which can't read it:
 // players sign in to Roblox itself, and the site never sees their password or cookie.
 // The game connection (WebTransport) goes straight to Roblox's game server.
+// vendor/: core.js and core.wasm are scramjet's (scramjet.js, scramjet.wasm); frames.js, page.js
+// and worker.js are scramjet-controller's (controller.api.js, controller.inject.js,
+// controller.sw.js); net.js is epoxy-transport's. Renamed, along with the frame's prefix and
+// the tunnel's path, so web filters that match well-known proxy file names don't block it.
+// core.js is patched in four places so the $io and $rfs query parameters (the origin and page
+// a request came from) go through the codec too, instead of naming Roblox in plain text.
 (() => {
-  const OWN = "/games/roblox/";
+  // This page's folder: /games/roblox/ on the site, /play/ on the Roblox lobby (roblox-lobby/).
+  const OWN = location.pathname.replace(/[^/]*$/, "");
+  const PREFIX = OWN + "~/p/";
+  const TUNNEL = window.robloxLobby ? "/api/link" : "/api/wisp";
+  // How the frame's addresses carry Roblox's: XORed and base64url, so "roblox.com" isn't
+  // spelled out in them for a filter to match. (Scramjet copies these two functions into
+  // every frame as source text, so they can't use anything from outside themselves.)
+  const codec = {
+    encode: (url) => {
+      if (!url) return url;
+      const b = new TextEncoder().encode(url);
+      let s = "";
+      for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i] ^ 0x5a);
+      return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    },
+    decode: (enc) => {
+      if (!enc) return enc;
+      try {
+        const s = atob(enc.replace(/-/g, "+").replace(/_/g, "/"));
+        const b = new Uint8Array(s.length);
+        for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i) ^ 0x5a;
+        return new TextDecoder().decode(b);
+      } catch { return enc; }
+    },
+  };
+  // The Roblox address a frame address (PREFIX<controller>/<frame>/<encoded>) is for, or "".
+  const realUrl = (pathname) => {
+    const m = pathname.startsWith(PREFIX) && pathname.slice(PREFIX.length).match(/^[^/]+\/[^/]+\/([^/]+)$/);
+    return m ? codec.decode(m[1]) : "";
+  };
   const RELOADED = "roblox:isolation-reload";
   const $ = (id) => document.getElementById(id);
   const play = $("roblox-play");
@@ -86,15 +121,16 @@
     }
     sessionStorage.removeItem(RELOADED);
     try {
-      const transport = new EpoxyTransport.default({ wisp: `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/api/wisp${pass ? `?pass=${encodeURIComponent(pass)}` : ""}` });
+      const transport = new EpoxyTransport.default({ wisp: `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}${TUNNEL}${pass ? `?pass=${encodeURIComponent(pass)}` : ""}` });
       const controller = new $scramjetController.Controller({
         serviceworker: reg.active,
         transport,
         config: {
-          prefix: OWN + "~/sj/",
-          scramjetPath: OWN + "vendor/scramjet.js",
-          injectPath: OWN + "vendor/controller.inject.js",
-          wasmPath: OWN + "vendor/scramjet.wasm",
+          prefix: PREFIX,
+          scramjetPath: OWN + "vendor/core.js",
+          injectPath: OWN + "vendor/page.js",
+          wasmPath: OWN + "vendor/core.wasm",
+          codec,
         },
       });
       await controller.wait();
@@ -249,17 +285,13 @@
       try { w = el.contentWindow; href = w.location.href; } catch {}
       hookLaunches(w, onLaunch);
       // Leaving the game (or its error screen's Leave): the web player closes its tab, or in a frame goes to about:blank.
-      if (href === "about:blank" || /\/~\/sj\/[^/]+\/[^/]+\/about%3Ablank$/i.test(href)) {
+      let real = "";
+      try { real = realUrl(w.location.pathname); } catch {}
+      if (href === "about:blank" || real === "about:blank") {
         if (inGame) frame.go(`https://www.roblox.com/games/${inGame}`);
         inGame = null;
         return;
       }
-      let real = "";
-      try {
-        // The frame's address is <prefix><controller>/<frame>/<encoded Roblox URL>.
-        const m = w.location.pathname.match(/\/~\/sj\/[^/]+\/[^/]+\/(.+)$/);
-        real = m ? decodeURIComponent(m[1]) : "";
-      } catch {}
       // An experience's page: /games/<placeId>/..., or /games/start?placeId=<n> (where the web
       // player sends experiences it doesn't run).
       let id = null;
@@ -289,6 +321,9 @@
   }
 
   play.addEventListener("click", start);
-  // Back from the first-visit reload: carry on by itself.
-  if (sessionStorage.getItem(RELOADED)) start();
+  // Back from the first-visit reload: carry on by itself. On the lobby, arriving from the
+  // site's PLAY (#play) too: its loading screen only starts pages under /games/.
+  const sent = window.robloxLobby && location.hash === "#play";
+  if (sent) history.replaceState(null, "", location.pathname + location.search);
+  if (sessionStorage.getItem(RELOADED) || sent) start();
 })();

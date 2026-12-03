@@ -17,8 +17,7 @@ export const robloxPassRoutes = {
     const lobby = c.env.ROBLOX_LOBBY, secret = c.env.ROBLOX_PASS_KEY;
     if (!lobby || !secret) return json({ url: null });
     if (!(await gameGate(c.db, c.user, "/games/roblox/")).ok) return fail("Not allowed.", 403);
-    const home = new URL(c.request.url).origin;
     const pass = await makePass(secret, c.user.id, c.now);
-    return json({ url: `${lobby.replace(/\/$/, "")}/games/roblox/`, hash: new URLSearchParams({ pass, home }).toString() });
+    return json({ url: `${lobby.replace(/\/$/, "")}/play/`, hash: new URLSearchParams({ pass }).toString() });
   },
 };

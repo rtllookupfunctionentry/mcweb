@@ -3,7 +3,9 @@
 //
 //   node tools/stage-site.mjs && node tools/stage-roblox-lobby.mjs
 //
-// It's the site's own Roblox page and what it loads (/_v/<version>/...), plus:
+// It's the site's own Roblox page and what it loads (/_v/<version>/...), moved from
+// games/roblox/ to play/ and retitled, so "roblox" isn't in any address or the tab's title
+// for a web filter to match; plus:
 //  - roblox-lobby/pass.js, first in <head>: keeps the pass the site sent;
 //  - _worker.js/: roblox-lobby/worker.js with the tunnel (server/wisp.js) and the pass check.
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -22,16 +24,22 @@ if (!used.length) throw new Error("The staged Roblox page loads nothing from /_v
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
-const copy = (path) => cpSync(join(site, path), join(out, path), { recursive: true });
 
-copy("games/roblox"); // the page, its service worker and vendor/ (the worker imports from there)
+const PAGE = "games/roblox/", HERE = "play/";
+const copy = (path) => cpSync(join(site, path), join(out, path.replace(PAGE, HERE)), { recursive: true });
+copy(PAGE); // the page, its service worker and vendor/ (the worker imports from there)
 for (const path of used) copy(path.slice(1));
 copy("mcweb-icon.svg");
 
-cpSync(join(root, "roblox-lobby/pass.js"), join(out, "games/roblox/pass.js"));
-const head = html.indexOf("<head>") + "<head>".length;
-writeFileSync(join(out, "games/roblox/index.html"),
-  html.slice(0, head) + '\n  <script src="/games/roblox/pass.js"></script>' + html.slice(head));
+cpSync(join(root, "roblox-lobby/pass.js"), join(out, HERE, "pass.js"));
+let lobby = html.replaceAll("/" + PAGE, "/" + HERE)
+  .replace(' data-game="roblox"', "")
+  .replace(/<title>[^<]*<\/title>/, "<title>Brickhall</title>")
+  .replace(/<h1>Roblox<\/h1>/, "<h1>Brickhall</h1>")
+  .replace('title="Roblox"', 'title="Game"');
+const head = lobby.indexOf("<head>") + "<head>".length;
+lobby = lobby.slice(0, head) + `\n  <script src="/${HERE}pass.js"></script>` + lobby.slice(head);
+writeFileSync(join(out, HERE, "index.html"), lobby);
 
 mkdirSync(join(out, "_worker.js"));
 cpSync(join(root, "roblox-lobby/worker.js"), join(out, "_worker.js/index.js"));

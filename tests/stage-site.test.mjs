@@ -11,7 +11,7 @@ const LOGOS = ["launcher/logos/minecraft.png", "launcher/logos/minecraft-icon.pn
 
 // Wasm that is a page's own code rather than a game: Scramjet's URL rewriter (the Roblox
 // page's proxy) and the Angry Birds page's emulator. The games themselves never ship.
-const PAGE_WASM = ["games/roblox/vendor/scramjet.wasm", "games/angrybirds/emu/abemu.wasm"];
+const PAGE_WASM = ["games/roblox/vendor/core.wasm", "games/angrybirds/emu/abemu.wasm"];
 
 test("the public site is only the page shell: no images (but the game logos), Wasm, audio, or game files", () => {
   const published = siteFiles().map((file) => file.to);

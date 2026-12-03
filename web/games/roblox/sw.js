@@ -1,12 +1,14 @@
 // The Roblox page's worker. Two jobs:
-// - Roblox's own pages, in the page's frame, go through Scramjet (vendor/controller.sw.js):
+// - Roblox's own pages, in the page's frame, go through Scramjet (vendor/worker.js):
 //   the page rewrites them in this browser and fetches them over its encrypted tunnel.
-// - Every page and script of our own under /games/roblox/ gets the headers that make it
+// - Every page and script of our own in this folder gets the headers that make it
 //   "cross-origin isolated" (COOP, COEP, CORP): Roblox's engine runs on several threads,
 //   and browsers only allow that in an isolated page. (Scramjet does the same for the frame.)
-importScripts("/games/roblox/vendor/controller.sw.js");
+importScripts("vendor/worker.js");
 
-const OWN = "/games/roblox/";
+// This worker's folder: /games/roblox/ on the site, /play/ on the Roblox lobby.
+const OWN = new URL("./", self.location.href).pathname;
+const PREFIX = OWN + "~/p/";
 
 function isolated(res) {
 	// Redirects and opaque responses can't be rebuilt; the browser follows them.
@@ -45,11 +47,17 @@ function give(g) {
 	g.busy--;
 	g.waiting.shift()?.();
 }
-// The Roblox host a proxied address is for (<prefix>…/<encoded https://host/…>).
+// The Roblox host a proxied address is for (PREFIX<controller>/<frame>/<encoded URL>, encoded
+// as game.js's codec does: XOR 0x5a, base64url).
 function realHost(url) {
 	try {
-		const path = new URL(url).pathname, at = path.search(/https?%3A%2F%2F/i);
-		return at < 0 ? "" : new URL(decodeURIComponent(path.slice(at))).hostname;
+		const path = new URL(url).pathname;
+		const m = path.startsWith(PREFIX) && path.slice(PREFIX.length).match(/^[^/]+\/[^/]+\/([^/]+)/);
+		if (!m) return "";
+		const s = atob(m[1].replace(/-/g, "+").replace(/_/g, "/"));
+		const b = new Uint8Array(s.length);
+		for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i) ^ 0x5a;
+		return new URL(new TextDecoder().decode(b)).hostname;
 	} catch { return ""; }
 }
 // How long to wait: the answer's Retry-After (seconds), or a doubling wait with jitter.

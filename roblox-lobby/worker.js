@@ -3,11 +3,12 @@
 // Launcher: they can't reach its storage or its API, and if this address is ever flagged
 // or blocked, the Launcher's own address isn't.
 //
-//   /api/wisp?pass=…  the encrypted tunnel (server/wisp.js), for a pass the site signed
+//   /api/link?pass=…  the encrypted tunnel (server/wisp.js), for a pass the site signed
 //                     (server/roblox-pass.js)
+//   /play/            the Roblox page (no "roblox" in its addresses, for web filters to match)
 //   /                 -> the Launcher (SITE), so its links (/#/library/roblox, ...) lead home:
 //                        browsers keep the #fragment through the redirect
-//   everything else   the staged page (tools/stage-roblox-lobby.mjs)
+//   everything else   the page's files (tools/stage-roblox-lobby.mjs)
 //
 // Needs the ROBLOX_PASS_KEY secret, the same one the site holds, and SITE (wrangler.toml).
 import { checkPass } from "./roblox-pass-key.js";
@@ -26,13 +27,13 @@ function sameOrigin(request) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === "/api/wisp") {
+    if (url.pathname === "/api/link") {
       if (request.method !== "GET" || request.headers.get("upgrade") !== "websocket") return text("WebSocket only.", 426);
       if (!sameOrigin(request)) return text("Wrong origin.", 403);
       if (!(await checkPass(env.ROBLOX_PASS_KEY, url.searchParams.get("pass"), Date.now()))) return text("Open Roblox from the Launcher again.", 401);
       return wispSocket();
     }
-    if (url.pathname === "/") return Response.redirect(env.SITE ? `${env.SITE.replace(/\/$/, "")}/` : `${url.origin}/games/roblox/`, 302);
+    if (url.pathname === "/") return Response.redirect(env.SITE ? `${env.SITE.replace(/\/$/, "")}/` : `${url.origin}/play/`, 302);
     return env.ASSETS.fetch(request);
   },
 };
