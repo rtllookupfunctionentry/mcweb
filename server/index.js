@@ -15,7 +15,7 @@ import { nametagRoutes } from "./nametags.js";
 import { embedRoutes } from "./embeds.js";
 import { accountBlock, authRoutes, authed, sessionCookie, sessionRoutes } from "./auth.js";
 import { feedbackRoutes } from "./feedback.js";
-import { gameRoutes } from "./games.js";
+import { gameGate, gameRoutes } from "./games.js";
 import { mcRoutes } from "./mcserver.js";
 import { hzRoutes } from "./hzserver.js";
 import { hostingRoutes, publicHostingRoutes } from "./hosting.js";
@@ -37,6 +37,7 @@ import { voiceRoutes } from "./voice.js";
 import { huntRoutes } from "./hunt.js";
 import { jackboxRoutes } from "./jackbox.js";
 import { casinoRoutes } from "./casino.js";
+import { wispSocket } from "./wisp.js";
 
 const PUBLIC = { ...authRoutes, ...publicFeatureRoutes, ...publicInviteRoutes, ...publicStatusRoutes, ...publicHostingRoutes };
 const PRIVATE = { ...balatroModRoutes, ...yargSongRoutes, ...sessionRoutes, ...gameRoutes, ...patchNoteRoutes, ...skinRoutes, ...socialRoutes, ...serverRoutes, ...searchRoutes, ...statRoutes, ...timeRoutes, ...voiceRoutes, ...turnRoutes, ...adminRoutes, ...nametagRoutes, ...embedRoutes, ...feedbackRoutes, ...mcRoutes, ...hzRoutes, ...sequelRoutes, ...streamingRoutes, ...featureRoutes, ...inviteRoutes, ...noticeRoutes, ...adminXRoutes, ...testRoutes, ...hostingRoutes, ...huntRoutes, ...jackboxRoutes, ...casinoRoutes };
@@ -158,6 +159,19 @@ export async function onRequest({ request, env, params, waitUntil }) {
     const headers = new Headers(request.headers);
     headers.set("x-uid", String(auth.user.id));
     return hub(env).fetch("https://hub/ws", { headers });
+  }
+
+  // The Roblox page's encrypted tunnel (server/wisp.js): only for accounts that may open that page.
+  if (request.method === "GET" && route === "wisp") {
+    if (request.headers.get("upgrade") !== "websocket") return fail("WebSocket only.", 426);
+    if (!sameOrigin(request)) return fail("Wrong origin.", 403);
+    const c = await context(request, env);
+    const auth = await authed(c);
+    if (!auth || accountBlock(auth.user, c.now)) return fail("Signed out.", 401);
+    if (!(await gameGate(c.db, auth.user, "/games/roblox/")).ok) return fail("Not allowed.", 403);
+    c.user = auth.user;
+    count(c, waitUntil);
+    return wispSocket();
   }
 
   if (request.method !== "POST") return fail("POST only.", 405);

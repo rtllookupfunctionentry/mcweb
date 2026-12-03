@@ -73,6 +73,9 @@ const ALLOWED = [
   ["web/games/escapists2/play/index.html", "games/escapists2/play/index.html"],
   ["web/games/peak/index.html", "games/peak/index.html"],
   ["web/games/peak/play/index.html", "games/peak/play/index.html"],
+  ["web/games/roblox/index.html", "games/roblox/index.html"],
+  // Scramjet's URL rewriter (third-party, AGPL-3.0: web/games/roblox/roblox.js), not a game.
+  ["web/games/roblox/vendor/scramjet.wasm", "games/roblox/vendor/scramjet.wasm"],
   // The FNAF Collection: each game's own page and play page (tools/fnaf/pages.mjs makes them).
   ...FNAF_GAMES.flatMap(({ id }) => [[`web/games/${id}/index.html`, `games/${id}/index.html`], [`web/games/${id}/play/index.html`, `games/${id}/play/index.html`]]),
   // The Angry Birds Collection: each game's own page and play page (tools/angrybirds/pages.mjs makes them),
@@ -209,12 +212,12 @@ const ART_MAX_BYTES = 200 * 1024;
 // games/gettingoverit, games/stickfight and games/stardew too. games/amongus holds
 // MC-Web's own rebuild of Among Us; its art, maps and sounds come from each
 // player's own game file the same way.
-const FOLDERS = ["dev", "launcher", "social", "casino", "games/blackjack", "games/holdem", "games/roulette", "games/gardendless", "games/terraria", "games/terraria/play", "games/gettingoverit", "games/gettingoverit/play", "games/amongus", "games/amongus/play", "games/amongus/play/minigames", "games/stickfight", "games/stickfight/play", "games/btd6", "games/btd6/play", "games/btd6/play/js", "games/stardew", "games/stardew/play", "games/brotato", "games/brotato/play", "games/balatro", "games/balatro/play", "games/landlord", "games/landlord/play", "games/badpiggies", "games/badpiggies/play", "games/guitarhero", "games/guitarhero/play", "games/domekeeper", "games/domekeeper/play", "games/cookieclicker", "games/cookieclicker/play", "games/henrystickmin", "games/henrystickmin/play", "games/escapists2", "games/escapists2/play", "games/peak", "games/peak/play", "games/horizon", "games/fnaf", "games/fnaf/play", ...FNAF_GAMES.map(({ id }) => `games/${id}`), "games/angrybirds/play", "games/angrybirds/emu", "games/angrybirds/runtime", ...AB_GAMES.map(({ id }) => `games/${id}`)];
+const FOLDERS = ["dev", "launcher", "social", "casino", "games/blackjack", "games/holdem", "games/roulette", "games/gardendless", "games/terraria", "games/terraria/play", "games/gettingoverit", "games/gettingoverit/play", "games/amongus", "games/amongus/play", "games/amongus/play/minigames", "games/stickfight", "games/stickfight/play", "games/btd6", "games/btd6/play", "games/btd6/play/js", "games/stardew", "games/stardew/play", "games/brotato", "games/brotato/play", "games/balatro", "games/balatro/play", "games/landlord", "games/landlord/play", "games/badpiggies", "games/badpiggies/play", "games/guitarhero", "games/guitarhero/play", "games/domekeeper", "games/domekeeper/play", "games/cookieclicker", "games/cookieclicker/play", "games/henrystickmin", "games/henrystickmin/play", "games/escapists2", "games/escapists2/play", "games/peak", "games/peak/play", "games/roblox", "games/roblox/vendor", "games/horizon", "games/fnaf", "games/fnaf/play", ...FNAF_GAMES.map(({ id }) => `games/${id}`), "games/angrybirds/play", "games/angrybirds/emu", "games/angrybirds/runtime", ...AB_GAMES.map(({ id }) => `games/${id}`)];
 const RETIRED = new Set(["dev/friends.js"]);
 // Folders whose scripts get no _routes.json exclude rule of their own (see cacheFiles).
 // (each FNAF / Angry Birds Collection game folder holds only its one-line sw.js besides its pages;
 // games/peak and games/balatro came after the list was full)
-const ROUTES_UNLISTED = ["games/blackjack", "games/holdem", "games/roulette", "games/horizon", "games/fnaf", ...FNAF_GAMES.map(({ id }) => `games/${id}`), ...AB_GAMES.map(({ id }) => `games/${id}`), "games/peak", "games/balatro", "games/landlord", "games/badpiggies", "games/guitarhero", "games/domekeeper", "games/cookieclicker", "games/henrystickmin"];
+const ROUTES_UNLISTED = ["games/blackjack", "games/holdem", "games/roulette", "games/horizon", "games/fnaf", ...FNAF_GAMES.map(({ id }) => `games/${id}`), ...AB_GAMES.map(({ id }) => `games/${id}`), "games/peak", "games/roblox", "games/balatro", "games/landlord", "games/badpiggies", "games/guitarhero", "games/domekeeper", "games/cookieclicker", "games/henrystickmin"];
 
 export function siteFiles(root = ROOT) {
   const files = ALLOWED.map(([from, to]) => ({ from: join(root, from), to }));
