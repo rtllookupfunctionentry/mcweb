@@ -2005,6 +2005,20 @@
           "Total winnings leaderboard, plus achievements"
         ]
       }
+    ],
+    "roblox": [
+      {
+        "build": 1,
+        "date": "2026-12-03",
+        "title": "Roblox is here",
+        "newGameFile": false,
+        "changes": [
+          "Roblox's own web player (in beta), right in the launcher. Sign in with your Roblox account inside it: the sign-in is encrypted in your browser, and this site can't see it",
+          "Join any experience: Play, the server list's Join and joining a friend all open in the web player instead of the Roblox app",
+          "Leaving a game takes you back to its page",
+          "Needs a browser with WebGPU (an up-to-date Chrome or Edge with hardware acceleration on)"
+        ]
+      }
     ]
   }
 }

@@ -9,12 +9,16 @@ const LOGOS = ["launcher/logos/minecraft.png", "launcher/logos/minecraft-icon.pn
   
   "launcher/logos/amongus.png", "launcher/logos/amongus-icon.png", "launcher/logos/btd6.png", "launcher/logos/btd6-icon.png", "launcher/logos/stickfight-icon.png"];
 
+// Wasm that is a page's own code rather than a game: Scramjet's URL rewriter (the Roblox
+// page's proxy) and the Angry Birds page's emulator. The games themselves never ship.
+const PAGE_WASM = ["games/roblox/vendor/scramjet.wasm", "games/angrybirds/emu/abemu.wasm"];
+
 test("the public site is only the page shell: no images (but the game logos), Wasm, audio, or game files", () => {
   const published = siteFiles().map((file) => file.to);
   assert.ok(published.includes("index.html") && published.includes("dev/game-file.js"));
   assert.ok(published.includes("LICENSE.txt") && published.includes("NOTICE.md"));
   for (const logo of LOGOS) assert.ok(published.includes(logo), logo);
-  for (const path of published.filter((p) => !LOGOS.includes(p))) {
+  for (const path of published.filter((p) => !LOGOS.includes(p) && !PAGE_WASM.includes(p))) {
     assert.doesNotMatch(path, /\.(png|jpe?g|wasm|ogg|zip|jar|mcweb|json)$/i, path);
     assert.doesNotMatch(path, /^(assets|graal|mcweb-audio)\//, path);
   }
