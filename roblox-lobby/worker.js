@@ -27,12 +27,16 @@ function sameOrigin(request) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === "/api/link") {
+    // (/api/wisp: the old page's name for it, for a tab still open from before)
+    if (url.pathname === "/api/link" || url.pathname === "/api/wisp") {
       if (request.method !== "GET" || request.headers.get("upgrade") !== "websocket") return text("WebSocket only.", 426);
       if (!sameOrigin(request)) return text("Wrong origin.", 403);
       if (!(await checkPass(env.ROBLOX_PASS_KEY, url.searchParams.get("pass"), Date.now()))) return text("Open Roblox from the Launcher again.", 401);
       return wispSocket();
     }
+    // The page's old address (a site not yet redeployed, an old tab or bookmark): to /play/.
+    // (browsers keep the #fragment, and the pass in it, through the redirect)
+    if (url.pathname === "/games/roblox" || url.pathname.startsWith("/games/roblox/")) return Response.redirect(`${url.origin}/play/${url.search}`, 302);
     if (url.pathname === "/") return Response.redirect(env.SITE ? `${env.SITE.replace(/\/$/, "")}/` : `${url.origin}/play/`, 302);
     return env.ASSETS.fetch(request);
   },
