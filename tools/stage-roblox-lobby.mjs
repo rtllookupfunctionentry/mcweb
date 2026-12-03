@@ -30,6 +30,7 @@ const copy = (path) => cpSync(join(site, path), join(out, path.replace(PAGE, HER
 copy(PAGE); // the page, its service worker and vendor/ (the worker imports from there)
 for (const path of used) copy(path.slice(1));
 copy("mcweb-icon.svg");
+if (existsSync(join(site, "fonts"))) copy("fonts"); // (the Launcher's fonts, which its pages preload)
 
 cpSync(join(root, "roblox-lobby/pass.js"), join(out, HERE, "pass.js"));
 let lobby = html.replaceAll("/" + PAGE, "/" + HERE)
