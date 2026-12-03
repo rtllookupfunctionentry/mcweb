@@ -114,11 +114,11 @@
   // ---- game art: the game's banner or cover picture with its official logo (or a plain colour tile); the small icon is its app icon ----
   const ART_COLOUR = { minecraft: "#3f6b34", gardendless: "#2d6496", terraria: "#4f86c9", gettingoverit: "#4f7898", amongus: "#c61111", btd6: "#2f7fd1", stickfight: "#14122e", stardew: "#2c5d9e", brotato: "#5b4a32", balatro: "#9b1c2e", landlord: "#2c6e49", badpiggies: "#3f8f2a", guitarhero: "#7a2f8f", domekeeper: "#c86d28", cookieclicker: "#8b5a2b", henrystickmin: "#2d5a8c", escapists2: "#d9731c", peak: "#7a5cd6", horizon: "#3f6b34", fnaf1: "#3a2a1a", fnaf2: "#3a2a1a", fnaf3: "#3a2a1a", fnaf4: "#3a2a1a", fnaf4he: "#3a2a1a", fnafworld: "#3a2a1a", fnafsl: "#3a2a1a", fnafucn: "#3a2a1a", fnafcollection: "#1a1410", angrybirds: "#b8251e", angrybirdsspace: "#1b3a6b", angrybirdsstarwars: "#1a1f36", angrybirdsstarwars2: "#36182c", angrybirdsgo: "#c85a17", angrybirdscollection: "#8f1f1a", blackjack: "#1b6b3e", holdem: "#1a2f68", roulette: "#6b1a14", casinocollection: "#14361f", roblox: "#232527" };
   // Stick Fight has no separate logo (its cover carries the name). Horizon has no
-  // pictures at all: a plain colour tile with its name. Nor has Roblox (its own art is Roblox's trademark).
-  const NO_PICTURES = new Set(["horizon", "roblox"]);
+  // pictures at all: a plain colour tile with its name.
+  const NO_PICTURES = new Set(["horizon"]);
   // "fnafcollection" and "angrybirdscollection" are each collection's own art (a layout of their games); they have no logo, so the name is written on them.
   // Stardew Valley's banner is SteamGridDB asset 83341 (by Theoran), the game's own farm painting.
-// The FNAF, Angry Birds and Bad Piggies banners, covers, logos and icons are from SteamGridDB (tools/fnaf/art/CREDITS.txt, tools/angrybirds/art/CREDITS.txt).
+// The FNAF, Angry Birds, Bad Piggies and Roblox banners, covers, logos and icons are from SteamGridDB (tools/fnaf/art/CREDITS.txt, tools/angrybirds/art/CREDITS.txt, tools/roblox/art/CREDITS.txt).
   const NO_LOGO = new Set(["stickfight", "fnafcollection", "angrybirdscollection", "blackjack", "holdem", "roulette", "casinocollection"]);
   // A picture's address changes with its version here, so devices drop a stale copy: the FNAF art (v2, 2026-11-16)
   // was asked for before it existed, and phones kept Pages' "not found" answer (the launcher page) for a day.
@@ -129,11 +129,11 @@
   // Banner (hero) and cover (capsule) pictures in /launcher/art: Steam's library
   // art for the Steam games, a view of Minecraft's title panorama. Steam's covers
   // carry the game's name already; the others get the logo on top.
-  const ART_PICS = new Set(["minecraft", "casinocollection", "blackjack", "holdem", "roulette", "terraria", "gettingoverit", "btd6", "stickfight", "amongus", "gardendless", "stardew", "brotato", "balatro", "landlord", "badpiggies", "guitarhero", "domekeeper", "cookieclicker", "henrystickmin", "escapists2", "peak",
+  const ART_PICS = new Set(["minecraft", "casinocollection", "blackjack", "holdem", "roulette", "terraria", "gettingoverit", "btd6", "stickfight", "amongus", "gardendless", "stardew", "brotato", "balatro", "landlord", "badpiggies", "guitarhero", "domekeeper", "cookieclicker", "henrystickmin", "escapists2", "peak", "roblox",
     "fnaf1", "fnaf2", "fnaf3", "fnaf4", "fnaf4he", "fnafworld", "fnafsl", "fnafucn", "fnafcollection",
     "angrybirds", "angrybirdsspace", "angrybirdsstarwars", "angrybirdsstarwars2", "angrybirdsgo", "angrybirdscollection"]);
   // Gardendless's cover is PvZ2's own title art, which carries the name.
-  const NAMED_COVERS = new Set(["terraria", "gettingoverit", "btd6", "stickfight", "gardendless", "stardew", "brotato", "balatro", "landlord", "badpiggies", "guitarhero", "domekeeper", "cookieclicker", "henrystickmin", "escapists2", "peak", "fnaf1", "fnaf2", "fnaf3", "fnaf4", "fnaf4he", "fnafworld", "fnafsl", "fnafucn", "angrybirds", "angrybirdsspace", "angrybirdsstarwars", "angrybirdsstarwars2", "angrybirdsgo"]);
+  const NAMED_COVERS = new Set(["terraria", "gettingoverit", "btd6", "stickfight", "gardendless", "stardew", "brotato", "balatro", "landlord", "badpiggies", "guitarhero", "domekeeper", "cookieclicker", "henrystickmin", "escapists2", "peak", "roblox", "fnaf1", "fnaf2", "fnaf3", "fnaf4", "fnaf4he", "fnafworld", "fnafsl", "fnafucn", "angrybirds", "angrybirdsspace", "angrybirdsstarwars", "angrybirdsstarwars2", "angrybirdsgo"]);
   // Every picture is fetched once and kept in memory as a blob. The library
   // repaints often (presence, stats), and a repaint used to throw away <img>
   // elements while they were still downloading, so on a slow connection a

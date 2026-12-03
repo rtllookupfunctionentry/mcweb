@@ -110,17 +110,20 @@
     } catch { return null; }
   }
 
-  // Where a followed player is: Roblox's presence API (POST, so it wants its CSRF token first).
-  async function presenceOf(w, userId) {
-    const ask = (token) => w.fetch("https://presence.roblox.com/v1/presence/users", {
+  // A POST to Roblox's API through the frame (signed in there). The first answer is a 403 with the CSRF token to send.
+  async function robloxPost(w, url, body) {
+    const ask = (token) => w.fetch(url, {
       method: "POST", credentials: "include",
       headers: { "content-type": "application/json", ...(token ? { "x-csrf-token": token } : {}) },
-      body: JSON.stringify({ userIds: [Number(userId)] }),
+      body: JSON.stringify(body),
     });
     let r = await ask();
     if (r.status === 403 && r.headers.get("x-csrf-token")) r = await ask(r.headers.get("x-csrf-token"));
-    return r.ok ? (await r.json()).userPresences?.[0] : null;
+    return r.ok ? r.json() : null;
   }
+
+  // Where a followed player is.
+  const presenceOf = async (w, userId) => (await robloxPost(w, "https://presence.roblox.com/v1/presence/users", { userIds: [Number(userId)] }))?.userPresences?.[0];
 
   // In the frame's window: the launch frame never gets its roblox-player: link; the join goes to onLaunch.
   function hookLaunches(w, onLaunch) {
@@ -173,6 +176,36 @@
       join(p);
     }
 
+    // The link bar: a Roblox link to join (a private server's share link, or an experience's
+    // page, with or without privateServerLinkCode); any other Roblox page just opens.
+    const bar = $("roblox-link");
+    bar.hidden = false;
+    bar.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = bar.elements.link;
+      let u;
+      try { u = new URL(/^https?:/i.test(input.value.trim()) ? input.value.trim() : `https://${input.value.trim()}`); } catch {}
+      if (!u || !/(^|\.)roblox\.com$/i.test(u.hostname)) return status("That isn't a Roblox link.", "locked");
+      input.blur();
+      status("");
+      const code = u.searchParams.get("code");
+      if (u.pathname.replace(/\/$/, "") === "/share" && code) {
+        // Share links (roblox.com/share?code=…&type=Server): Roblox says what they point to.
+        const type = u.searchParams.get("type") || "Server";
+        const r = await robloxPost(el.contentWindow, "https://apis.roblox.com/sharelinks/v1/resolve-link", { linkId: code, linkType: type }).catch(() => null);
+        if (type === "Server") {
+          // (answered as {status: "Valid" | "Expired" | …, placeId, linkCode, …})
+          const ps = r?.privateServerInviteData || r;
+          if (ps?.status === "Valid" && ps.placeId && ps.linkCode) return join({ placeId: String(ps.placeId), privateServerLinkCode: ps.linkCode });
+          return status(r ? "That private server link isn't valid any more." : "Couldn't check that link. Are you signed in to Roblox?", "locked");
+        }
+        return frame.go(u.href); // another kind of share link: Roblox's page handles it
+      }
+      const m = u.pathname.match(/^\/(?:[a-z]{2}\/)?games\/(\d{1,20})(?:\/|$)/);
+      if (m) return join({ placeId: m[1], ...Object.fromEntries(["gameInstanceId", "privateServerLinkCode", "launchData", "eventId"].map((k) => [k, u.searchParams.get(k)])) });
+      frame.go(u.href);
+    });
+
     here.addEventListener("click", () => {
       if (placeId) join({ placeId, ...Object.fromEntries(["gameInstanceId", "privateServerLinkCode", "launchData", "eventId"].map((k) => [k, query?.get(k)])) });
     });
@@ -204,6 +237,8 @@
         id = !m ? null : m[1] === "start" ? u.searchParams.get("placeId") : m[1];
       } catch {}
       placeId = id && /^\d{1,20}$/.test(id) ? id : null;
+      // The bar shows where the frame is, unless the player is typing in it.
+      if (real && document.activeElement !== bar.elements.link) bar.elements.link.value = real;
       if (placeId) inGame = null;
       here.hidden = !placeId;
       if (tried && placeId === tried.placeId && Date.now() - tried.at < 30_000) {

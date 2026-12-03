@@ -177,6 +177,10 @@ const ALLOWED = [
   ["web/launcher/logos/peak.webp", "launcher/logos/peak.webp"],
   ["web/launcher/logos/peak-icon.png", "launcher/logos/peak-icon.png"],
   ["web/launcher/logos/peak-icon.webp", "launcher/logos/peak-icon.webp"],
+  ["web/launcher/logos/roblox.png", "launcher/logos/roblox.png"],
+  ["web/launcher/logos/roblox.webp", "launcher/logos/roblox.webp"],
+  ["web/launcher/logos/roblox-icon.png", "launcher/logos/roblox-icon.png"],
+  ["web/launcher/logos/roblox-icon.webp", "launcher/logos/roblox-icon.webp"],
   // FNAF Collection: each game's logo and icon (SteamGridDB), and the collection's icon.
   ...[...FNAF_GAMES.map(({ id }) => id), "fnafcollection"].flatMap((id) => [`${id}-icon.png`, `${id}-icon.webp`])
     .concat(FNAF_GAMES.flatMap(({ id }) => [`${id}.png`, `${id}.webp`])).map((n) => [`web/launcher/logos/${n}`, `launcher/logos/${n}`]),

@@ -17,6 +17,10 @@
     .rb-bar a { color: inherit; text-decoration: none; opacity: .8; }
     .rb-bar a:hover { opacity: 1; }
     #runtime-status { opacity: .75; }
+    #roblox-link { flex: 1; display: flex; max-width: 640px; }
+    #roblox-link[hidden] { display: none; }
+    #roblox-link input { flex: 1; min-width: 0; padding: 6px 10px; border-radius: 6px; border: 1px solid #34363e; background: #1b1c22; color: inherit; font: inherit; }
+    #roblox-link input:focus { outline: 2px solid #5b8cff; outline-offset: -1px; }
     #roblox-here { margin-left: auto; }
     #runtime-status[data-state="locked"] { color: #ff8a8a; opacity: 1; }
     .rb-start { flex: 1; display: grid; place-items: center; text-align: center; padding: 24px; }
@@ -29,6 +33,10 @@
 <body>
   <div class="rb-bar">
     <a href="/#/library/roblox">← Library</a>
+    <form id="roblox-link" hidden>
+      <input name="link" type="text" inputmode="url" autocomplete="off" spellcheck="false"
+        placeholder="Paste a Roblox link: a private server, an experience…" aria-label="Roblox link to join">
+    </form>
     <span id="runtime-status"></span>
     <button type="button" id="roblox-here" class="ls-btn small" hidden>Play here</button>
   </div>
