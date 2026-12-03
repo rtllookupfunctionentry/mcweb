@@ -59,6 +59,18 @@
   async function start() {
     play.disabled = true;
     status("Starting Roblox…");
+    let pass = null;
+    if (!window.robloxLobby) {
+      // On the site: go to the Roblox lobby, its own address, if the site has one.
+      const lobby = await fetch("/api/roblox_pass", { method: "POST", headers: { "content-type": "application/json", "x-launcher": "1" }, body: "{}", credentials: "same-origin" })
+        .then((r) => r.json()).catch(() => null);
+      if (lobby?.error) return fail(lobby.error);
+      if (lobby?.url) return location.replace(`${lobby.url}${location.search}#${lobby.hash}&play`);
+    } else {
+      // On the lobby (roblox-lobby/): the pass the site sent (pass.js kept it).
+      try { pass = localStorage.getItem("roblox-pass"); } catch {}
+      if (!pass || Number(pass.split(".")[1]) < Date.now()) return fail("Open Roblox from the Launcher's Library to play here.");
+    }
     if (!("serviceWorker" in navigator)) return fail("This browser can't run Roblox here. Use Chrome or Edge, and not a private window.");
     const picked = await pickRenderer();
     if (!picked) return fail("Roblox needs WebGPU or WebGL 2, and this browser offers neither. Turn on hardware acceleration, or use an up-to-date Chrome or Edge.");
@@ -74,7 +86,7 @@
     }
     sessionStorage.removeItem(RELOADED);
     try {
-      const transport = new EpoxyTransport.default({ wisp: `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/api/wisp` });
+      const transport = new EpoxyTransport.default({ wisp: `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/api/wisp${pass ? `?pass=${encodeURIComponent(pass)}` : ""}` });
       const controller = new $scramjetController.Controller({
         serviceworker: reg.active,
         transport,

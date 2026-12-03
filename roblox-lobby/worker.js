@@ -1,0 +1,38 @@
+// The Roblox page on its own address (Cloudflare Pages, advanced mode), like partylobby for
+// Jackbox. Roblox's pages run here through Scramjet, so they never share an origin with the
+// Launcher: they can't reach its storage or its API, and if this address is ever flagged
+// or blocked, the Launcher's own address isn't.
+//
+//   /api/wisp?pass=…  the encrypted tunnel (server/wisp.js), for a pass the site signed
+//                     (server/roblox-pass.js)
+//   /                 -> the Launcher (SITE), so its links (/#/library/roblox, ...) lead home:
+//                        browsers keep the #fragment through the redirect
+//   everything else   the staged page (tools/stage-roblox-lobby.mjs)
+//
+// Needs the ROBLOX_PASS_KEY secret, the same one the site holds, and SITE (wrangler.toml).
+import { checkPass } from "./roblox-pass-key.js";
+import { wispSocket } from "./wisp.js";
+
+const text = (body, status) => new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8" } });
+
+function sameOrigin(request) {
+  const own = new URL(request.url).origin;
+  const origin = request.headers.get("origin");
+  if (origin && origin !== own) return false;
+  const site = request.headers.get("sec-fetch-site");
+  return !site || site === "same-origin" || site === "none";
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname === "/api/wisp") {
+      if (request.method !== "GET" || request.headers.get("upgrade") !== "websocket") return text("WebSocket only.", 426);
+      if (!sameOrigin(request)) return text("Wrong origin.", 403);
+      if (!(await checkPass(env.ROBLOX_PASS_KEY, url.searchParams.get("pass"), Date.now()))) return text("Open Roblox from the Launcher again.", 401);
+      return wispSocket();
+    }
+    if (url.pathname === "/") return Response.redirect(env.SITE ? `${env.SITE.replace(/\/$/, "")}/` : `${url.origin}/games/roblox/`, 302);
+    return env.ASSETS.fetch(request);
+  },
+};
