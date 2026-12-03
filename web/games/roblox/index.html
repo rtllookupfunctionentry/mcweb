@@ -17,6 +17,7 @@
     .rb-bar a { color: inherit; text-decoration: none; opacity: .8; }
     .rb-bar a:hover { opacity: 1; }
     #runtime-status { opacity: .75; }
+    #roblox-here { margin-left: auto; }
     #runtime-status[data-state="locked"] { color: #ff8a8a; opacity: 1; }
     .rb-start { flex: 1; display: grid; place-items: center; text-align: center; padding: 24px; }
     .rb-start p { max-width: 520px; opacity: .8; line-height: 1.5; }
@@ -29,6 +30,7 @@
   <div class="rb-bar">
     <a href="/#/library/roblox">← Library</a>
     <span id="runtime-status"></span>
+    <button type="button" id="roblox-here" class="ls-btn small" hidden>Play here</button>
   </div>
   <div class="rb-start">
     <div>
@@ -41,7 +43,8 @@
         <a href="https://github.com/MercuryWorkshop/epoxy-tls">epoxy</a> (AGPL-3.0).</small></p>
     </div>
   </div>
-  <iframe id="roblox-frame" title="Roblox" allow="fullscreen; gamepad; autoplay; clipboard-read; clipboard-write; cross-origin-isolated"></iframe>
+  <!-- sandbox: no allow-top-navigation*, so Roblox can't hand off to its app (roblox-player:) or leave this page -->
+  <iframe id="roblox-frame" title="Roblox" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads allow-pointer-lock allow-presentation" allow="fullscreen; gamepad; autoplay; clipboard-read; clipboard-write; cross-origin-isolated"></iframe>
   <script src="/games/roblox/vendor/scramjet.js"></script>
   <script src="/games/roblox/vendor/controller.api.js"></script>
   <script src="/games/roblox/vendor/epoxy-transport.js"></script>

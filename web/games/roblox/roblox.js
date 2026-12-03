@@ -68,13 +68,51 @@
       await controller.wait();
       const el = $("roblox-frame");
       el.addEventListener("load", () => postMessage("launcher:ready", location.origin), { once: true });
-      controller.createFrame(el).go(START);
+      const frame = controller.createFrame(el);
+      frame.go(START);
       document.body.dataset.gameActive = "true";
       status("");
+      watchGamePages(el, frame);
     } catch (e) {
       console.error("[roblox]", e);
       fail("Roblox didn't start. Reload and try again.");
     }
+  }
+
+  // The website's own Play button opens the Roblox app (roblox-player:, which the frame's
+  // sandbox refuses). On an experience's page, "Play here" opens it in the web player instead.
+  function watchGamePages(el, frame) {
+    const here = $("roblox-here");
+    let placeId = null;
+    let tried = null; // {placeId, at}: "Play here" pressed; Roblox sends experiences its web player doesn't run back to their page
+    here.addEventListener("click", () => {
+      if (!placeId) return;
+      tried = { placeId, at: Date.now() };
+      status("");
+      frame.go(`https://play.roblox.com/games/start?placeId=${placeId}`);
+    });
+    setInterval(() => {
+      let real = "";
+      try {
+        // The frame's address is <prefix><controller>/<frame>/<encoded Roblox URL>.
+        const m = el.contentWindow.location.pathname.match(/\/~\/sj\/[^/]+\/[^/]+\/(.+)$/);
+        real = m ? decodeURIComponent(m[1]) : "";
+      } catch {}
+      // An experience's page: /games/<placeId>/..., or /games/start?placeId=<n> (where the web
+      // player sends experiences it doesn't run).
+      let id = null;
+      try {
+        const u = new URL(real);
+        const m = u.hostname === "www.roblox.com" && u.pathname.match(/^\/(?:[a-z]{2}\/)?games\/(\d{1,20}|start)(?:\/|$)/);
+        id = !m ? null : m[1] === "start" ? u.searchParams.get("placeId") : m[1];
+      } catch {}
+      placeId = id && /^\d{1,20}$/.test(id) ? id : null;
+      here.hidden = !placeId;
+      if (tried && placeId === tried.placeId && Date.now() - tried.at < 30_000) {
+        status("Roblox doesn't run this experience in its web player yet. Try another one.", "locked");
+        tried = null;
+      } else if (tried && Date.now() - tried.at >= 30_000) tried = null;
+    }, 500);
   }
 
   play.addEventListener("click", start);
