@@ -11,10 +11,29 @@
   const play = $("roblox-play");
 
   // ?placeId=<n> opens that experience; otherwise Roblox's home page, to pick one.
-  const place = new URLSearchParams(location.search).get("placeId");
+  const params = new URLSearchParams(location.search);
+  const place = params.get("placeId");
   const START = place && /^\d{1,20}$/.test(place)
     ? `https://play.roblox.com/games/start?placeId=${place}`
     : "https://www.roblox.com/home";
+
+  // The web player draws with WebGPU when it can, or with WebGL 2 when its address says
+  // renderer=webgl. Its WebGPU needs BC or ETC2 texture compression; without that (or without
+  // WebGPU at all, as on most Chromebooks) it's WebGL 2. ?renderer=webgl|webgpu here picks one.
+  let renderer = "webgpu";
+  async function pickRenderer() {
+    const asked = params.get("renderer");
+    if (asked === "webgl" || asked === "webgpu") return asked;
+    const adapter = navigator.gpu && await navigator.gpu.requestAdapter({ powerPreference: "high-performance" }).catch(() => null);
+    if (adapter && (adapter.features.has("texture-compression-bc") || adapter.features.has("texture-compression-etc2"))) return "webgpu";
+    return document.createElement("canvas").getContext("webgl2") ? "webgl" : null;
+  }
+  // A web player address, set to this browser's renderer.
+  function withRenderer(href) {
+    const u = new URL(href);
+    if (renderer === "webgl") u.searchParams.set("renderer", "webgl");
+    return u.href;
+  }
 
   function status(text, state = "") {
     const el = $("runtime-status");
@@ -41,9 +60,9 @@
     play.disabled = true;
     status("Starting Roblox…");
     if (!("serviceWorker" in navigator)) return fail("This browser can't run Roblox here. Use Chrome or Edge, and not a private window.");
-    if (!navigator.gpu || !(await navigator.gpu.requestAdapter().catch(() => null))) {
-      return fail("Roblox needs WebGPU, and this browser doesn't offer it. Use an up-to-date Chrome or Edge with hardware acceleration on.");
-    }
+    const picked = await pickRenderer();
+    if (!picked) return fail("Roblox needs WebGPU or WebGL 2, and this browser offers neither. Turn on hardware acceleration, or use an up-to-date Chrome or Edge.");
+    renderer = picked;
     let reg;
     try { reg = await worker(); } catch { return fail("Couldn't start the page's worker. Reload and try again."); }
     if (!crossOriginIsolated) {
@@ -70,7 +89,7 @@
       const el = $("roblox-frame");
       el.addEventListener("load", () => postMessage("launcher:ready", location.origin), { once: true });
       const frame = controller.createFrame(el);
-      frame.go(START);
+      frame.go(place ? withRenderer(START) : START);
       document.body.dataset.gameActive = "true";
       status("");
       watchGamePages(el, frame);
@@ -158,7 +177,7 @@
       url.searchParams.set("wasmJoinId", await wasmJoinId(userId));
       tried = { placeId: p.placeId, at: Date.now() };
       status("");
-      frame.go(url.href);
+      frame.go(withRenderer(url.href));
     }
 
     async function onLaunch(r) {
@@ -236,7 +255,11 @@
       try {
         const u = new URL(real);
         query = u.searchParams;
-        if (u.hostname === "play.roblox.com" && u.pathname === "/games/start") inGame = u.searchParams.get("placeId");
+        if (u.hostname === "play.roblox.com" && u.pathname === "/games/start") {
+          // Reached some other way (a Roblox page's own link): restart it with the renderer set.
+          if (withRenderer(u.href) !== u.href) return frame.go(withRenderer(u.href));
+          inGame = u.searchParams.get("placeId");
+        }
         const m = u.hostname === "www.roblox.com" && u.pathname.match(/^\/(?:[a-z]{2}\/)?games\/(\d{1,20}|start)(?:\/|$)/);
         id = !m ? null : m[1] === "start" ? u.searchParams.get("placeId") : m[1];
       } catch {}
@@ -245,7 +268,8 @@
       if (real && document.activeElement !== bar.elements.link) bar.elements.link.value = real;
       if (placeId) inGame = null;
       here.hidden = !placeId;
-      if (tried && placeId === tried.placeId && Date.now() - tried.at < 30_000) {
+      // Sent back by the web player (its redirect adds wasmRedirect=1), not just still on the page.
+      if (tried && query?.get("wasmRedirect") === "1" && placeId === tried.placeId && Date.now() - tried.at < 30_000) {
         status("Roblox doesn't run this experience in its web player yet. Try another one.", "locked");
         tried = null;
       } else if (tried && Date.now() - tried.at >= 30_000) tried = null;
