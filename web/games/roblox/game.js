@@ -106,7 +106,7 @@
         .then((r) => r.json()).catch(() => null);
       if (lobby?.error) return fail(lobby.error);
       if (lobby?.url) return location.replace(`${lobby.url}${location.search}#${lobby.hash}&play`);
-    } else if (!LOCAL) {
+    } else {
       // On the lobby (roblox-lobby/): the pass the site sent (pass.js kept it).
       try { pass = localStorage.getItem("roblox-pass"); } catch {}
       if (!pass || Number(pass.split(".")[1]) < Date.now()) return fail("Open Roblox from the Launcher's Library to play here.");
@@ -127,7 +127,8 @@
     }
     sessionStorage.removeItem(RELOADED);
     try {
-      const transport = new EpoxyTransport.default({ wisp: LOCAL ? "ws://127.0.0.1:4500/" : `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}${TUNNEL}${pass ? `?pass=${encodeURIComponent(pass)}` : ""}` });
+      const tunnel = new EpoxyTransport.default({ wisp: `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}${TUNNEL}${pass ? `?pass=${encodeURIComponent(pass)}` : ""}` });
+      const transport = LOCAL ? signInSplit(new EpoxyTransport.default({ wisp: "ws://127.0.0.1:4500/" }), tunnel) : tunnel;
       const controller = new $scramjetController.Controller({
         serviceworker: reg.active,
         transport,
@@ -152,6 +153,22 @@
       console.error("[roblox]", e);
       fail("Roblox didn't start. Reload and try again.");
     }
+  }
+
+  // Signing in through the home exit: only what Roblox's sign-in checks look at goes home (its
+  // pages and APIs, and the bot checks); its file CDN (scripts, styles, images: most of the bytes)
+  // stays on the lobby's tunnel, so the home connection carries little.
+  const VIA_HOME = /(^|\.)(roblox\.com|arkoselabs\.com|funcaptcha\.com|px-cloud\.net|px-cdn\.net|px-client\.net|pxchk\.net|perimeterx\.net)$/;
+  function signInSplit(home, tunnel) {
+    const pick = (url) => (VIA_HOME.test(url.hostname) ? home : tunnel);
+    return {
+      get ready() { return home.ready && tunnel.ready; },
+      // (one after the other: both share one Wasm module, and loading it twice at once breaks it)
+      async init() { if (!home.ready) await home.init(); if (!tunnel.ready) await tunnel.init(); },
+      meta() {},
+      request: (remote, ...rest) => pick(remote).request(remote, ...rest),
+      connect: (url, ...rest) => pick(url).connect(url, ...rest),
+    };
   }
 
   // The home exit is for signing in only: once Roblox's page shows a signed-in user, reload
