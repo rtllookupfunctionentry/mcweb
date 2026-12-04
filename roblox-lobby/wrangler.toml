@@ -5,10 +5,6 @@
 # Deploy, from this folder:  npx wrangler pages deploy --project-name brickhall --branch main
 # Secret, once (the same value as the site's):  npx wrangler pages secret put ROBLOX_PASS_KEY --project-name brickhall
 # Then on the site: ROBLOX_LOBBY = https://brickhall.pages.dev, and the same ROBLOX_PASS_KEY.
-# Sign-in proxy, optional (the page's ?exit=login; worker.js). Pages applies it from the next deploy:
-#   npx wrangler pages secret put ROBLOX_LOGIN_PROXY --project-name brickhall
-#   and paste https://user:password@host:port (http:// for a proxy without TLS). Add
-#   --env preview for the preview branches. Never put its password in this file.
 name = "brickhall"
 pages_build_output_dir = "../dist/roblox-lobby"
 compatibility_date = "2026-11-01"
