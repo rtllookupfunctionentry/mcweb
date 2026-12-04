@@ -49,6 +49,9 @@
 
   // ?placeId=<n> opens that experience; otherwise Roblox's home page, to pick one.
   const params = new URLSearchParams(location.search);
+  // ?exit=local: through the tunnel on this computer (tools/roblox-home-exit.mjs), so Roblox sees
+  // its home connection instead of Cloudflare's (whose addresses its sign-in check challenges).
+  const LOCAL = params.get("exit") === "local";
   const place = params.get("placeId");
   const START = place && /^\d{1,20}$/.test(place)
     ? `https://play.roblox.com/games/start?placeId=${place}`
@@ -103,7 +106,7 @@
         .then((r) => r.json()).catch(() => null);
       if (lobby?.error) return fail(lobby.error);
       if (lobby?.url) return location.replace(`${lobby.url}${location.search}#${lobby.hash}&play`);
-    } else {
+    } else if (!LOCAL) {
       // On the lobby (roblox-lobby/): the pass the site sent (pass.js kept it).
       try { pass = localStorage.getItem("roblox-pass"); } catch {}
       if (!pass || Number(pass.split(".")[1]) < Date.now()) return fail("Open Roblox from the Launcher's Library to play here.");
@@ -124,7 +127,7 @@
     }
     sessionStorage.removeItem(RELOADED);
     try {
-      const transport = new EpoxyTransport.default({ wisp: `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}${TUNNEL}${pass ? `?pass=${encodeURIComponent(pass)}` : ""}` });
+      const transport = new EpoxyTransport.default({ wisp: LOCAL ? "ws://127.0.0.1:4500/" : `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}${TUNNEL}${pass ? `?pass=${encodeURIComponent(pass)}` : ""}` });
       const controller = new $scramjetController.Controller({
         serviceworker: reg.active,
         transport,
@@ -144,10 +147,26 @@
       document.body.dataset.gameActive = "true";
       status("");
       watchGamePages(el, frame);
+      if (LOCAL) leaveHomeExit(el);
     } catch (e) {
       console.error("[roblox]", e);
       fail("Roblox didn't start. Reload and try again.");
     }
+  }
+
+  // The home exit is for signing in only: once Roblox's page shows a signed-in user, reload
+  // without it (carrying on by itself), so the rest goes through the lobby's tunnel again.
+  function leaveHomeExit(el) {
+    const timer = setInterval(() => {
+      let id = null;
+      try { id = el.contentDocument.querySelector('meta[name="user-data"]')?.dataset.userid; } catch {}
+      if (!id) return;
+      clearInterval(timer);
+      const u = new URL(location.href);
+      u.searchParams.delete("exit");
+      sessionStorage.setItem(RELOADED, "1");
+      location.replace(u.href);
+    }, 2000);
   }
 
   // The signed-in Roblox user's id, from the page in the frame, or Roblox's API through it.
