@@ -6,6 +6,7 @@
 //   /api/link?pass=…  the encrypted tunnel (server/wisp.js), for a pass the site signed
 //                     (server/roblox-pass.js)
 //   /play/            the Roblox page (no "roblox" in its addresses, for web filters to match)
+//   /play/~/p/…       frame addresses its service worker couldn't answer (server/roblox-fallback.js)
 //   /                 -> the Launcher (SITE), so its links (/#/library/roblox, ...) lead home:
 //                        browsers keep the #fragment through the redirect
 //   everything else   the page's files (tools/stage-roblox-lobby.mjs)
@@ -13,6 +14,7 @@
 // Needs the ROBLOX_PASS_KEY secret, the same one the site holds, and SITE (wrangler.toml).
 import { checkPass } from "./roblox-pass-key.js";
 import { wispSocket } from "./wisp.js";
+import { frameFallback } from "./roblox-fallback.js";
 
 const text = (body, status) => new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8" } });
 
@@ -37,6 +39,9 @@ export default {
     // The page's old address (a site not yet redeployed, an old tab or bookmark): to /play/.
     // (browsers keep the #fragment, and the pass in it, through the redirect)
     if (url.pathname === "/games/roblox" || url.pathname.startsWith("/games/roblox/")) return Response.redirect(`${url.origin}/play/${url.search}`, 302);
+    // Frame addresses the page's service worker couldn't answer (server/roblox-fallback.js).
+    const fallback = await frameFallback(request, url);
+    if (fallback) return fallback;
     if (url.pathname === "/") return Response.redirect(env.SITE ? `${env.SITE.replace(/\/$/, "")}/` : `${url.origin}/play/`, 302);
     return env.ASSETS.fetch(request);
   },
