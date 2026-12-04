@@ -32,13 +32,62 @@ const u32 = (n) => {
   return b;
 };
 
-export async function wispSocket() {
+/** The tunnel, on a new WebSocket. With `proxy` (an https:// or http:// address with user:pass@),
+ *  its connections go out through that proxy instead of from Cloudflare. */
+export async function wispSocket(proxy) {
   // (loaded here, so tests can import this file in Node)
   const { connect } = await import("cloudflare:sockets");
   const [client, ws] = Object.values(new WebSocketPair());
   ws.accept();
-  serveWisp(ws, connect);
+  serveWisp(ws, proxy ? viaProxy(connect, proxy) : connect);
   return new Response(null, { status: 101, webSocket: client });
+}
+
+/** A connect() (cloudflare:sockets' shape) whose connections go through an HTTP(S) proxy: TLS to
+ *  the proxy for https://, then CONNECT host:port with the proxy's user and password. The
+ *  player's own TLS runs inside, as always, so the proxy only sees encrypted bytes too. */
+export function viaProxy(connect, proxy) {
+  const p = new URL(proxy);
+  const auth = p.username ? `Proxy-Authorization: Basic ${btoa(`${decodeURIComponent(p.username)}:${decodeURIComponent(p.password)}`)}\r\n` : "";
+  const tls = p.protocol === "https:";
+  const proxyPort = Number(p.port) || (tls ? 443 : 80);
+  return ({ hostname, port }) => {
+    const socket = connect({ hostname: p.hostname, port: proxyPort }, { secureTransport: tls ? "on" : "off" });
+    const reader = socket.readable.getReader();
+    const writer = socket.writable.getWriter();
+    let rest = new Uint8Array(0);
+    const opened = (async () => {
+      await writer.write(new TextEncoder().encode(`CONNECT ${hostname}:${port} HTTP/1.1\r\nHost: ${hostname}:${port}\r\n${auth}\r\n`));
+      let head = new Uint8Array(0), end = -1;
+      while (end < 0) {
+        const { value, done } = await reader.read();
+        if (done) throw new Error("proxy closed");
+        head = Uint8Array.from([...head, ...value]);
+        for (let i = 3; i < head.length && end < 0; i++) if (head[i - 3] === 13 && head[i - 2] === 10 && head[i - 1] === 13 && head[i] === 10) end = i + 1;
+        if (end < 0 && head.length > 16384) throw new Error("proxy answer too long");
+      }
+      const status = new TextDecoder().decode(head.subarray(0, end)).match(/^HTTP\/1\.[01] (\d{3})/)?.[1];
+      if (status !== "200") throw new Error(`proxy said ${status || "something else"}`);
+      rest = head.subarray(end);
+    })();
+    opened.catch(() => { try { socket.close(); } catch {} });
+    const readable = new ReadableStream({
+      async start() { await opened; },
+      async pull(c) {
+        if (rest.length) { c.enqueue(rest); rest = new Uint8Array(0); return; }
+        const { value, done } = await reader.read();
+        if (done) c.close(); else c.enqueue(value);
+      },
+      cancel: () => reader.cancel(),
+    });
+    // (writes wait for the proxy's 200, so the player's TLS hello doesn't reach it early)
+    const writable = new WritableStream({
+      async write(chunk) { await opened; await writer.write(chunk); },
+      close: () => writer.close(),
+      abort: (r) => writer.abort(r),
+    });
+    return { readable, writable, opened, close: () => socket.close() };
+  };
 }
 
 /** Runs the Wisp server on an accepted WebSocket, opening streams with `connect` (cloudflare:sockets). */

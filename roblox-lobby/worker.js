@@ -5,6 +5,7 @@
 //
 //   /api/link?pass=…  the encrypted tunnel (server/wisp.js), for a pass the site signed
 //                     (server/roblox-pass.js)
+//   …&exit=login      the same, out through ROBLOX_LOGIN_PROXY (a secret), for signing in
 //   /play/            the Roblox page (no "roblox" in its addresses, for web filters to match)
 //   /play/~/p/…       frame addresses its service worker couldn't answer (server/roblox-fallback.js)
 //   /                 -> the Launcher (SITE), so its links (/#/library/roblox, ...) lead home:
@@ -12,6 +13,7 @@
 //   everything else   the page's files (tools/stage-roblox-lobby.mjs)
 //
 // Needs the ROBLOX_PASS_KEY secret, the same one the site holds, and SITE (wrangler.toml).
+// Optional secret ROBLOX_LOGIN_PROXY: https://user:password@host:port (roblox-lobby/wrangler.toml).
 import { checkPass } from "./roblox-pass-key.js";
 import { wispSocket } from "./wisp.js";
 import { frameFallback } from "./roblox-fallback.js";
@@ -34,7 +36,8 @@ export default {
       if (request.method !== "GET" || request.headers.get("upgrade") !== "websocket") return text("WebSocket only.", 426);
       if (!sameOrigin(request)) return text("Wrong origin.", 403);
       if (!(await checkPass(env.ROBLOX_PASS_KEY, url.searchParams.get("pass"), Date.now()))) return text("Open Roblox from the Launcher again.", 401);
-      return wispSocket();
+      // (signing in: through ROBLOX_LOGIN_PROXY, if set, so Roblox's sign-in check sees its address, not Cloudflare's)
+      return wispSocket(url.searchParams.get("exit") === "login" ? env.ROBLOX_LOGIN_PROXY : undefined);
     }
     // The page's old address (a site not yet redeployed, an old tab or bookmark): to /play/.
     // (browsers keep the #fragment, and the pass in it, through the redirect)
