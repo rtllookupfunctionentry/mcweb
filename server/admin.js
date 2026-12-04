@@ -1,3 +1,4 @@
+import { DONATIONS_VENMO_KEY, saveDonationsVenmo } from "./donations.js";
 // Website administration. The head admin is users.id 1 (never matched by
 // name) and holds every permission. Other admins hold only what the head admin
 // granted them. Nobody can act on the head admin, and only the head admin can
@@ -6,6 +7,7 @@ import { folderRef } from "./balatromods.js";
 import { weeklyDigest } from "./adminx.js";
 import { INVITE_RE, RECOVERY_TTL, adminPerms, inviteCode, lookOf } from "./auth.js";
 import { GAME_ID_RE, GAME_PATH_RE, GAME_STATES } from "./games.js";
+import { credit, wallet } from "./chips.js";
 import { removeTime } from "./times.js";
 import { pruneUsage } from "./meter.js";
 import { activeSlots, billingDay, looks, playerHours, playerUsage, signups, siteUsage } from "./usage.js";
@@ -69,6 +71,21 @@ function accountRow(u, now, admins) {
 }
 
 const routes = {
+  async grant_chips(c, body) {
+    const deny = headOnly(c);
+    if (deny) return deny;
+    const { t, error } = await target(c, body);
+    if (error) return error;
+    if (t.disabled || t.banned) return fail("This account cannot receive chips.", 400);
+    const { amount } = body;
+    if (!Number.isSafeInteger(amount) || amount < 1) {
+      return fail("Enter a positive whole number within the supported chip range.", 400);
+    }
+    await wallet(c.db, t.id, c.now);
+    const result = await credit(c.db, t.id, amount, "casino", "admin_grant", c.now, Number.MAX_SAFE_INTEGER);
+    if (!result.ok) return fail("That grant would exceed the supported wallet balance.", 409);
+    return json({ chips: result.chips });
+  },
   async overview(c) {
     const { db, now } = c;
     // The counts and the caller's permissions at the same time (adminPerms asks nothing of the head admin).
@@ -340,13 +357,18 @@ const routes = {
     const gameBanners = Object.fromEntries(perGame.results.map((r) => [r.k.slice(7), r.v]));
     // (only for those who can change it: players never get the song folder's link)
     const songsFolder = perms === null || perms.includes("site_settings") ? (await setting(c.db, "yarg_songs_folder")) || "" : "";
-    return json({ songsFolder, banner: banner || "", gameBanners, downloads: downloads || "", backups: backups || "", update: update || "", phraseSet: !!phrase, gifKeys: perms === null || perms.includes("site_settings") ? { klipy: klipy || "", giphy: giphy || "" } : { klipy: "", giphy: "" } });
+    const donationsVenmo = perms === null ? (await setting(c.db, DONATIONS_VENMO_KEY)) || "" : "";
+    return json({ songsFolder, donationsVenmo, banner: banner || "", gameBanners, downloads: downloads || "", backups: backups || "", update: update || "", phraseSet: !!phrase, gifKeys: perms === null || perms.includes("site_settings") ? { klipy: klipy || "", giphy: giphy || "" } : { klipy: "", giphy: "" } });
   },
 
   async settings_save(c, body) {
     // Both links go to the site's own Google Drive files.
     const DRIVE = /^https:\/\/drive\.google\.com\/[A-Za-z0-9_\-./?=&%#]+$/;
     const HTTPS = /^https:\/\/[^\s]+$/;
+    if ("donationsVenmo" in body) {
+      const deny = await saveDonationsVenmo(c, body.donationsVenmo);
+      if (deny) return deny;
+    }
     if ("downloads" in body) {
       const deny = await needs("site_settings")(c);
       if (deny) return deny;

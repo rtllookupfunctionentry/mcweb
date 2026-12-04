@@ -127,7 +127,7 @@
     if (legacy) headers.authorization = "Bearer " + legacy;
     let res;
     try {
-      res = await (takeEarly(route, body) || fetch("/api/" + route, { method: "POST", credentials: "same-origin", headers, body: JSON.stringify(body), keepalive: !!opts.keepalive }));
+      res = await (takeEarly(route, body) || fetch("/api/" + route, { method: "POST", credentials: "same-origin", headers, body: JSON.stringify(body), keepalive: !!opts.keepalive, signal: opts.signal }));
     } catch {
       const err = new Error("Can't reach the server. Check your connection.");
       err.status = 0;
@@ -135,7 +135,10 @@
     }
     // (opts.blob: the answer is a file; an error is still the usual JSON)
     let out = {};
-    try { out = await (opts.blob && res.ok ? res.blob() : res.json()); } catch (e) {
+    try {
+      if (opts.stream && res.ok) out = res;
+      else out = await (opts.blob && res.ok ? res.blob() : res.json());
+    } catch (e) {
       if (opts.blob && res.ok) { const err = new Error("The download didn't finish. Try again."); err.status = 0; throw err; }
     }
     if (res.ok && legacy) {

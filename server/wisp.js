@@ -11,10 +11,15 @@ const TCP = 0x01;
 const VOLUNTARY = 0x02, NETWORK = 0x03, INVALID = 0x41, UNREACHABLE = 0x42, BLOCKED = 0x48;
 // Packets a stream may have in flight before it waits for a CONTINUE.
 const BUFFER = 128;
-// Workers keep at most 6 outbound connections open per request; past that a new one waits
-// for one to close. Browsers keep idle HTTPS connections open, so the stalest idle one goes.
+// Workers keep at most 6 outbound connections open per request (the whole tunnel is one), and
+// a page opens far more. So the tunnel keeps its own count: past 6, a new stream waits, with
+// what the browser sends it kept, until one closes. When streams are waiting, a connection
+// that has sat idle between requests (browsers keep them open) is closed to make room: the
+// browser opens a new one when it needs it. A stream still waiting is never the one closed,
+// which would end its TLS handshake before it began.
 const MAX_OPEN = 6;
-const IDLE_MS = 3000;
+const IDLE_MS = 1000;
+const RETRY_MS = 250;
 
 // Roblox's site, APIs and CDNs, and the bot checks its sign-in uses (Arkose, HUMAN/PerimeterX).
 // Names only, never addresses. (Sentry, its error reports, stays out.)
@@ -28,11 +33,21 @@ const u32 = (n) => {
 };
 
 export async function wispSocket() {
-  // (loaded here, so tests can import allowedHost in Node)
+  // (loaded here, so tests can import this file in Node)
   const { connect } = await import("cloudflare:sockets");
   const [client, ws] = Object.values(new WebSocketPair());
   ws.accept();
-  const streams = new Map(); // id -> { socket, writer, received, written, last, chain }
+  serveWisp(ws, connect);
+  return new Response(null, { status: 101, webSocket: client });
+}
+
+/** Runs the Wisp server on an accepted WebSocket, opening streams with `connect` (cloudflare:sockets). */
+export function serveWisp(ws, connect) {
+  // id -> { host, port, socket, writer, waiting: [data], received, written, last, chain }
+  const streams = new Map();
+  const queue = []; // ids waiting for a connection
+  let open = 0; // connections held right now
+  let retry = 0, closed = false;
 
   const send = (type, id, payload) => {
     const b = new Uint8Array(5 + (payload ? payload.byteLength : 0));
@@ -44,33 +59,40 @@ export async function wispSocket() {
   const end = (id, s, reason, tell = true) => {
     if (streams.get(id) !== s) return;
     streams.delete(id);
-    try { s.socket.close(); } catch {}
+    if (s.socket) {
+      open--;
+      try { s.socket.close(); } catch {}
+    } else {
+      const at = queue.indexOf(id);
+      if (at >= 0) queue.splice(at, 1);
+    }
     if (tell) send(CLOSE, id, new Uint8Array([reason]));
+    pump();
   };
 
-  function evictIdle() {
-    if (streams.size < MAX_OPEN) return;
+  // Starts waiting streams while there's room; makes room from idle connections if there isn't.
+  function pump() {
+    if (closed) return;
+    while (queue.length && open < MAX_OPEN) start(queue.shift());
+    if (!queue.length) return;
     const now = Date.now();
     let oldest = null;
-    for (const [id, s] of streams) if (now - s.last > IDLE_MS && (!oldest || s.last < oldest[1].last)) oldest = [id, s];
-    if (oldest) end(oldest[0], oldest[1], VOLUNTARY);
+    for (const [id, s] of streams) if (s.socket && now - s.last > IDLE_MS && (!oldest || s.last < oldest[1].last)) oldest = [id, s];
+    if (oldest) return end(oldest[0], oldest[1], VOLUNTARY);
+    if (!retry) retry = setTimeout(() => { retry = 0; pump(); }, RETRY_MS);
   }
 
-  function open(id, p) {
-    if (streams.has(id) || p.length < 4 || p[0] !== TCP) return send(CLOSE, id, new Uint8Array([INVALID]));
-    const port = p[1] | (p[2] << 8);
-    const host = new TextDecoder().decode(p.subarray(3)).toLowerCase();
-    if (!allowedHost(host, port)) {
-      // (the host name only, so the list can grow when Roblox adds one)
-      console.warn("wisp: blocked", JSON.stringify(host.slice(0, 80)), port);
-      return send(CLOSE, id, new Uint8Array([BLOCKED]));
-    }
-    evictIdle();
+  function start(id) {
+    const s = streams.get(id);
+    if (!s) return;
     let socket;
-    try { socket = connect({ hostname: host, port }); } catch { return send(CLOSE, id, new Uint8Array([UNREACHABLE])); }
-    const s = { socket, writer: socket.writable.getWriter(), received: 0, written: 0, last: Date.now(), chain: Promise.resolve() };
-    streams.set(id, s);
+    try { socket = connect({ hostname: s.host, port: s.port }); } catch { return end(id, s, UNREACHABLE); }
+    open++;
+    s.socket = socket;
+    s.writer = socket.writable.getWriter();
+    s.last = Date.now();
     socket.opened.catch(() => end(id, s, UNREACHABLE));
+    for (const data of s.waiting.splice(0)) put(id, s, data);
     (async () => {
       const reader = socket.readable.getReader();
       try {
@@ -87,11 +109,21 @@ export async function wispSocket() {
     })();
   }
 
-  function write(id, data) {
-    const s = streams.get(id);
-    if (!s) return;
-    s.received++;
-    s.last = Date.now();
+  function begin(id, p) {
+    if (streams.has(id) || p.length < 4 || p[0] !== TCP) return send(CLOSE, id, new Uint8Array([INVALID]));
+    const port = p[1] | (p[2] << 8);
+    const host = new TextDecoder().decode(p.subarray(3)).toLowerCase();
+    if (!allowedHost(host, port)) {
+      // (the host name only, so the list can grow when Roblox adds one)
+      console.warn("wisp: blocked", JSON.stringify(host.slice(0, 80)), port);
+      return send(CLOSE, id, new Uint8Array([BLOCKED]));
+    }
+    streams.set(id, { host, port, socket: null, writer: null, waiting: [], received: 0, written: 0, last: Date.now(), chain: Promise.resolve() });
+    queue.push(id);
+    pump();
+  }
+
+  function put(id, s, data) {
     s.chain = s.chain.then(() => s.writer.write(data)).then(() => {
       s.written++;
       // Every half buffer, tell the client how much room it has again.
@@ -99,11 +131,20 @@ export async function wispSocket() {
     }, () => end(id, s, NETWORK));
   }
 
+  function write(id, data) {
+    const s = streams.get(id);
+    if (!s) return;
+    s.received++;
+    s.last = Date.now();
+    // (while it waits, the client's buffer, BUFFER packets, bounds what's kept)
+    if (s.socket) put(id, s, data); else s.waiting.push(data);
+  }
+
   function packet(b) {
     if (b.length < 5) return;
     const type = b[0], id = new DataView(b.buffer, b.byteOffset).getUint32(1, true), p = b.subarray(5);
     if (id === 0) return;
-    if (type === CONNECT) open(id, p);
+    if (type === CONNECT) begin(id, p);
     else if (type === DATA) write(id, p.slice());
     else if (type === CLOSE) { const s = streams.get(id); if (s) end(id, s, 0, false); }
   }
@@ -115,11 +156,10 @@ export async function wispSocket() {
     else inbox = inbox.then(() => ev.data.arrayBuffer()).then((buf) => packet(new Uint8Array(buf)));
     inbox = inbox.catch(() => {});
   });
-  const closeAll = () => { for (const [id, s] of [...streams]) end(id, s, 0, false); };
+  const closeAll = () => { closed = true; clearTimeout(retry); for (const [id, s] of [...streams]) end(id, s, 0, false); };
   ws.addEventListener("close", closeAll);
   ws.addEventListener("error", closeAll);
 
   // Stream 0's CONTINUE: the buffer every new stream starts with.
   send(CONTINUE, 0, u32(BUFFER));
-  return new Response(null, { status: 101, webSocket: client });
 }

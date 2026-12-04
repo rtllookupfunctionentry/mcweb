@@ -87,7 +87,7 @@ export async function siteUsage(c, fresh) {
   const rows = PLAN.map((p) => {
     // (a product the hub doesn't send yet: the rt worker is older than this page)
     const failed = p.from.map((k) => (u[k] == null ? "the hub (rt worker) needs its update to read this" : u[k].error)).find(Boolean);
-    if (failed) return { group: p.group, label: p.label, unit: p.unit, included: p.included, error: failed };
+    if (failed) return { group: p.group, label: p.label, unit: p.unit, included: p.included, price: p.price, per: p.per, size: !!p.size, error: failed };
     const used = p.of(u), cost = costOf(p, used);
     extra += cost;
     const series = seriesOf(p, daily);
@@ -107,7 +107,7 @@ export async function siteUsage(c, fresh) {
       per100 += costOf(p, f.projected + 100 * each * cycleDays) - costOf(p, f.projected);
     }
     return {
-      group: p.group, label: p.label, unit: p.unit, included: p.included, used, left: Math.max(0, p.included - used), cost, note: p.note || null, size: !!p.size,
+      group: p.group, label: p.label, unit: p.unit, included: p.included, price: p.price, per: p.per, used, left: Math.max(0, p.included - used), cost, note: p.note || null, size: !!p.size,
       projected: f.projected, low: f.low, high: f.high, projectedCost: Math.max(cost, pCost), perDay: f.perDay, change: f.change, runsOut: f.runsOut ?? null, rough: f.rough,
       // (the last two weeks, for the row's little chart)
       daily: (f.daily || []).slice(-14).map((d) => d.v),

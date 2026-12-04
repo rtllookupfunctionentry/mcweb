@@ -341,9 +341,9 @@
   const expires = (el, until) => { if (until) { el._until = until; track(el); } return el; };
 
   // Game icons: the launcher's app icons (/launcher/logos), a letter tile without one.
-  const ICON_ART = new Set([...GAME_ART, "fnaf1", "fnaf2", "fnaf3", "fnaf4", "fnaf4he", "fnafworld", "fnafsl", "fnafucn", "fnafcollection", "angrybirds", "angrybirdsspace", "angrybirdsstarwars", "angrybirdsstarwars2", "angrybirdsgo", "angrybirdscollection", "balatro", "landlord", "badpiggies", "guitarhero", "domekeeper", "cookieclicker", "henrystickmin", "blackjack", "holdem", "roulette", "casinocollection"]);
+  const ICON_ART = new Set([...GAME_ART, "fnaf1", "fnaf2", "fnaf3", "fnaf4", "fnaf4he", "fnafworld", "fnafsl", "fnafucn", "fnafcollection", "angrybirds", "angrybirdsspace", "angrybirdsstarwars", "angrybirdsstarwars2", "angrybirdsgo", "angrybirdscollection", "balatro", "landlord", "badpiggies", "guitarhero", "domekeeper", "cookieclicker", "henrystickmin", "blackjack", "holdem", "roblox", "roulette", "casinocollection"]);
   // (bumped when a game's icon changes, so browsers drop the old one: keep in step with launcher.js ART_V)
-  const ICON_V = { casinocollection: 2, fnaf1: 2, fnaf2: 2, fnaf3: 2, fnaf4: 2, fnaf4he: 2, fnafworld: 2, fnafsl: 2, fnafucn: 2, fnafcollection: 2, stardew: 3, terraria: 2, brotato: 2, minecraft: 3, balatro: 2 };
+  const ICON_V = { casinocollection: 2, roblox: 2, fnaf1: 2, fnaf2: 2, fnaf3: 2, fnaf4: 2, fnaf4he: 2, fnafworld: 2, fnafsl: 2, fnafucn: 2, fnafcollection: 2, stardew: 3, terraria: 2, brotato: 2, minecraft: 3, balatro: 2 };
   /** A game art id's icon picture, with its version. */
   S.iconUrl = (art) => `/launcher/logos/${art}-icon.webp${ICON_V[art] ? "?v=" + ICON_V[art] : ""}`;
   const badIcons = new Set();

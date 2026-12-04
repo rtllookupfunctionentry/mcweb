@@ -10,7 +10,7 @@
     title: "Texas Hold'em",
     joinText: "Join table",
     subtitle: (t) => `${t.name} · blinds ${fmt(t.sb)}/${fmt(t.bb)}`,
-    describe: (t) => `Blinds ${fmt(t.sb)} / ${fmt(t.bb)} · buy-in ${fmt(t.minBuy)} to ${fmt(t.maxBuy)}`,
+    describe: (t) => `Blinds ${fmt(t.sb)} / ${fmt(t.bb)} · buy-in ${fmt(t.minBuy)}${t.maxBuy == null ? " minimum" : ` to ${fmt(t.maxBuy)}`}`,
     rules: "No-limit Texas Hold'em, up to nine players. Your buy-in comes out of your chips and goes back when you stand up. Side pots, showdown reveals and split pots are handled for you. Out of time means check or fold.",
     confirmLeave: (go) => Casino.modal("Leave the table?", h("p", { text: "Your chips on the table go back to your balance. If you're in a hand, you fold it." }), [["Stay", ""], ["Leave", "bad", () => { go(); return true; }]]),
     mount(main, api) {
@@ -51,22 +51,32 @@
       let raiseTo = 0, last = null, lastHand = -1, msgTimer = null, floated = -1;
       const say = (text) => { msg.hidden = !text; msg.textContent = text || ""; };
 
+      function unlimitedAmount(title, min, action, send) {
+        const input = h("input.cs-btn", { type: "number", min, step: 1, required: true, value: min, "aria-label": "Chips" });
+        Casino.modal(title, h("label", null, "Chips ", input), [["Cancel", ""], [action, "pri", () => {
+          if (!input.reportValidity()) return false;
+          send(input.valueAsNumber);
+          return true;
+        }]]);
+      }
       function openBuyIn(seat) {
+        if (t.unlimited) return unlimitedAmount("Buy in at Unlimited", t.minBuy, "Sit down", (buyin) => api.send({ t: "sit", seat, buyin }));
         const wallet = Casino.wallet()?.chips ?? 0;
-        const max = Math.min(t.maxBuy, wallet);
+        const max = Math.min(t.maxBuy ?? wallet, wallet);
         if (max < t.minBuy) { Casino.toast(`You need ${fmt(t.minBuy)} chips to sit here. You have ${fmt(wallet)}.`, "bad"); return; }
         const val = h("b", { style: "font-size:22px", text: fmt(Math.min(max, t.minBuy * 2 > max ? max : t.minBuy * 2)) });
-        const slider = h("input", { type: "range", min: t.minBuy, max, step: Math.max(1, t.bb), value: Math.min(max, t.minBuy * 2), style: "width:100%" });
+        const slider = h("input", { type: "range", min: t.minBuy, max, step: t.maxBuy == null ? 1 : Math.max(1, t.bb), value: Math.min(max, t.minBuy * 2), style: "width:100%" });
         slider.oninput = () => { val.textContent = fmt(slider.value); };
-        Casino.modal(`Buy in at ${t.name}`, h("div", { style: "display:grid;gap:8px" }, h("div", { text: `Blinds ${fmt(t.sb)} / ${fmt(t.bb)}. Between ${fmt(t.minBuy)} and ${fmt(t.maxBuy)}.` }), val, slider),
+        Casino.modal(`Buy in at ${t.name}`, h("div", { style: "display:grid;gap:8px" }, h("div", { text: `Blinds ${fmt(t.sb)} / ${fmt(t.bb)}. ${t.maxBuy == null ? `Minimum buy-in ${fmt(t.minBuy)}.` : `Between ${fmt(t.minBuy)} and ${fmt(t.maxBuy)}.`}` }), val, slider),
           [["Cancel", ""], ["Sit down", "pri", () => { api.send({ t: "sit", seat, buyin: Number(slider.value) }); return true; }]]);
       }
       function openTopUp(v, mine) {
+        if (t.unlimited) return unlimitedAmount("Add chips", 1, "Add", (amount) => api.send({ t: "topup", amount }));
         const wallet = Casino.wallet()?.chips ?? 0;
-        const max = Math.min(t.maxBuy - mine.stack, wallet);
-        if (max <= 0) { Casino.toast(mine.stack >= t.maxBuy ? "Your stack is already the most this table allows." : "You have no more chips to add.", "bad"); return; }
+        const max = Math.min(t.maxBuy == null ? wallet : t.maxBuy - mine.stack, wallet);
+        if (max <= 0) { Casino.toast((t.maxBuy != null && mine.stack >= t.maxBuy) ? "Your stack is already the most this table allows." : "You have no more chips to add.", "bad"); return; }
         const val = h("b", { style: "font-size:22px", text: fmt(max) });
-        const slider = h("input", { type: "range", min: Math.min(t.bb, max), max, step: Math.max(1, t.bb), value: max, style: "width:100%" });
+        const slider = h("input", { type: "range", min: Math.min(t.bb, max), max, step: t.maxBuy == null ? 1 : Math.max(1, t.bb), value: max, style: "width:100%" });
         slider.oninput = () => { val.textContent = fmt(slider.value); };
         Casino.modal("Add chips", h("div", { style: "display:grid;gap:8px" }, val, slider), [["Cancel", ""], ["Add", "pri", () => { api.send({ t: "topup", amount: Number(slider.value) }); return true; }]]);
       }
@@ -119,7 +129,7 @@
           handEl.replaceChildren(h("span.cs-sub", { style: "color:#fffa", text: v.board.length ? "Your hand" : "Your cards" }), h("b", { style: "font-size:16px", text: mi.name }), h("span", { style: "font-weight:800;font-size:12px;color:" + col, text: mi.label }));
         }
         actions.replaceChildren();
-        const wallet = Casino.wallet()?.chips ?? 0;
+        const wallet = t.unlimited ? Infinity : Casino.wallet()?.chips ?? 0;
         if (me < 0) { actions.append(h("span.cs-sub", { text: "Pick a seat to join this table. You can watch from here." })); say(""); return; }
         const l = v.legal;
         if (l && v.toAct === me) {
@@ -149,7 +159,7 @@
           const between = v.phase === "waiting" || v.phase === "showdown" || !inHand;
           actions.append(
             h("button.cs-btn", { type: "button", text: mine.out ? "Sit in" : "Sit out", onclick: () => api.send({ t: mine.out ? "sitin" : "sitout" }) }),
-            h("button.cs-btn", { type: "button", text: "Add chips", disabled: !between || mine.stack >= t.maxBuy, onclick: () => openTopUp(v, mine) }),
+            h("button.cs-btn", { type: "button", text: "Add chips", disabled: !between || (t.maxBuy != null && mine.stack >= t.maxBuy), onclick: () => openTopUp(v, mine) }),
             h("button.cs-btn", { type: "button", text: "Stand up", onclick: () => Casino.modal("Stand up?", h("p", { text: `You take ${fmt(mine.stack)} chips back to your balance.${inHand ? " Your hand is folded." : ""}` }), [["Stay", ""], ["Stand up", "bad", () => { api.send({ t: "leave" }); return true; }]]) }));
         }
         if (v.phase === "showdown" && v.result && floated !== v.hand) {

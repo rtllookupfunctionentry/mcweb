@@ -395,7 +395,8 @@
     const updates = new Map();
     for (const u of d.updates) if (!updates.has(u.game)) updates.set(u.game, u);
     return [
-      ...d.notices.map((n) => ({ ...n, unread: !n.read })),
+      // (new-DM notices stay on the server for push and pop-ups; the bell doesn't list them)
+      ...d.notices.filter((n) => n.kind !== "dm").map((n) => ({ ...n, unread: !n.read })),
       ...d.announcements.map((a) => ({ kind: "announce", text: a.text, link: a.link, at: a.at, unread: !!seen && a.at > seen })),
       ...[...updates.values()].map((u) => ({ kind: "update", game: u.game, text: u.text, link: `#/library/${u.game}`, at: u.at, unread: !!seen && u.at > seen })),
     ].sort((a, b) => b.at - a.at);
@@ -451,7 +452,7 @@
     const paint = () => {
       const list = items().slice(0, 60);
       box.replaceChildren(h("div.ls-bell-head", null, h("b.ls-grow", { text: "Notifications" }),
-        bell.data?.notices.length ? h("button", { type: "button", onclick: (e) => { e.stopPropagation(); core.api("notices_clear").then(() => { bell.data.notices = []; fresh.clear(); markAll(); }, (x) => toast(x.message, true)); } }, "Clear") : null));
+        bell.data?.notices.some((n) => n.kind !== "dm") ? h("button", { type: "button", onclick: (e) => { e.stopPropagation(); core.api("notices_clear").then(() => { bell.data.notices = []; fresh.clear(); markAll(); }, (x) => toast(x.message, true)); } }, "Clear") : null));
       const body = h("div.ls-bell-list");
       if (!list.length) body.append(h("div.ls-bell-empty", { text: bell.data ? "Nothing new." : "Loading…" }));
       const row = (i) => {

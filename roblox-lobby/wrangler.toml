@@ -1,0 +1,14 @@
+# The Roblox page on its own address (worker.js says why). Its own Pages project, like
+# partylobby (jackbox-proxy/).
+#
+# Stage, from the repo root (after tools/stage-site.mjs):  node tools/stage-roblox-lobby.mjs
+# Deploy, from this folder:  npx wrangler pages deploy --project-name brickhall --branch main
+# Secret, once (the same value as the site's):  npx wrangler pages secret put ROBLOX_PASS_KEY --project-name brickhall
+# Then on the site: ROBLOX_LOBBY = https://brickhall.pages.dev, and the same ROBLOX_PASS_KEY.
+name = "brickhall"
+pages_build_output_dir = "../dist/roblox-lobby"
+compatibility_date = "2026-11-01"
+
+[vars]
+# The Launcher, where this page's links back (Library, profile, ...) go.
+SITE = "https://mcweb-8ek.pages.dev"

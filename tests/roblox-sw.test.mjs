@@ -8,7 +8,7 @@ function worker(answers, { open = true } = {}) {
   const seen = [];
   let onFetch;
   const ctx = {
-    URL, Response, Headers, setTimeout, Math, Date, Number, Promise, Map, decodeURIComponent,
+    URL, Response, Headers, setTimeout, Math, Date, Number, Promise, Map, String, Uint8Array, TextDecoder, atob,
     importScripts() {
       ctx.$scramjetController = {
         shouldRoute: () => true,
@@ -17,13 +17,15 @@ function worker(answers, { open = true } = {}) {
     },
     clients: { get: async () => (open ? {} : undefined) },
   };
-  ctx.self = { location: { origin: "http://site" }, addEventListener: (type, fn) => { if (type === "fetch") onFetch = fn; }, clients: ctx.clients };
+  ctx.self = { location: { origin: "http://site", href: "http://site/games/roblox/sw.js" }, addEventListener: (type, fn) => { if (type === "fetch") onFetch = fn; }, clients: ctx.clients };
   runInNewContext(readFileSync(new URL("../web/games/roblox/sw.js", import.meta.url), "utf8"), ctx);
   const fetch = (request) => new Promise((resolve) => onFetch({ request, clientId: "c1", respondWith: resolve }));
-  return { fetch, seen };
+  return { fetch, seen, ctx };
 }
 const limited = () => new Response("slow down", { status: 429, headers: { "retry-after": "0" } });
-const proxied = "http://site/games/roblox/~/sj/a/b/" + encodeURIComponent("https://apis.roblox.com/x");
+// (encoded as game.js's codec does: XOR 0x5a, base64url)
+const encode = (url) => Buffer.from([...Buffer.from(url)].map((c) => c ^ 0x5a)).toString("base64url");
+const proxied = "http://site/games/roblox/~/p/a/b/" + encode("https://apis.roblox.com/x");
 
 test("a rate-limited request goes again until it gets a real answer", async () => {
   const w = worker([limited(), limited(), new Response("done", { status: 200 })]);
@@ -46,4 +48,10 @@ test("other errors come straight back, and a closed page stops the retries", asy
   const gone = worker([limited(), limited()], { open: false });
   assert.equal((await gone.fetch(new Request(proxied))).status, 429);
   assert.equal(gone.seen.length, 1);
+});
+
+test("the worker reads which Roblox host a frame address is for", () => {
+  const { ctx } = worker([]);
+  assert.equal(ctx.realHost(proxied), "apis.roblox.com");
+  assert.equal(ctx.realHost("http://site/games/roblox/vendor/core.js"), "");
 });

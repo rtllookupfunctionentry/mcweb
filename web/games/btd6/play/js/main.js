@@ -497,7 +497,7 @@ async function play(app, opts, coop = null) {
 	game.rankCheck = rankCheck;
 	game.closeRank = () => { rankOpen = false; if (rankPaused && !upOpen) paused = false; rankPaused = false; hud.updateUpgradeMarks(); };
 	game.openUpgrades = async (base = null, sel = null) => {
-		if (upOpen || rankOpen || hud.modal || ended) return;
+		if (upOpen || rankOpen || hud.modal || (ended && !freeplay)) return;
 		const t = hud.selected;
 		const id = base || (t && !t.hero && model.towerFiles[t.def.base] ? t.def.base : hud.buttons.find((b) => !b.hero && profile.towerUnlocked(b.id))?.id);
 		if (!id) return;

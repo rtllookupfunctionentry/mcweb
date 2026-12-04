@@ -119,9 +119,9 @@ export class BlackjackRoom {
       if (t.phase !== "betting") return err("Betting is closed.");
       const s = t.seats[me];
       let want = m.t === "clear" ? 0 : m.t === "rebet" ? this.last[uid] || 0 : Math.floor(Number(m.amount));
-      if (!Number.isFinite(want) || want < 0) return err("That bet isn't valid.");
-      if (want > 0 && (want < this.cfg.min || want > this.cfg.max || want % this.cfg.step !== 0)) {
-        return err(`Bets here are ${this.cfg.min.toLocaleString()} to ${this.cfg.max.toLocaleString()}.`);
+      if (!Number.isSafeInteger(want) || want < 0) return err("That bet isn't valid.");
+      if (want > 0 && (want < this.cfg.min || (this.cfg.max != null && want > this.cfg.max) || want % this.cfg.step !== 0)) {
+        return err(`Bets here are ${this.cfg.min.toLocaleString()} ${this.cfg.max == null ? "minimum" : `to ${this.cfg.max.toLocaleString()}`}.`);
       }
       const diff = want - s.bet;
       if (diff > 0 && !(await this.host.debit(uid, diff, "bet"))) return err("You don't have enough chips.");

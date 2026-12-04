@@ -122,7 +122,7 @@
   const NO_LOGO = new Set(["stickfight", "fnafcollection", "angrybirdscollection", "blackjack", "holdem", "roulette", "casinocollection"]);
   // A picture's address changes with its version here, so devices drop a stale copy: the FNAF art (v2, 2026-11-16)
   // was asked for before it existed, and phones kept Pages' "not found" answer (the launcher page) for a day.
-  const ART_V = { casinocollection: 2, fnaf1: 2, fnaf2: 2, fnaf3: 2, fnaf4: 2, fnaf4he: 2, fnafworld: 2, fnafsl: 2, fnafucn: 2, fnafcollection: 2, angrybirdscollection: 2, stardew: 3, terraria: 2, brotato: 2, minecraft: 3, balatro: 2 };
+  const ART_V = { casinocollection: 2, roblox: 2, fnaf1: 2, fnaf2: 2, fnaf3: 2, fnaf4: 2, fnaf4he: 2, fnafworld: 2, fnafsl: 2, fnafucn: 2, fnafcollection: 2, angrybirdscollection: 2, stardew: 3, terraria: 2, brotato: 2, minecraft: 3, balatro: 2 };
   const artUrl = (path, id) => (ART_V[id] ? `${path}?v=${ART_V[id]}` : path);
   const ART_LOGO = Object.fromEntries(Object.keys(ART_COLOUR).filter((id) => !NO_LOGO.has(id) && !NO_PICTURES.has(id)).map((id) => [id, artUrl(`/launcher/logos/${id}.webp`, id)]));
   const ART_ICON = Object.fromEntries(Object.keys(ART_COLOUR).filter((id) => !NO_PICTURES.has(id)).map((id) => [id, artUrl(`/launcher/logos/${id}-icon.webp`, id)]));
@@ -650,13 +650,15 @@
     const bar = h("header.lx-top");
     const nav = h("nav.lx-nav");
     // (each tab has an icon: a phone shows the tabs as a bar along the bottom, icon over word)
-    const TAB_ICONS = { tutorial: "play", library: "library", social: "chat", feedback: "megaphone", settings: "settings", admin: "shield", streaming: "play" };
+    const TAB_ICONS = { tutorial: "play", library: "library", social: "chat", feedback: "megaphone", settings: "settings", admin: "shield", streaming: "play", intelligence: "chat", donations: "heart" };
     // (Library and Social are the two words; on a computer the rest are round icons at the right,
     // like the console layouts' top bar: .lx-nav-tool. A phone's bottom bar shows them all alike.)
     const tab = (id, label, badge, tool) => nav.append(h("a.lx-nav-item" + (tool ? ".lx-nav-tool" : "") + (r.page === id ? ".on" : ""), { href: `#/${id}`, "aria-current": r.page === id ? "page" : null, title: tool ? label : null },
       h("span.lx-nav-ic", null, S.icon(TAB_ICONS[id], 20)), h("span.lx-nav-label", { text: label }), badge ? h("span.ls-pill.inline", { text: String(badge) }) : null));
     tab("library", "Library");
     tab("social", "Social", core.unreadTotal());
+    if (core.boot.intelligence) tab("intelligence", "Intelligence");
+    tab("donations", "Donations", 0, true);
     // (Streaming, Storage, Downloads and Backups are apps: in the library's left list, under Home)
     tab("tutorial", "Tutorial", 0, true);
     tab("feedback", "Feedback", core.boot.feedbackUnread || 0, true);
@@ -1483,7 +1485,9 @@
       if (!q) {
         const appRow = ([href, icon, label, ext]) => h("a.lx-lib-row.lx-lib-home.lx-lib-app", { href, ...(ext ? { target: "_blank", rel: "noopener noreferrer" } : {}) },
           h("span.lx-lib-home-ic", null, S.icon(icon, 18)), h("span.ls-grow", { text: label }), ext ? h("span.lx-lib-app-ext", null, S.icon("external", 13)) : null);
-        const appsHere = [["#/settings/storage", "drive", "Storage"], core.boot.streaming?.allowed ? ["#/streaming", "screenShare", "Streaming"] : null,
+        const appsHere = [["#/settings/storage", "drive", "Storage"],
+          core.boot.intelligence ? ["#/intelligence", "chat", "Intelligence"] : null,
+          ["#/donations", "heart", "Donations"], core.boot.streaming?.allowed ? ["#/streaming", "screenShare", "Streaming"] : null,
           ["#/social/lfg", "userPlus", "Looking for Group"], ["#/collections", "library", "Collections"], ["#/hosting", "mcserver", "Server Hosting"],
           core.boot.site.downloads ? [core.boot.site.downloads, "download", "Downloads", true] : null, core.boot.site.backups ? [core.boot.site.backups, "folder", "Backups", true] : null,
           ...(globalThis.LauncherExternalApps || []).flatMap(app => {
@@ -4123,13 +4127,20 @@
         box.append(svg);
         return box;
       };
+      // What going past an allowance costs, the plan's price: "$0.15 per 1M requests".
+      const priceOf = (r) => {
+        if (r.price == null) return "";
+        const p = r.price < 0.01 ? String(r.price) : r.price.toFixed(2);
+        const what = r.unit === "bytes" ? (r.size ? "GB a month" : "GB") : `1M${r.unit ? " " + r.unit : r.label.includes("Class") ? " operations" : " requests"}`;
+        return `$${p} per ${what}`;
+      };
       const upDown = (c) => (c == null ? "" : Math.abs(c) < 0.05 ? ", steady on last week" : `, ${c > 0 ? "up" : "down"} ${Math.round(Math.abs(c) * 100)}% on last week`);
       // One card per group of allowances.
       let name = null, rows = null;
       for (const r of u.rows) {
         if (r.group !== name) { const card = group((name = r.group), null); body.append(card); rows = card.lastChild; }
         if (r.error) {
-          rows.append(h("div.lx-usage-row.err", null, h("div.lx-usage-top", null, h("b", { text: r.label }), h("span.ls-sub", { text: `${fmt(r.included, r.unit)} included` })),
+          rows.append(h("div.lx-usage-row.err", null, h("div.lx-usage-top", null, h("b", { text: r.label }), h("span.ls-sub", { text: `${fmt(r.included, r.unit)} included${r.price != null ? " · past it: " + priceOf(r) : ""}` })),
             h("div.lx-bar.big"), h("div.lx-usage-row-err", null, S.icon("wifiOff", 14), h("span", { text: `Couldn't read this from Cloudflare: ${r.error}` }))));
           continue;
         }
@@ -4159,7 +4170,8 @@
             ranged && r.used <= r.included && r.high > r.used ? h("i.lx-bar-range", { style: { left: at(Math.max(r.low, r.used)), width: `calc(${at(r.high)} - ${at(Math.max(r.low, r.used))})` }, title: `Likely ${fmt(r.low, r.unit)} to ${fmt(r.high, r.unit)} at renewal` }) : null,
             h("span", { style: { width: `${Math.max(pct, r.used > 0 ? 0.5 : 0)}%` } }),
             r.projected != null && r.used <= r.included && r.projected > r.used ? h("i.lx-bar-pace", { style: { left: at(r.projected) }, title: `Most likely ${fmt(r.projected, r.unit)} at renewal` }) : null),
-          h("div.ls-sub", { text: r.note ? `${line}. ${r.note}` : line })));
+          h("div.ls-sub", { text: r.note ? `${line}. ${r.note}` : line }),
+          r.price != null ? h("div.ls-sub.lx-usage-price", { text: `Past the allowance: ${priceOf(r)}` }) : null));
       }
       body.append(h("p.ls-sub.lx-pane-note", { text: u.perDay
         ? "Forecasts come from the last four weeks, day by day: recent days count most, busy and quiet weekdays are taken into account, and a trend is followed but eased off so it can't run away. The likely range is where about 8 in 10 cycles like this one would land."
@@ -4267,6 +4279,25 @@
         ...(out.look ? [["Look", lookText(out.look)]] : []),
       ];
       detail.append(h("dl.lx-facts", null, ...facts.flatMap(([k, v, cls]) => [h("dt", { text: k }), h("dd" + (cls ? ".lx-fact-state" + cls : ""), { text: v })])));
+      if (adminInfo.head && !protectedAcct && !u.disabled && !u.banned) {
+        const status = h("p.ls-sub", { role: "status" });
+        detail.append(sect("Casino"), btn("ls-btn.small.grey", "Grant chips…", () => {
+          const amount = h("input.ls-input", { type: "number", min: 1, step: 1, required: true });
+          const grantError = h("div.ls-form-err");
+          S.manage.modal(`Grant chips to ${u.name}`, h("div.ls-form.lx-modal-form", null, field("Chips", amount), grantError), {
+            actions: (close) => {
+              const grant = btn("ls-btn", "Grant chips", () => busy(grant, () => attempt(grantError, async () => {
+                const count = amount.valueAsNumber;
+                if (!amount.reportValidity()) return;
+                const { chips } = await core.api("admin_grant_chips", { id, amount: count });
+                status.textContent = `Granted ${count.toLocaleString()} chips. New balance: ${chips.toLocaleString()}.`;
+                close();
+              })));
+              return [btn("ls-btn.grey", "Cancel", close), grant];
+            },
+          });
+        }), status);
+      }
       detail.append(sect("Signed-in devices", countPill(out.sessions.length)));
       if (out.sessions.length) detail.append(h("div.lx-detail-devices", null, ...out.sessions.map((s) => h("div.lx-detail-device", null,
         h("span.lx-detail-device-ic", null, S.icon(/Android|iOS/.test(s.agent) ? "phoneDevice" : "monitor", 15)), h("span.ls-grow.ls-ell", { text: s.agent }), h("span.ls-sub", { text: core.ago(s.lastUsed) })))));
@@ -4465,6 +4496,18 @@
       if (rows.length) pane.append(group("Game page banners", "A game's own banner shows on that game's page in place of the announcement banner, for news about just that game. Leave one empty (and save) to show the announcement banner there.", ...rows));
     }
     if (adminInfo.head) {
+      const venmo = h("input.ls-input", {
+        value: s.donationsVenmo, maxLength: 31, spellcheck: false, autocomplete: "off",
+        placeholder: "@username", "aria-label": "Venmo username",
+      });
+      const saveVenmo = btn("ls-btn", "Save", () => attempt(err, () => busy(saveVenmo, async () => {
+        await core.api("admin_settings_save", { donationsVenmo: venmo.value });
+        toast(venmo.value.trim() ? "Venmo username saved." : "Donations closed.");
+        core.reboot();
+      })));
+      pane.append(group("Donations", "Set the public Venmo username that receives payments. Leave it blank to close donations.",
+        h("div.lx-inline-form", null, venmo, saveVenmo),
+        h("a.ls-link", { href: "#/admin/tags", text: "Manage the Donor name tag" })));
       const phrase = h("input.ls-input", { type: "password", maxLength: 100, autocomplete: "off", "aria-label": "Sign-up phrase", placeholder: s.phraseSet ? "A phrase is set (hidden). Type a new one to replace it." : "No phrase: sign-up is closed" });
       pane.append(group("Sign-up secret phrase", `${s.phraseSet ? "Sign-up is open to anyone who knows the phrase." : "Sign-up is closed, except with an invite code (below)."} The phrase is stored hashed, so it can't be shown again; letters' case doesn't matter. New accounts never get admin rights.`,
         h("div.lx-state-line" + (s.phraseSet ? ".ok" : ""), null, h("span.lx-state-dot"), s.phraseSet ? "Sign-up is open" : "Sign-up is closed"),
@@ -4922,6 +4965,38 @@
   const SQ = globalThis.LauncherSequel?.({ S, core, h, btn, avatar, cached, loadError, retryLoad, dropCache, emptyState, errorState, skel, personSkel, paneHead, group, dangerZone, countPill, shortDate,
     profileLink, rise, filled, artFor, field, attempt, busy, serverNow, toast, render: () => render(), quietRender: (changed) => quietRender(changed), setLeaveGuard: (fn) => { leaveGuard = fn; } }) || null;
 
+  function donationsView() {
+    const username = core.boot.me.name;
+    const venmo = core.boot.site.donationsVenmo;
+    const head = paneHead("Donations", "Support MC-Web and get access to Intelligence.");
+    const page = h("section.lx-donations", null, head);
+    if (!venmo) {
+      page.append(group("Venmo", "Donations are currently closed."));
+    } else {
+      page.append(group("Donate with Venmo", null,
+        h("ol.lx-donation-steps", null,
+          h("li", null, "Open Venmo and confirm the recipient is ", h("b", { text: "@" + venmo }), "."),
+          h("li", null, "Include your MC-Web username in the Venmo payment note.",
+            h("div.lx-donation-note", null,
+              h("code", { text: username }),
+              btn("ls-btn.grey.small", "Copy username", async () => {
+                try {
+                  await navigator.clipboard.writeText(username);
+                  toast("Username copied.");
+                } catch { toast("Select your username and copy it.", true); }
+              }))),
+          h("li", null, "Once we confirm the payment, we’ll add the Donor name tag to your account. The tag unlocks Intelligence.")),
+        h("div.lx-form-actions", null, h("a.ls-btn", {
+          href: "https://venmo.com/u/" + encodeURIComponent(venmo),
+          target: "_blank", rel: "noopener noreferrer",
+        }, "Open Venmo", S.icon("external", 16)))));
+    }
+    if (core.boot.intelligence) page.append(group("Donor access", null,
+      h("p.ls-sub", { text: "Your Donor name tag is active." }),
+      h("div.lx-form-actions", null, h("a.ls-btn.grey", { href: "#/intelligence", text: "Open Intelligence" }))));
+    return page;
+  }
+
   // ---- render ----
   let shownRoute = null;
   // ---- console layouts (console.js): made on first use, with the helpers they need ----
@@ -4934,6 +5009,8 @@
     add("library", "Games", "library");
     add("social", "Social", "chat", core.unreadTotal());
     if (core.boot.streaming?.allowed) add("streaming", "Streaming", "screenShare");
+    if (core.boot.intelligence) add("intelligence", "Intelligence", "chat");
+    add("donations", "Donations", "heart");
     add("tutorial", "Tutorial", "play");
     add("feedback", "Feedback", "megaphone", core.boot.feedbackUnread || 0);
     add("settings", "Settings", "settings");
@@ -4977,6 +5054,7 @@
       // (signed out: the sign-in pages are never in a console look, set early by index.html)
       document.documentElement.classList.remove("lx-cx", "lx-cx-tiles");
       S.streaming?.mount(null);
+      S.intelligence?.mount(null, null);
       app.replaceChildren(screen === "backup" && FT ? FT.backupSignIn(() => { screen = "signin"; render(); }) : screen === "signup" ? signupView() : screen === "recover" ? recoverView() : screen === "suspended" ? suspendedView() : signinView());
       return;
     }
@@ -4989,6 +5067,11 @@
     else if (r.page === "admin") content = adminView(r.rest);
     else if (r.page === "tutorial") content = tutorialView();
     else if (r.page === "feedback") content = feedbackView(r.rest);
+    else if (r.page === "intelligence") content = core.boot.intelligence
+      ? h("div", { id: "lx-intelligence-slot" })
+      : h("section.lx-donations", null, emptyState("lock", "Intelligence", "The Donor name tag unlocks Intelligence."),
+        h("div.lx-form-actions", null, h("a.ls-btn.grey", { href: "#/donations", text: "View Donations" })));
+    else if (r.page === "donations") content = donationsView();
     else if (r.page === "streaming") content = core.boot.streaming?.allowed ? h("div", { id: "lx-stream-slot" })
       : emptyState("lock", "Streaming unavailable", "Refresh the launcher and sign in again.");
     else if (r.page === "profile") {
@@ -5070,6 +5153,7 @@
       if (pendingY && performance.now() < pendingY.until && scrollY < pendingY.y) scrollTo(0, pendingY.y);
     }
     // (streaming.js can be missing when an old copy of stream-input.js was cached: see streamingStale)
+    S.intelligence?.mount(document.getElementById("lx-intelligence-slot"), core.boot.intelligence ? core.boot.me.id : null);
     const slot = document.getElementById("lx-stream-slot");
     if (S.streaming) S.streaming.mount(slot);
     else if (slot && !slot.firstChild) slot.append(emptyState("refresh", "Streaming needs a refresh", "Part of the page is out of date. Reload to fix it."),
@@ -5191,6 +5275,7 @@
   // (each copy of the logo has its own gradient ids, so those don't count as a change)
   const looksSame = (a, b) => a.isEqualNode(b) || (!!a.querySelector(".ls-logo-mark") && a.outerHTML.replace(/ls-logo-\d+/g, "") === b.outerHTML.replace(/ls-logo-\d+/g, ""));
   function patchInto(a, b) {
+    if (a.id === "lx-intelligence-slot" && b.id === a.id) return;
     // The fixed hub artwork keeps its decoded image and fade state across tab and stats updates.
     if (a.matches(".cxg-cover") && b.matches(".cxg-cover") && a.dataset.art === b.dataset.art) return;
     if (looksSame(a, b)) return;

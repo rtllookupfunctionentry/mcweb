@@ -74,8 +74,8 @@ const ALLOWED = [
   ["web/games/peak/index.html", "games/peak/index.html"],
   ["web/games/peak/play/index.html", "games/peak/play/index.html"],
   ["web/games/roblox/index.html", "games/roblox/index.html"],
-  // Scramjet's URL rewriter (third-party, AGPL-3.0: web/games/roblox/roblox.js), not a game.
-  ["web/games/roblox/vendor/scramjet.wasm", "games/roblox/vendor/scramjet.wasm"],
+  // Scramjet's URL rewriter (third-party, AGPL-3.0: web/games/roblox/game.js), not a game.
+  ["web/games/roblox/vendor/core.wasm", "games/roblox/vendor/core.wasm"],
   // The FNAF Collection: each game's own page and play page (tools/fnaf/pages.mjs makes them).
   ...FNAF_GAMES.flatMap(({ id }) => [[`web/games/${id}/index.html`, `games/${id}/index.html`], [`web/games/${id}/play/index.html`, `games/${id}/play/index.html`]]),
   // The Angry Birds Collection: each game's own page and play page (tools/angrybirds/pages.mjs makes them),
