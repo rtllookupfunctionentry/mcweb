@@ -116,7 +116,8 @@
     try { reg = await worker(); } catch { return fail("Couldn't start the page's worker. Reload and try again."); }
     if (!crossOriginIsolated) {
       // First visit: the worker wasn't serving this page yet. Once more, through it.
-      if (sessionStorage.getItem(RELOADED)) return fail("This page couldn't be isolated, so Roblox can't run. Reload and try again.");
+      // (cleared, so "Reload and try again" gets a fresh reload rather than this same error)
+      if (sessionStorage.getItem(RELOADED)) return sessionStorage.removeItem(RELOADED), fail("This page couldn't be isolated, so Roblox can't run. Reload and try again.");
       sessionStorage.setItem(RELOADED, "1");
       location.reload();
       return;
