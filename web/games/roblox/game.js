@@ -9,7 +9,9 @@
 // controller.sw.js); net.js is epoxy-transport's. Renamed, along with the frame's prefix and
 // the tunnel's path, so web filters that match well-known proxy file names don't block it.
 // core.js is patched in four places so the $io and $rfs query parameters (the origin and page
-// a request came from) go through the codec too, instead of naming Roblox in plain text.
+// a request came from) go through the codec too, instead of naming Roblox in plain text; and in
+// one more (the client's meta.origin) so a blank frame takes its parent's origin, as in a browser,
+// instead of "null": Roblox's "Press and hold" check sets srcdoc from one, and that threw.
 (() => {
   // This page's folder: /games/roblox/ on the site, /play/ on the Roblox lobby (roblox-lobby/).
   const OWN = location.pathname.replace(/[^/]*$/, "");
