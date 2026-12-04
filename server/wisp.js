@@ -57,30 +57,23 @@ export function viaProxy(connect, proxy) {
     const writer = socket.writable.getWriter();
     let rest = new Uint8Array(0);
     const opened = (async () => {
-      try {
-        await writer.write(new TextEncoder().encode(`CONNECT ${hostname}:${port} HTTP/1.1\r\nHost: ${hostname}:${port}\r\n${auth}\r\n`));
-        let head = new Uint8Array(0), end = -1;
-        while (end < 0) {
-          const { value, done } = await reader.read();
-          if (done) throw new Error("proxy closed");
-          head = Uint8Array.from([...head, ...value]);
-          for (let i = 3; i < head.length && end < 0; i++) if (head[i - 3] === 13 && head[i - 2] === 10 && head[i - 1] === 13 && head[i] === 10) end = i + 1;
-          if (end < 0 && head.length > 16384) throw new Error("proxy answer too long");
-        }
-        const status = new TextDecoder().decode(head.subarray(0, end)).match(/^HTTP\/1\.[01] (\d{3})/)?.[1];
-        if (status !== "200") throw new Error(`proxy said ${status || "something else"}`);
-        rest = head.subarray(end);
-      } catch (e) {
-        // (why, for the log, without the proxy's address)
-        throw new Error(`proxy: ${String(e?.message || e).replaceAll(p.hostname, "(proxy)")}`);
+      await writer.write(new TextEncoder().encode(`CONNECT ${hostname}:${port} HTTP/1.1\r\nHost: ${hostname}:${port}\r\n${auth}\r\n`));
+      let head = new Uint8Array(0), end = -1;
+      while (end < 0) {
+        const { value, done } = await reader.read();
+        if (done) throw new Error("proxy closed");
+        head = Uint8Array.from([...head, ...value]);
+        for (let i = 3; i < head.length && end < 0; i++) if (head[i - 3] === 13 && head[i - 2] === 10 && head[i - 1] === 13 && head[i] === 10) end = i + 1;
+        if (end < 0 && head.length > 16384) throw new Error("proxy answer too long");
       }
+      const status = new TextDecoder().decode(head.subarray(0, end)).match(/^HTTP\/1\.[01] (\d{3})/)?.[1];
+      if (status !== "200") throw new Error(`proxy said ${status || "something else"}`);
+      rest = head.subarray(end);
     })();
     opened.catch(() => { try { socket.close(); } catch {} });
     const readable = new ReadableStream({
-      // (Workers may pull before start() settles: reading before the proxy's answer is in would
-      // race opened's own reads, so every read waits for it)
+      async start() { await opened; },
       async pull(c) {
-        await opened;
         if (rest.length) { c.enqueue(rest); rest = new Uint8Array(0); return; }
         const { value, done } = await reader.read();
         if (done) c.close(); else c.enqueue(value);
@@ -147,7 +140,7 @@ export function serveWisp(ws, connect) {
     s.socket = socket;
     s.writer = socket.writable.getWriter();
     s.last = Date.now();
-    socket.opened.catch((e) => { console.warn("wisp: unreachable", s.host, s.port, String(e?.message || e).slice(0, 200)); end(id, s, UNREACHABLE); });
+    socket.opened.catch(() => end(id, s, UNREACHABLE));
     for (const data of s.waiting.splice(0)) put(id, s, data);
     (async () => {
       const reader = socket.readable.getReader();
