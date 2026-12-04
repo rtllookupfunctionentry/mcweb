@@ -324,6 +324,12 @@
   }
 
   play.addEventListener("click", start);
+  // A new sw.js takes over open pages (skipWaiting, clients.claim) without knowing this one's
+  // frames, so their requests would miss it: reload, and carry on by itself if Roblox was running.
+  if (navigator.serviceWorker?.controller) navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (document.body.dataset.gameActive === "true") sessionStorage.setItem(RELOADED, "1");
+    location.reload();
+  }, { once: true });
   // Back from the first-visit reload: carry on by itself. On the lobby, arriving from the
   // site's PLAY (#play) too: its loading screen only starts pages under /games/.
   const sent = window.robloxLobby && location.hash === "#play";
