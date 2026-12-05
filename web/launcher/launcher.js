@@ -3790,6 +3790,7 @@
     };
     // Sign-ups (server/usage.js signups): new accounts per day, by this browser's calendar days.
     let jSpan = "30d";
+    let jLine = false;
     const JSPANS = [["7d", "7 days", 7], ["14d", "14 days", 14], ["month", "This month"], ["30d", "30 days", 30], ["3m", "3 months", 91], ["6m", "6 months", 182], ["1y", "1 year", 365], ["all", "All time"]];
     // Themes and layouts: how many accounts use each (seen in the last 30 days, and everyone).
     // A count opens the list of accounts behind it.
@@ -3886,11 +3887,12 @@
       };
       const sumRange = (a, b) => { let n = 0; for (let d = a; d <= b; d = addDays(d, 1)) n += perDay.get(ymd(d)) || 0; return n; };
       const short = (d, opts) => d.toLocaleDateString(undefined, opts || { month: "short", day: "numeric" });
+      let observer;
       const draw = () => {
         const start = startOf(jSpan);
         const days = Math.round((today - start) / 86_400_000) + 1;
         // (daily up to a month, weekly up to half a year, monthly past that)
-        const unit = days <= 31 ? "day" : days <= 190 ? "week" : "month";
+        const unit = jLine || days <= 31 ? "day" : days <= 190 ? "week" : "month";
         const keyOf = (d) => (unit === "day" ? ymd(d) : unit === "week" ? ymd(addDays(d, -((d.getDay() + 6) % 7))) : `${d.getFullYear()}-${d.getMonth()}`);
         const buckets = [];
         for (let d = start; d <= today; d = addDays(d, 1)) {
@@ -3914,6 +3916,14 @@
         const best = buckets.reduce((a, b) => (b.n > (a?.n || 0) ? b : a), null);
         const seg = h("div.ls-seg.lx-players-seg.lx-joins-seg", { role: "radiogroup", "aria-label": "Period" }, ...JSPANS.map(([k, text]) =>
           btn("ls-seg-btn" + (jSpan === k ? ".on" : ""), text, () => { jSpan = k; draw(); }, null, { role: "radio", "aria-checked": String(jSpan === k) })));
+        const view = h("div.ls-seg.lx-players-seg.lx-joins-seg", { role: "group", "aria-label": "Sign-ups chart type" },
+          ...[[false, "Bars"], [true, "Daily line"]].map(([line, text]) =>
+            btn("ls-seg-btn" + (jLine === line ? ".on" : ""), text, () => {
+              if (jLine === line) return;
+              jLine = line;
+              draw();
+              box.querySelector('[aria-pressed="true"]')?.focus();
+            }, null, { "aria-pressed": String(jLine === line) })));
         const fig = (v, text, cls = "") => h("div.lx-joins-fig" + cls, null, h("b", { text: v }), h("span.ls-sub", { text }));
         const figs = h("div.lx-joins-figs", null, ...[
           fig(fmt(total), total === 1 ? "sign-up in this period" : "sign-ups in this period"),
@@ -3923,11 +3933,11 @@
         ].filter(Boolean));
         // The bars, drawn at the card's own width (so the text stays its real size); pointing at one says its count.
         const plot = h("div.lx-joins-plot");
-        const readout = h("div.lx-joins-read");
-        const say = (b) => { readout.textContent = b ? `${label(b)}: ${b.n} sign-up${b.n === 1 ? "" : "s"}` : "Point at a bar to see its count"; readout.classList.toggle("on", !!b); };
+        const readout = h("div.lx-joins-read", { "aria-live": "polite" });
+        const say = (b) => { readout.textContent = b ? `${label(b)}: ${b.n} sign-up${b.n === 1 ? "" : "s"}` : jLine ? "Point at the line or use the arrow keys to see daily counts" : "Point at a bar to see its count"; readout.classList.toggle("on", !!b); };
         const chart = () => {
         const W = Math.max(240, plot.clientWidth - 20 || 720), H = 190, top = 10, bottom = 24, left = 34;
-        const max = Math.max(1, ...buckets.map((b) => b.n));
+        const max = buckets.reduce((peak, b) => Math.max(peak, b.n), 1);
         const mag = Math.pow(10, Math.floor(Math.log10(Math.max(1, max / 4))));
         const step = max <= 4 ? 1 : Math.ceil(max / 4 / mag) * mag;
         const ceil = Math.ceil(max / step) * step;
@@ -3940,7 +3950,38 @@
           svg.append(el("text", { class: "lx-joins-ax", x: left - 8, y: y(v) + 4, "text-anchor": "end" }, fmt(v)));
         }
         const slot = (W - left) / buckets.length, bw = Math.max(1.5, Math.min(slot * 0.7, 30));
-        buckets.forEach((b, i) => {
+        const center = (i) => left + (i + 0.5) * slot;
+        if (jLine) {
+          svg.append(el("polyline", { class: "lx-joins-line", points: buckets.map((b, i) => `${center(i)},${y(b.n)}`).join(" ") }));
+          const marker = el("circle", { class: "lx-joins-dot", r: 4, visibility: "hidden" });
+          const select = (i) => {
+            if (i === selected) return;
+            selected = i;
+            const b = buckets[i];
+            marker.setAttribute("visibility", b ? "visible" : "hidden");
+            if (b) { marker.setAttribute("cx", center(i)); marker.setAttribute("cy", y(b.n)); }
+            say(b);
+          };
+          let selected = -1;
+          if (buckets.length === 1) svg.append(el("circle", { class: "lx-joins-dot", r: 3, cx: center(0), cy: y(buckets[0].n) }));
+          svg.append(marker);
+          const hit = el("rect", { class: "lx-joins-hit", x: left, y: top, width: W - left, height: H - top - bottom });
+          svg.append(hit);
+          hit.addEventListener("pointermove", (event) => {
+            const bounds = svg.getBoundingClientRect();
+            const x = (event.clientX - bounds.left) * W / bounds.width;
+            select(Math.max(0, Math.min(buckets.length - 1, Math.floor((x - left) / slot))));
+          });
+          svg.setAttribute("tabindex", "0");
+          svg.addEventListener("focus", () => { if (selected < 0) select(0); });
+          svg.addEventListener("blur", () => select(-1));
+          svg.addEventListener("pointerleave", () => { if (document.activeElement !== svg) select(-1); });
+          svg.addEventListener("keydown", (event) => {
+            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+            event.preventDefault();
+            select(Math.max(0, Math.min(buckets.length - 1, selected + (event.key === "ArrowRight" ? 1 : -1))));
+          });
+        } else buckets.forEach((b, i) => {
           const x = left + i * slot + (slot - bw) / 2, ht = b.n ? Math.max(2, y(0) - y(b.n)) : 0;
           const g = el("g", { class: "lx-joins-bar" });
           g.append(el("rect", { class: "lx-joins-hit", x: left + i * slot, y: top, width: slot, height: H - top - bottom }));
@@ -3948,22 +3989,24 @@
           g.addEventListener("pointerenter", () => say(b));
           svg.append(g);
         });
-        svg.addEventListener("pointerleave", () => say(null));
+        if (!jLine) svg.addEventListener("pointerleave", () => say(null));
         // (about six dates along the bottom)
         const every = Math.max(1, Math.ceil(buckets.length / Math.max(2, Math.floor(W / 90))));
         buckets.forEach((b, i) => {
           if (i % every) return;
           const t = unit === "month" ? short(b.from, { month: "short", year: "2-digit" }) : short(b.from);
-          svg.append(el("text", { class: "lx-joins-ax", x: left + i * slot + slot / 2, y: H - 6, "text-anchor": "middle" }, t));
+          svg.append(el("text", { class: "lx-joins-ax", x: center(i), y: H - 6, "text-anchor": "middle" }, t));
         });
         plot.replaceChildren(svg);
         };
         say(null);
         chart();
         let lastW = 0;
-        new ResizeObserver(() => { const w = plot.clientWidth; if (w && Math.abs(w - lastW) > 2) { lastW = w; chart(); } }).observe(plot);
-        box.replaceChildren(seg, figs, plot, readout,
-          h("p.ls-sub.lx-players-note", { text: `One bar per ${unit}${unit === "week" ? " (weeks start on Monday)" : ""}, in your time zone. Deleted accounts aren't counted.` }));
+        observer?.disconnect();
+        observer = new ResizeObserver(() => { const w = plot.clientWidth; if (w && Math.abs(w - lastW) > 2) { lastW = w; say(null); chart(); } });
+        observer.observe(plot);
+        box.replaceChildren(seg, view, figs, plot, readout,
+          h("p.ls-sub.lx-players-note", { text: `${jLine ? "One point per day" : `One bar per ${unit}${unit === "week" ? " (weeks start on Monday)" : ""}`}, in your time zone. Deleted accounts aren't counted.` }));
       };
       draw();
       return card;

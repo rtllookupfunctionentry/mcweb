@@ -2379,6 +2379,8 @@ button.lx-update-line:hover { text-decoration: underline; }
 .lx-joins-grid.base { stroke: var(--t-color-ffffff-alpha-0_2, rgba(255, 255, 255, 0.2)); }
 .lx-joins-ax { fill: currentColor; opacity: 0.55; font-size: 11px; font-variant-numeric: tabular-nums; }
 .lx-joins-hit { fill: transparent; }
+.lx-joins-line { fill: none; stroke: var(--ls-accent, #66c0f4); stroke-width: 2; stroke-linejoin: round; }
+.lx-joins-dot { fill: var(--ls-accent, #66c0f4); }
 .lx-joins-col { fill: var(--ls-accent, #66c0f4); opacity: 0.85; transition: opacity 0.15s; }
 .lx-joins-bar:hover .lx-joins-hit { fill: var(--t-color-ffffff-alpha-0_04, rgba(255, 255, 255, 0.04)); }
 .lx-joins-bar:hover .lx-joins-col { opacity: 1; }
