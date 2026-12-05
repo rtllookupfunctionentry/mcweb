@@ -31,38 +31,61 @@
     for (const part of ["horizon", "game", "resourcepacks"]) dir = await dir.getDirectoryHandle(part, { create });
     return dir;
   }
-  /** A file name the game and OPFS both take: no path parts, ends in .zip. */
-  function packName(file) {
-    let name = String(file.name || "pack.zip").split(/[\\/]/).pop().replace(/[\x00-\x1f<>:"|?*]/g, "_").trim();
-    // The game lists packs ending in .zip (lower case), as vanilla does.
-    name = /\.zip$/i.test(name) ? name.replace(/\.zip$/i, ".zip") : `${name}.zip`;
-    return name.slice(-120) || "pack.zip";
-  }
 
-  /** Packs added before the fix (or by hand) with the pack in a folder: fixed in place, once, while the game is closed. */
+  /** Repair saved packs while the game is closed. */
   async function fixSaved(dir, name, handle) {
-    const { inspect, prepare } = await packzip();
+    const { inspect, packFileName, prepare } = await packzip();
     const file = await handle.getFile();
     const info = await inspect(file);
-    if (info.problem) return problems.set(name, info.problem);
+    if (info.problem) {
+      if (/\.zip$/i.test(name)) problems.set(name, info.problem);
+      return name;
+    }
     problems.delete(name);
-    if (info.ok || running()) return;
-    const r = await prepare(file);
-    if (!r.file) return;
-    const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
-    await w.write(r.file);
-    await w.close();
-    say(`Fixed ${name.replace(/\.zip$/i, "")}: the pack was inside a folder in its zip, so the game didn't list it. It shows in Options > Resource Packs now.`);
+    if (running()) return name;
+
+    // The old in-game importer truncated long filenames, sometimes losing .zip.
+    // Keep IDs for packs that the game already recognizes.
+    const target = name.endsWith(".zip") ? name : packFileName(name);
+    if (target !== name) {
+      try {
+        await dir.getFileHandle(target);
+        problems.set(name, `needs a new filename because ${target} already exists`);
+        return name;
+      } catch (error) {
+        if (error.name !== "NotFoundError") throw error;
+      }
+    }
+
+    if (running()) return name;
+    if (!info.ok) {
+      const { file: fixed } = await prepare(file);
+      if (running()) return name;
+      const writable = await handle.createWritable();
+      try {
+        await writable.write(fixed);
+        await writable.close();
+      } catch (error) {
+        await writable.abort().catch(() => {});
+        throw error;
+      }
+    }
+    if (target !== name) await handle.move(target);
+    if (!info.ok || target !== name) say(`Fixed ${target}. You can now select it in Options > Resource Packs.`);
+    return target;
   }
 
   async function refresh() {
     let rows = [];
     try {
       const dir = await packsDir(false);
-      for await (const [name, handle] of dir.entries()) {
-        if (handle.kind === "file" && /\.zip$/i.test(name)) {
-          await fixSaved(dir, name, handle).catch(() => {});
-          rows.push({ name, size: (await handle.getFile()).size });
+      const entries = await Array.fromAsync(dir.entries());
+      for (const [name, handle] of entries) {
+        if (handle.kind === "file" && (/\.zip$/i.test(name) || name.length === 120)) {
+          const fixedName = await fixSaved(dir, name, handle).catch(() => name);
+          if (/\.zip$/i.test(fixedName) || fixedName !== name || problems.has(name)) {
+            rows.push({ name: fixedName, size: (await handle.getFile()).size });
+          }
         } else if (handle.kind === "directory") rows.push({ name, size: null });
       }
     } catch {}
@@ -75,7 +98,7 @@
       detail.textContent = pack.size === null ? "folder" : megabytes(pack.size);
       const problem = problems.get(pack.name);
       if (problem) {
-        detail.textContent = "not a resource pack";
+        detail.textContent = "Needs attention";
         detail.title = `This file ${problem}.`;
         detail.style.color = "var(--bad)";
       }
@@ -118,7 +141,7 @@
     let done = 0;
     for (const file of good) {
       say(`Adding ${file.name}…`);
-      const w = await (await dir.getFileHandle(packName(file), { create: true })).createWritable();
+      const w = await (await dir.getFileHandle(file.name, { create: true })).createWritable();
       try {
         await w.write(file);
         await w.close();

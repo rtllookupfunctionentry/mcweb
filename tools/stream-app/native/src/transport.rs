@@ -6,6 +6,7 @@ use std::{
     time::Duration,
 };
 
+use crate::camera::{self, Camera};
 use anyhow::{Context, Result, bail};
 use bytes::Bytes;
 use stream_capture::wire::{
@@ -235,6 +236,7 @@ pub struct Transport {
     cursor: watch::Receiver<Option<CursorPacket>>,
     /// The viewer's microphone (Opus RTP), played into a virtual cable here.
     mic: Option<crossbeam_channel::Sender<Vec<u8>>>,
+    camera: Option<Camera>,
 }
 
 pub struct Peer {
@@ -284,6 +286,7 @@ impl Transport {
         audio: broadcast::Sender<Bytes>,
         cursor: watch::Receiver<Option<CursorPacket>>,
         mic: Option<crossbeam_channel::Sender<Vec<u8>>>,
+        camera: Option<Camera>,
     ) -> Result<Self> {
         let mut media = MediaEngine::default();
         media.register_codec(
@@ -328,6 +331,7 @@ impl Transport {
             audio,
             cursor,
             mic,
+            camera,
         })
     }
 
@@ -338,6 +342,7 @@ impl Transport {
         ice: Vec<IceServer>,
         audio_on: bool,
         separate_keys: bool,
+        camera_allowed: bool,
     ) -> Result<Peer> {
         if limits.relay_only && !ice.iter().any(|server| server.urls.has_turn()) {
             bail!("Relay-only mode requires a TURN server");
@@ -360,7 +365,7 @@ impl Transport {
             ..Default::default()
         };
         let pc = Arc::new(self.api.new_peer_connection(config).await?);
-        let setup = self.bind_peer(Arc::clone(&pc), id, limits, audio_on, separate_keys).await;
+        let setup = self.bind_peer(Arc::clone(&pc), id, limits, audio_on, separate_keys, camera_allowed).await;
         if setup.is_err() {
             let _ = pc.close().await;
         }
@@ -374,6 +379,7 @@ impl Transport {
         limits: PeerLimits,
         audio_on: bool,
         separate_keys: bool,
+        camera_allowed: bool,
     ) -> Result<Peer> {
         // (RTP written here, not as samples: a sample's timestamp only moves by the duration
         // given with the frame before it, and screen capture sends frames only when the
@@ -428,6 +434,26 @@ impl Transport {
                         }
                     });
                 })
+            }));
+        }
+        // Only the stream owner's viewer is granted a camera channel by the host.
+        if let Some(camera) = self.camera.clone().filter(|_| camera_allowed) {
+            let channel = pc.create_data_channel(
+                camera::CHANNEL,
+                Some(RTCDataChannelInit { max_retransmits: Some(0), ..Default::default() }),
+            ).await?;
+            let source = id.clone();
+            let frames = camera.clone();
+            channel.on_message(Box::new(move |message| {
+                if !message.is_string {
+                    frames.receive(&source, message.data);
+                }
+                Box::pin(async {})
+            }));
+            let source = id.clone();
+            channel.on_close(Box::new(move || {
+                camera.clear(&source);
+                Box::pin(async {})
             }));
         }
         let input = pc.create_data_channel(INPUT, None).await?;

@@ -41,6 +41,85 @@
     await Promise.all(senders.map((sender) => sender.replaceTrack(track)));
     syncButtons();
   }
+  // Send independent JPEG frames so a dropped frame never stalls the next one.
+  let cameraButton = null, camera = null;
+  const cameraFrameLimit = 48 * 1024;
+  function stopCamera() {
+    const current = camera;
+    camera = null;
+    if (!current) return;
+    clearInterval(current.timer);
+    current.track?.stop();
+    if (current.video) current.video.srcObject = null;
+    if (current.channel.readyState === "open") {
+      try { current.channel.send(new Uint8Array([0])); } catch { /* the receiver also expires old frames */ }
+    }
+  }
+
+  async function toggleCamera() {
+    if (camera) { stopCamera(); syncButtons(); return; }
+    const peer = viewing;
+    const channel = peer?.cameraChannel;
+    if (!peer?.control || channel?.readyState !== "open") return;
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error("This browser can't use the camera.");
+    const current = camera = { channel };
+    syncButtons();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 15, max: 15 } },
+      });
+      const track = stream.getVideoTracks()[0];
+      if (camera !== current || viewing !== peer || !peer.control || channel.readyState !== "open" || !track) {
+        stream.getTracks().forEach((item) => item.stop());
+        if (camera === current) stopCamera();
+        return;
+      }
+      current.track = track;
+      track.onended = () => {
+        if (camera === current) { stopCamera(); syncButtons(); }
+      };
+      const source = current.video = document.createElement("video");
+      source.muted = true;
+      source.playsInline = true;
+      source.srcObject = stream;
+      await source.play();
+      if (camera !== current) return;
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("This browser can't prepare camera frames.");
+      let sending = false;
+      current.timer = setInterval(async () => {
+        if (sending || !source.videoWidth || channel.readyState !== "open" || channel.bufferedAmount) return;
+        sending = true;
+        try {
+          const scale = Math.min(1, 640 / source.videoWidth, 480 / source.videoHeight);
+          const width = Math.round(source.videoWidth * scale);
+          const height = Math.round(source.videoHeight * scale);
+          if (canvas.width !== width) canvas.width = width;
+          if (canvas.height !== height) canvas.height = height;
+          ctx.drawImage(source, 0, 0, width, height);
+          let image = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.65));
+          if (image?.size > cameraFrameLimit) {
+            image = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.4));
+          }
+          if (!image || image.size > cameraFrameLimit) return;
+          const bytes = await image.arrayBuffer();
+          if (camera === current && channel.readyState === "open" && !channel.bufferedAmount) channel.send(bytes);
+        } catch {
+          if (camera === current) { stopCamera(); syncButtons(); note("The camera stopped sending."); }
+        } finally {
+          sending = false;
+        }
+      }, 100);
+    } catch (error) {
+      if (camera !== current) return;
+      stopCamera();
+      throw error;
+    } finally {
+      syncButtons();
+    }
+  }
+
   let audience, directory, broadcast, directoryTimer, publishing, grantCache = [];
   let requestButton, requests, connectionStats, statsTimer;
   let friendIds = new Set();
@@ -143,6 +222,13 @@
       micButton.hidden = !viewing?.control || viewing?.channel?.readyState !== "open";
       micButton.textContent = micTrack ? "Mic on" : "Mic off";
       micButton.classList.toggle("grey", !micTrack);
+    }
+    if (cameraButton) {
+      cameraButton.hidden = !viewing?.control || viewing?.channel?.readyState !== "open"
+        || viewing?.cameraChannel?.readyState !== "open";
+      cameraButton.textContent = camera?.timer ? "Camera on" : camera ? "Cancel camera" : "Camera off";
+      cameraButton.classList.toggle("grey", !camera?.timer);
+      cameraButton.setAttribute("aria-pressed", String(!!camera?.timer));
     }
     paintJackbox();
     drawCursor();
@@ -337,6 +423,7 @@
     stopInput = null;
     micTrack?.stop();
     micTrack = null;
+    stopCamera();
     clearTimeout(peer?.timer);
     peer?.pc?.close();
     if (peer?.conn && core.conn) signal("leave", { owner: peer.owner, id: peer.id, toConn: peer.conn }).catch(() => {});
@@ -402,6 +489,7 @@
           if (capture === stream) paired = true;
         } catch (e) { error(e); }
         app.live(true);
+        gpuLog("stream live");
       } else if (launchKey) {
         const secret = launchKey;
         launchKey = null;
@@ -470,6 +558,7 @@
           kbps: (isOwner ? bitrate : Math.min(6_000_000, bitrate)) / 1000, fps: isOwner ? 60 : 30,
           scaleDown: isOwner ? 1 : Math.max(1, (stream.height || 1080) / 1080),
           separateKeys: !!peer.directInput,
+          cameraAllowed: isOwner && peer.control,
         });
         return;
       }
@@ -622,6 +711,15 @@
     };
     pc.ondatachannel = ({ channel }) => {
       if (viewing !== peer) { channel.close(); return; }
+      if (channel.label === "desktop-camera" && !peer.cameraChannel) {
+        peer.cameraChannel = channel;
+        channel.onopen = syncButtons;
+        channel.onclose = () => {
+          if (viewing === peer) { stopCamera(); syncButtons(); }
+        };
+        syncButtons();
+        return;
+      }
       if (channel.label === "desktop-keys" && !peer.keyChannel) {
         peer.keyChannel = channel;
         channel.onmessage = ({ data }) => controlState(data);
@@ -644,7 +742,7 @@
         if (viewing !== peer || !["control-allowed", "control-denied", "control-revoked"].includes(data)) return;
         peer.requested = false;
         peer.control = data === "control-allowed";
-        if (!peer.control) { stopInput?.(); stopInput = null; stopMic(); }
+        if (!peer.control) { stopInput?.(); stopInput = null; stopMic(); stopCamera(); }
         note(peer.control ? "Control approved. Select Take control."
           : data === "control-denied" ? "The host declined your request." : "The host took control back.");
         syncButtons();
@@ -653,6 +751,7 @@
         if (viewing !== peer) return;
         stopInput?.();
         stopInput = null;
+        stopCamera();
         syncButtons();
       };
       syncButtons();
@@ -1013,6 +1112,8 @@
     connectionStats = h("p.ls-sub", { "aria-label": "Connection stats" });
     pointerButton = btn("ls-btn.grey", "Lock mouse (Shift + ↑)", toggleLock);
     micButton = btn("ls-btn.grey", "Mic off", () => act(toggleMic), "Send this device's microphone to the PC");
+    cameraButton = btn("ls-btn.grey", "Camera off", () => act(toggleCamera), "Send this device’s camera to the Windows virtual camera");
+    cameraButton.setAttribute("aria-pressed", "false");
     pairButton = access()?.owner && !app ? btn("ls-btn.grey", "Pair Windows helper", () => act(async () => {
       const secret = prompt("Paste the pairing key shown by the Windows helper.");
       if (secret == null || !capture) return;
@@ -1026,7 +1127,7 @@
     })) : null;
     player = h("div.lx-stream-player", { hidden: true }, surface,
       h("div.lx-stream-actions.lx-stream-player-actions", null, fullscreenButton,
-        btn("ls-btn.grey", "Social", () => globalThis.LauncherStreamSocial?.(), `Social (${S.core.keyLabel(S.core.pref("hotkey"))})`), controlButton, requestButton, pointerButton, micButton, resolution));
+        btn("ls-btn.grey", "Social", () => globalThis.LauncherStreamSocial?.(), `Social (${S.core.keyLabel(S.core.pref("hotkey"))})`), controlButton, requestButton, pointerButton, micButton, cameraButton, resolution));
     const children = [
       h("h2", { text: "Streaming" }),
       h("section.lx-group.lx-stream-card", null, h("h3", { text: "Share your desktop" }),
@@ -1110,7 +1211,7 @@
     stopWatching("left the streaming page, signed out or the page closed");
     panel = video = status = message = startButton = watchButton = pairButton = controlButton = pointerButton = grants = grantInput = null;
     player = fullscreenButton = resolution = quality = audience = directory = null;
-    requestButton = requests = connectionStats = micButton = null;
+    requestButton = requests = connectionStats = micButton = cameraButton = null;
     jbHost = jbPane = jbFrame = null;
     friendIds = new Set();
     grantCache = [];

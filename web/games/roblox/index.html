@@ -2,57 +2,41 @@
 <html lang="en" data-game="roblox">
 <head>
   <meta charset="utf-8">
-  <!-- The Launcher loading screen (covers the page until it is really showing): launcher/loading.js -->
-  <script src="/launcher/loading.js"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex, nofollow, noarchive">
-  <link rel="stylesheet" href="/site.css">
-  <link rel="icon" href="/mcweb-icon.svg" type="image/svg+xml">
+  <meta name="description" content="Roblox's own web player, on the Launcher.">
   <title>Roblox · Launcher</title>
-  <style>
-    html, body { height: 100%; margin: 0; }
-    body { display: flex; flex-direction: column; background: #111216; color: #e8e8ec; }
-    .rb-bar { display: flex; align-items: center; gap: 14px; padding: 8px 14px; font-size: 14px; }
-    .rb-bar a { color: inherit; text-decoration: none; opacity: .8; }
-    .rb-bar a:hover { opacity: 1; }
-    #runtime-status { opacity: .75; }
-    #roblox-link { flex: 1; display: flex; max-width: 640px; }
-    #roblox-link[hidden] { display: none; }
-    #roblox-link input { flex: 1; min-width: 0; padding: 6px 10px; border-radius: 6px; border: 1px solid #34363e; background: #1b1c22; color: inherit; font: inherit; }
-    #roblox-link input:focus { outline: 2px solid #5b8cff; outline-offset: -1px; }
-    #roblox-here { margin-left: auto; }
-    #runtime-status[data-state="locked"] { color: #ff8a8a; opacity: 1; }
-    .rb-start { flex: 1; display: grid; place-items: center; text-align: center; padding: 24px; }
-    .rb-start p { max-width: 520px; opacity: .8; line-height: 1.5; }
-    #roblox-frame { flex: 1; width: 100%; border: 0; display: none; background: #000; }
-    body[data-game-active="true"] .rb-start { display: none; }
-    body[data-game-active="true"] #roblox-frame { display: block; }
-  </style>
+  <link rel="stylesheet" href="/site.css">
+  <link rel="preload" href="/fonts/launcher-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/games/roblox/roblox.css">
+  <link rel="icon" href="/mcweb-icon.svg" type="image/svg+xml">
 </head>
 <body>
-  <div class="rb-bar">
-    <a href="/#/library/roblox">← Library</a>
-    <form id="roblox-link" hidden>
-      <input name="link" type="text" inputmode="url" autocomplete="off" spellcheck="false"
-        placeholder="Paste a Roblox link: a private server, an experience…" aria-label="Roblox link to join">
-    </form>
-    <span id="runtime-status"></span>
-    <button type="button" id="roblox-here" class="ls-btn small" hidden>Play here</button>
-  </div>
-  <div class="rb-start">
-    <div>
-      <h1>Roblox</h1>
-      <p>Roblox's own web player, in beta. Sign in with your Roblox account inside it: your sign-in is
-        encrypted in this browser, and this site can't see it. Needs a browser with WebGPU or WebGL 2 (Chromebooks work).</p>
-      <button type="button" id="roblox-play" class="ls-btn gp-play">PLAY</button>
-      <p><small>Not made by or connected with Roblox. Runs through
-        <a href="https://github.com/MercuryWorkshop/scramjet">Scramjet</a> and
-        <a href="https://github.com/MercuryWorkshop/epoxy-tls">epoxy</a> (AGPL-3.0).</small></p>
+  <!-- The game: a full-window stage above the page, with a slim bar to paste Roblox links. -->
+  <div id="roblox-stage" class="roblox-stage">
+    <div class="rb-bar">
+      <button id="roblox-quit" class="rb-quit" type="button" title="Back to the Roblox page">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>Quit
+      </button>
+      <form id="roblox-link" hidden>
+        <input name="link" type="text" inputmode="url" autocomplete="off" spellcheck="false"
+          placeholder="Paste a Roblox link: a private server, an experience…" aria-label="Roblox link to join">
+      </form>
+      <span id="roblox-bar-status" class="rb-status"></span>
+      <button type="button" id="roblox-here" class="mc-button mc-button-green mc-button-small" hidden>PLAY HERE</button>
     </div>
+    <iframe id="roblox-frame" title="Roblox" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads allow-pointer-lock allow-presentation" allow="fullscreen; gamepad; autoplay; clipboard-read; clipboard-write; cross-origin-isolated"></iframe>
   </div>
-  <!-- sandbox: no allow-top-navigation*, so Roblox can't hand off to its app (roblox-player:) or leave this page -->
-  <iframe id="roblox-frame" title="Roblox" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads allow-pointer-lock allow-presentation" allow="fullscreen; gamepad; autoplay; clipboard-read; clipboard-write; cross-origin-isolated"></iframe>
+
+  <!-- No loading screen: game.js starts by itself (on the site it goes straight to the lobby), and this only
+       shows a status line, or PLAY again if something failed. Quitting goes back to the launcher. -->
+  <main class="site">
+    <div class="rb-start">
+      <p id="runtime-status" class="dev-status" role="status" aria-live="polite"></p>
+      <button id="roblox-play" class="mc-button mc-button-green mc-button-big gp-play" type="button">PLAY ROBLOX</button>
+    </div>
+  </main>
   <script src="/games/roblox/vendor/core.js"></script>
   <script src="/games/roblox/vendor/frames.js"></script>
   <script src="/games/roblox/vendor/net.js"></script>

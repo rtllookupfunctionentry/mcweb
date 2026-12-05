@@ -10,8 +10,8 @@
     game: "blackjack",
     title: "Blackjack",
     joinText: "Sit down",
-    subtitle: (t) => `${t.name} · bets ${fmt(t.min)} to ${fmt(t.max)}`,
-    describe: (t) => `Bets ${fmt(t.min)} to ${fmt(t.max)}`,
+    subtitle: (t) => `${t.name} · bets ${fmt(t.min)}${t.max == null ? " minimum" : ` to ${fmt(t.max)}`}`,
+    describe: (t) => `Bets ${fmt(t.min)}${t.max == null ? " minimum" : ` to ${fmt(t.max)}`}`,
     rules: "Six decks. Blackjack pays 3 to 2. The dealer stands on every 17. Double on any two cards, split pairs up to four hands, insurance pays 2 to 1. Leave mid-round and your hand is played out for you.",
     mount(main, api) {
       const t = api.table;
@@ -27,7 +27,8 @@
       const box = (k) => { let b = boxes.get(k); if (!b) { b = h("div.cs-hand"); boxes.set(k, b); } return b; };
       const countdown = Casino.countdown(bar);
       let curBet = 0;
-      const rack = Casino.rack(Casino.denoms.filter((v) => v >= t.min && v <= t.max && v % t.step === 0).reverse().slice(-5), (v) => api.send({ t: "bet", amount: curBet + v }));
+      const rack = Casino.rack(Casino.denoms.filter((v) => v >= t.min && (t.max == null || v <= t.max) && v % t.step === 0).reverse().slice(-5), (v) => api.send({ t: "bet", amount: curBet + v }));
+      const custom = t.max == null ? h("input.cs-btn", { type: "number", min: t.min, step: t.step, placeholder: "Custom bet", "aria-label": "Custom total bet" }) : null;
       let lastRound = -1, lastPhase = "", msgTimer = null;
 
       const say = (text, ms = 0) => { msg.hidden = !text; msg.textContent = text || ""; clearTimeout(msgTimer); if (ms) msgTimer = setTimeout(() => { msg.hidden = true; }, ms); };
@@ -89,7 +90,7 @@
 
         // actions
         actions.replaceChildren();
-        const wallet = Casino.wallet()?.chips ?? 0;
+        const wallet = t.unlimited ? Infinity : Casino.wallet()?.chips ?? 0;
         if (me < 0) {
           const free = v.seats.some((s) => !s);
           actions.append(free ? h("button.cs-btn.pri", { type: "button", text: "Sit down", onclick: () => api.send({ t: "sit" }) }) : h("span.cs-sub", { text: "The table is full. You can watch." }));
@@ -98,12 +99,21 @@
         }
         if (v.phase === "betting") {
           const bet = curBet = mine.bet;
-          rack.disable((val) => bet + val > t.max || val > wallet);
+          rack.disable((val) => (t.max != null && bet + val > t.max) || val > wallet);
+          if (custom) {
+            actions.append(custom, h("button.cs-btn", { type: "button", text: "Set bet", onclick: () => {
+              if (custom.value && custom.reportValidity()) api.send({ t: "bet", amount: custom.valueAsNumber });
+            } }));
+            if (!t.unlimited) {
+              const allIn = Math.floor((wallet + bet) / t.step) * t.step;
+              actions.append(h("button.cs-btn", { type: "button", text: "All in", disabled: allIn < t.min || allIn === bet, onclick: () => api.send({ t: "bet", amount: allIn }) }));
+            }
+          }
           actions.append(rack.el, h("span.cs-pill", null, "Bet ", h("b", { text: fmt(bet) })),
             h("button.cs-btn", { type: "button", text: "Clear", disabled: !bet, onclick: () => api.send({ t: "clear" }) }),
             h("button.cs-btn", { type: "button", text: `Rebet ${v.me.lastBet ? fmt(v.me.lastBet) : ""}`, disabled: !v.me.lastBet || bet === v.me.lastBet || v.me.lastBet > wallet + bet, onclick: () => api.send({ t: "rebet" }) }),
             h("button.cs-btn", { type: "button", text: "Stand up", onclick: () => api.send({ t: "stand-up" }) }));
-          say(bet ? "Waiting for the other players to bet. Dealing soon." : `Place your bet: ${fmt(t.min)} to ${fmt(t.max)}`);
+          say(bet ? "Waiting for the other players to bet. Dealing soon." : `Place your bet: ${fmt(t.min)}${t.max == null ? " minimum" : ` to ${fmt(t.max)}`}`);
         } else if (v.phase === "insurance") {
           if (mine.hands.length && mine.insured === null) {
             actions.append(h("span", { text: `The dealer shows an ace. Insurance costs ${fmt(mine.bet / 2)} and pays 2 to 1.` }),

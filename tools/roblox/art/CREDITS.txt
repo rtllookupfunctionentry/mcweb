@@ -1,4 +1,4 @@
 roblox-grid: steamgriddb asset 372014 by HumanDog (raw)
 roblox-hero: steamgriddb asset 86109 by Moonshake64
-roblox-icon: steamgriddb asset 20763 by Mr. Vita
 roblox-logo: steamgriddb asset 63427 by Mr. Vita
+roblox-icon: the Roblox app icon from the Apple App Store listing (the game's own icon, used to identify it)

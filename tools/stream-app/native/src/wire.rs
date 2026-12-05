@@ -29,6 +29,8 @@ pub enum Command {
         scale_down: f64,
         #[serde(default)]
         separate_keys: bool,
+        #[serde(default)]
+        camera_allowed: bool,
     },
     Answer {
         peer: String,

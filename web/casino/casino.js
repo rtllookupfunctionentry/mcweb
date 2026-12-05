@@ -122,21 +122,49 @@
 
   // ---- leaderboards ----
   const BOARD_TABS = [["net", "Total winnings"], ["best", "Biggest win"], ["wins", "Rounds won"], ["chips", "Chips"]];
-  C.leaderboard = (game) => {
+  C.leaderboard = (game, unlimited = false) => {
     const body = h("div.cs-lb"), tabs = h("div.cs-tabs");
     let by = "net";
+    let generation = 0;
     const box = h("div", null, tabs, body);
     const load = async () => {
+      const request = ++generation;
+      const metric = by;
       body.replaceChildren(h("div.none", { text: "Loading…" }));
-      try {
-        const d = await core.api("casino_board", { game, by });
-        const mine = core.boot?.me?.name;
-        const rows = d.top.slice(0, 12).map((r) => h("div.row" + (r.name === mine ? ".me" : ""), null, h("span.rk", { text: r.rank }), h("b", { text: (S.shownEl ? S.shownEl(r.name) : r.name) }), h("span", { text: C.fmt(r.score) })));
-        if (d.me && d.me.rank > 12) rows.push(h("div.row.me", null, h("span.rk", { text: d.me.rank }), h("b", { text: "You" }), h("span", { text: C.fmt(d.me.score) })));
-        body.replaceChildren(...(rows.length ? rows : [h("div.none", { text: by === "chips" ? "No one has played yet." : "No results yet. Play a round to get on the board." })]));
-      } catch (e) { body.replaceChildren(h("div.none", { text: e.message })); }
+      const entries = [];
+      const page = async (button) => {
+        if (button) button.disabled = true;
+        try {
+          const d = await core.api("casino_board", { game, by: metric, offset: entries.length, unlimited });
+          if (request !== generation) return;
+          entries.push(...d.top);
+          const mine = core.boot?.me?.name;
+          const rows = entries.map((r) => h("div.row" + (r.name === mine ? ".me" : ""), null,
+            h("span.rk", { text: r.rank }), h("b", { text: S.shownEl ? S.shownEl(r.name) : r.name }),
+            h("span", null, C.fmt(r.score), core.boot?.me?.id === 1 && metric !== "chips" ? h("button.cs-btn", {
+              type: "button", text: "Remove", "aria-label": `Remove ${r.name}'s ${game} results`, onclick: async (event) => {
+                if (!confirm(`Remove ${r.name}'s results from all ${unlimited ? "Unlimited " : ""}${game} score boards?`)) return;
+                const button = event.currentTarget;
+                button.disabled = true;
+                try { await core.api("casino_remove_score", { game, name: r.name, unlimited }); await load(); }
+                catch (e) { C.toast(e.message, "bad"); button.disabled = false; }
+              },
+            }) : null)));
+          if (d.more) {
+            const more = h("button.cs-btn", { type: "button", text: "Show more", onclick: () => page(more) });
+            rows.push(more);
+          }
+          if (d.me && d.me.rank > entries.length) rows.push(h("div.row.me", null, h("span.rk", { text: d.me.rank }), h("b", { text: "You" }), h("span", { text: C.fmt(d.me.score) })));
+          body.replaceChildren(...(rows.length ? rows : [h("div.none", { text: metric === "chips" ? "No one has played yet." : "No results yet. Play a round to get on the board." })]));
+        } catch (e) {
+          if (request !== generation) return;
+          if (button) { button.disabled = false; C.toast(e.message, "bad"); }
+          else body.replaceChildren(h("div.none", { text: e.message }));
+        }
+      };
+      await page();
     };
-    const draw = () => tabs.replaceChildren(...BOARD_TABS.map(([k, l]) => h("button" + (k === by ? ".on" : ""), { type: "button", text: l, onclick: () => { by = k; draw(); load(); } })));
+    const draw = () => tabs.replaceChildren(...BOARD_TABS.filter(([key]) => !unlimited || key !== "chips").map(([k, l]) => h("button" + (k === by ? ".on" : ""), { type: "button", text: l, onclick: () => { by = k; draw(); load(); } })));
     draw(); load();
     box.refresh = load;
     return box;
@@ -145,15 +173,36 @@
   // ---- the page ----
   C.boot = async (cfg) => {
     const { game } = cfg;
+    const modeKey = "casino-unlimited";
+    let unlimited = false;
+    try { unlimited = sessionStorage.getItem(modeKey) === "1"; } catch {}
+    const switchMode = (enabled) => {
+      try { sessionStorage.setItem(modeKey, enabled ? "1" : "0"); }
+      catch { C.toast("This browser could not save the casino mode.", "bad"); return; }
+      location.reload();
+    };
     document.documentElement.classList.add("cs");
     document.body.classList.add("cs-body");
     const walletNum = h("span", { text: "…" }), walletSub = h("small");
     const wallet = h("div.cs-wallet", { title: "Free chips. They can't be bought, cashed out or sent to anyone." }, C.chip(100, { sm: true }), walletNum, walletSub);
     const backBtn = h("a.cs-back", { href: "/", title: "Back to the launcher", text: "‹" });
-    const title = h("span.cs-title", { text: cfg.title }), sub = h("span.cs-sub");
+    const title = h("span.cs-title", { text: unlimited ? `${cfg.title} · Unlimited` : cfg.title }), sub = h("span.cs-sub");
     const tablesBtn = h("button.cs-btn", { type: "button", text: "Tables", hidden: true });
     const boardBtn = h("button.cs-btn", { type: "button", text: "Leaderboards" });
     const bar = h("div.cs-bar", null, backBtn, h("div", null, title, h("br"), sub), h("span.cs-grow"), tablesBtn, boardBtn, wallet);
+    if (unlimited) bar.append(h("button.cs-btn", { type: "button", text: "Regular casino", onclick: () => switchMode(false) }));
+    else {
+      let typed = "", lastKey = 0;
+      addEventListener("keydown", (event) => {
+        if (event.repeat || event.ctrlKey || event.altKey || event.metaKey ||
+            event.target.closest?.("input, textarea, select, [contenteditable]")) return;
+        if (event.key.length !== 1) return;
+        const now = Date.now();
+        typed = ((now - lastKey > 2000 ? "" : typed) + event.key.toLowerCase()).slice(-9);
+        lastKey = now;
+        if (typed === "freechips") switchMode(true);
+      });
+    }
     const lobby = h("div.cs-lobby");
     const main = h("div.cs-main", { hidden: true });
     const drawer = h("div.cs-drawer");
@@ -163,7 +212,7 @@
     // wallet
     let w = null, tick = null;
     const paintWallet = () => {
-      walletNum.textContent = C.fmt(w.chips);
+      walletNum.textContent = w.unlimited ? "Unlimited" : C.fmt(w.chips);
       if (w.next) {
         const s = Math.max(0, Math.ceil((w.next - Date.now() - C.skew) / 1000));
         walletSub.textContent = s > 0 ? `+${w.refillChips} in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "refilling…";
@@ -171,14 +220,14 @@
       } else walletSub.textContent = "";
     };
     const setChips = (chips) => {
-      if (!w) return;
+      if (!w || unlimited) return;
       const before = w.chips; w.chips = chips;
       if (chips >= w.floor) w.next = null;
       paintWallet();
       if (chips !== before) { wallet.classList.remove("bump"); void wallet.offsetWidth; if (chips > before) wallet.classList.add("bump"); }
       if (chips < w.floor && !w.next) loadWallet();
     };
-    const loadWallet = async () => { try { w = (await core.api("casino_wallet", { game })).wallet; paintWallet(); } catch (e) { C.toast(e.message, "bad"); } };
+    const loadWallet = async () => { try { w = (await core.api("casino_wallet", { game, unlimited })).wallet; paintWallet(); } catch (e) { C.toast(e.message, "bad"); } };
     clearInterval(tick); tick = setInterval(() => { if (w?.next) paintWallet(); }, 1000);
 
     // leaderboards drawer
@@ -186,7 +235,7 @@
     const closeDrawer = () => drawer.classList.remove("open");
     boardBtn.onclick = () => {
       if (drawer.classList.toggle("open")) {
-        board = C.leaderboard(game);
+        board = C.leaderboard(game, unlimited);
         drawer.replaceChildren(h("h3", null, "Leaderboards", h("button.cs-btn", { type: "button", text: "Close", onclick: closeDrawer })), board,
           h("p.cs-note", { text: "Chips are free and can't be bought, sold or sent to anyone." }));
       }
@@ -194,7 +243,7 @@
 
     // the socket to a table
     let ws = null, want = null, tries = 0, beat = null, gameUi = null, current = null;
-    const KEEP = "casino-table:" + game;
+    const KEEP = "casino-table:" + (unlimited ? "unlimited:" : "") + game;
     const showLobby = () => {
       want = null; current = null;
       try { sessionStorage.removeItem(KEEP); } catch { /* private mode */ }
@@ -237,18 +286,19 @@
 
     // the lobby
     let lobbyTimer = null;
+    let lobbyBoard = null;
     async function refreshLobby() {
       clearTimeout(lobbyTimer);
       if (lobby.hidden) return;
       let data;
-      try { data = await core.api("casino_tables", { game }); } catch (e) { C.toast(e.message, "bad"); lobbyTimer = setTimeout(refreshLobby, 8000); return; }
+      try { data = await core.api("casino_tables", { game, unlimited }); } catch (e) { C.toast(e.message, "bad"); lobbyTimer = setTimeout(refreshLobby, 8000); return; }
       w = data.wallet; paintWallet();
       const cards = data.tables.map((t) => h("div.cs-tcard", null, h("div.felt"), h("div.cs-grow", null, h("b", { text: t.name }), h("div.cs-sub", { text: cfg.describe(t) }),
         h("div.cs-sub", { text: t.seated == null ? "" : t.seated ? `${t.seated} seated` : "Empty" })),
         h("button.cs-btn.pri", { type: "button", text: cfg.joinText || "Play", onclick: () => open(t) })));
-      const lb = C.leaderboard(game);
+      lobbyBoard ||= C.leaderboard(game, unlimited);
       lobby.replaceChildren(h("div", null, h("h2", { text: "Pick a table" }), h("div.cs-tables", null, cards), h("p.cs-note", { text: cfg.rules })),
-        h("div", null, h("div.cs-panel", null, h("h2", { text: "Leaderboards" }), lb)));
+        h("div", null, h("div.cs-panel", null, h("h2", { text: "Leaderboards" }), lobbyBoard)));
       lobbyTimer = setTimeout(refreshLobby, 15000);
       // A reload while at a table goes straight back to it (the seat and the hand are kept by the table).
       if (!refreshLobby.resumed) { refreshLobby.resumed = true; let kept = null; try { kept = Number(sessionStorage.getItem(KEEP)); } catch { /* private mode */ } const t = data.tables.find((x) => x.n === kept); if (t) open(t); }

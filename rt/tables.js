@@ -29,12 +29,12 @@ export class Table extends DurableObject {
     const cfg = tableOf(game, Number(n));
     if (!cfg || !ROOMS[game]) throw new Error("no such table");
     this.name = name;
-    this.room = new ROOMS[game](this.host(game), cfg);
+    this.room = new ROOMS[game](this.host(game, cfg.unlimited), cfg);
     await this.room.load(await this.ctx.storage.get("state"));
   }
 
   /** What a room needs from its table: sockets, chips, results, timers. */
-  host(game) {
+  host(game, unlimited) {
     const self = this;
     return {
       game,
@@ -45,28 +45,32 @@ export class Table extends DurableObject {
       sendViews(view) { for (const uid of this.users()) this.send(uid, { t: "state", ...view(uid) }); },
       async save(state) { await self.ctx.storage.put("state", state); },
       async debit(uid, amount, reason) {
+        if (unlimited) return Number.isSafeInteger(amount) && amount > 0;
         const r = await debit(self.env.DB, uid, amount, game, reason, Date.now());
         if (r.ok) this.send(uid, { t: "wallet", chips: r.chips });
         return r.ok;
       },
       async credit(uid, amount, reason) {
+        if (unlimited) return;
         if (!(amount > 0)) return;
         const r = await credit(self.env.DB, uid, amount, game, reason, Date.now());
         if (r.ok) this.send(uid, { t: "wallet", chips: r.chips });
       },
       async creditMany(list) {
+        if (unlimited) return;
         await creditMany(self.env.DB, list.map((e) => ({ ...e, game })), Date.now());
         for (const uid of new Set(list.filter((e) => e.amount > 0).map((e) => e.uid))) {
           const w = await wallet(self.env.DB, uid, Date.now());
           this.send(uid, { t: "wallet", chips: w.chips });
         }
       },
-      async balance(uid) { return (await wallet(self.env.DB, uid, Date.now())).chips; },
+      async balance(uid) { return unlimited ? null : (await wallet(self.env.DB, uid, Date.now())).chips; },
       /** One finished round for a player: leaderboard numbers and achievements. */
       async result(uid, { net, streak }, earned) {
         try {
           const now = Date.now();
-          const s = await recordResult(self.env.DB, uid, game, { net, streak }, now);
+          const s = await recordResult(self.env.DB, uid, unlimited ? `unlimited:${game}` : game, { net, streak }, now);
+          if (unlimited) return;
           const ids = earned(s);
           const fresh = await unlockAch(self.env.DB, uid, game, ids, now);
           if (fresh.length) this.send(uid, { t: "ach", list: fresh.map((a) => ({ id: a.id, name: a.name, descr: a.descr })) });

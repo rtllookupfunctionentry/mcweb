@@ -74,10 +74,10 @@ export async function debit(db, uid, amount, game, reason, now) {
 }
 
 /** Gives chips back (winnings, a refunded bet, a cash-out). */
-export async function credit(db, uid, amount, game, reason, now) {
+export async function credit(db, uid, amount, game, reason, now, maxBalance = null) {
   if (!Number.isSafeInteger(amount) || amount <= 0) return { ok: amount === 0 };
   const res = await db.batch([
-    db.prepare("UPDATE chip_balances SET chips = chips + ? WHERE user_id = ?").bind(amount, uid),
+    db.prepare("UPDATE chip_balances SET chips = chips + ? WHERE user_id = ? AND (? IS NULL OR chips <= ? - ?)").bind(amount, uid, maxBalance, maxBalance, amount),
     ledgerFor(db, uid, game, amount, reason, now),
     db.prepare("SELECT chips FROM chip_balances WHERE user_id = ?").bind(uid),
   ]);

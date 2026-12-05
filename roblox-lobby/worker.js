@@ -69,6 +69,12 @@ export default {
     // The page's old address (a site not yet redeployed, an old tab or bookmark): to /play/.
     // (browsers keep the #fragment, and the pass in it, through the redirect)
     if (url.pathname === "/games/roblox" || url.pathname.startsWith("/games/roblox/")) return Response.redirect(`${url.origin}/play/${url.search}`, 302);
+    // The page's presence beat ("Playing Roblox", Recently played): on to the site, which knows the pass.
+    if (url.pathname === "/api/beat" && request.method === "POST" && env.SITE) {
+      const sent = (await request.text()).slice(0, 2000);
+      return fetch(`${env.SITE.replace(/\/$/, "")}/api/roblox_beat`, { method: "POST", headers: { "content-type": "application/json" }, body: sent })
+        .then((r) => new Response(null, { status: r.status }), () => new Response(null, { status: 502 }));
+    }
     // Frame addresses the page's service worker couldn't answer (server/roblox-fallback.js).
     const fallback = await frameFallback(request, url);
     if (fallback) return fallback;

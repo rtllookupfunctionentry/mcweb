@@ -79,11 +79,22 @@
   }
 
   function status(text, state = "") {
-    const el = $("runtime-status");
-    el.textContent = text;
-    if (state) el.dataset.state = state; else delete el.dataset.state;
+    // (the page's own line, and the one in the game stage's top bar)
+    for (const id of ["runtime-status", "roblox-bar-status"]) {
+      const el = $(id);
+      if (!el) continue;
+      el.textContent = text;
+      if (state) el.dataset.state = state; else delete el.dataset.state;
+    }
   }
-  const fail = (text) => { status(text, "locked"); play.disabled = false; };
+  // (a failure on a normal visit: the game "starts and stops", so the launcher shows why and brings the player back)
+  const fail = (text) => {
+    status(text, "locked");
+    play.disabled = false;
+    if (!document.documentElement.classList.contains("gp-direct")) return;
+    document.body.dataset.gameActive = "true";
+    setTimeout(() => delete document.body.dataset.gameActive, 80);
+  };
 
   async function worker() {
     const reg = await navigator.serviceWorker.register(OWN + "sw.js", { scope: OWN, updateViaCache: "none" });
@@ -97,6 +108,16 @@
       });
     }
     return reg;
+  }
+
+  // On the lobby: tell the site the player is in Roblox (its worker forwards it), so friends see "Playing Roblox"
+  // and it counts as played. The site's own heartbeat can't run here: nobody is signed in on this address.
+  function startBeats(pass) {
+    if (!pass) return;
+    const send = (stop) => fetch("/api/beat", { method: "POST", headers: { "content-type": "text/plain" }, body: JSON.stringify({ pass, stop }), keepalive: true }).catch(() => {});
+    send(false);
+    setInterval(() => { if (document.body.dataset.gameActive === "true") send(false); }, 30_000);
+    addEventListener("pagehide", () => send(true));
   }
 
   async function start() {
@@ -158,6 +179,7 @@
       status("");
       watchGamePages(el, frame);
       if (window.robloxLobby) watchSignIn(el, !!home);
+      startBeats(pass);
     } catch (e) {
       console.error("[roblox]", e);
       fail("Roblox didn't start. Reload and try again.");
@@ -392,6 +414,11 @@
     }, 500);
   }
 
+  // Quit: leave the game; the game stopping is what sends the player back to the launcher (launcher/loading.js).
+  $("roblox-quit")?.addEventListener("click", () => {
+    delete document.body.dataset.gameActive;
+    setTimeout(() => location.replace("/#/library/roblox"), 600);
+  });
   play.addEventListener("click", start);
   // A new sw.js takes over open pages (skipWaiting, clients.claim) without knowing this one's
   // frames, so their requests would miss it: reload, and carry on by itself if Roblox was running.
@@ -401,7 +428,8 @@
   }, { once: true });
   // Back from the first-visit reload: carry on by itself. On the lobby, arriving from the
   // site's PLAY (#play) too: its loading screen only starts pages under /games/.
+  // (with no loading screen on the page, it always starts by itself: on the site that's the trip to the lobby)
   const sent = window.robloxLobby && location.hash === "#play";
   if (sent) history.replaceState(null, "", location.pathname + location.search);
-  if (sessionStorage.getItem(RELOADED) || sent) start();
+  start();
 })();

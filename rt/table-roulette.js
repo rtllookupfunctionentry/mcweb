@@ -79,10 +79,11 @@ export class RouletteRoom {
     if (m.t === "bet") {
       const stake = Math.floor(Number(m.stake));
       if (!BETS.has(m.key)) return err("That isn't a bet on this table.");
-      if (!Number.isFinite(stake) || stake < min || stake % step !== 0) return err(`The smallest chip here is ${min.toLocaleString()}.`);
+      if (!Number.isSafeInteger(stake) || stake < min || stake % step !== 0) return err(`The smallest chip here is ${min.toLocaleString()}.`);
       const now = (p.bets[m.key] || 0) + stake;
-      if (now > max) return err(`The most on one spot is ${max.toLocaleString()}.`);
-      if (this.total(p) + stake > totalMax) return err(`The most you can bet in one round is ${totalMax.toLocaleString()}.`);
+      if (!Number.isSafeInteger(this.total(p) + stake)) return err("That amount exceeds the supported chip range.");
+      if (max != null && now > max) return err(`The most on one spot is ${max.toLocaleString()}.`);
+      if (totalMax != null && this.total(p) + stake > totalMax) return err(`The most you can bet in one round is ${totalMax.toLocaleString()}.`);
       if (!(await this.host.debit(uid, stake, "bet"))) return err("You don't have enough chips.");
       p.bets[m.key] = now; p.order.push([m.key, stake]);
     } else if (m.t === "undo") {
@@ -102,8 +103,9 @@ export class RouletteRoom {
       if (!Object.keys(source).length) return err(m.t === "rebet" ? "You have no earlier bets to repeat." : "Place a bet first.");
       const add = m.t === "rebet" ? source : source;
       const cost = Object.values(add).reduce((n, x) => n + x, 0);
-      if (this.total(p) + cost > totalMax) return err(`The most you can bet in one round is ${totalMax.toLocaleString()}.`);
-      for (const [k, s] of Object.entries(add)) if ((p.bets[k] || 0) + s > max) return err(`The most on one spot is ${max.toLocaleString()}.`);
+      if (!Number.isSafeInteger(this.total(p) + cost)) return err("That amount exceeds the supported chip range.");
+      if (totalMax != null && this.total(p) + cost > totalMax) return err(`The most you can bet in one round is ${totalMax.toLocaleString()}.`);
+      for (const [k, s] of Object.entries(add)) if (max != null && (p.bets[k] || 0) + s > max) return err(`The most on one spot is ${max.toLocaleString()}.`);
       if (!(await this.host.debit(uid, cost, "bet"))) return err("You don't have enough chips.");
       for (const [k, s] of Object.entries(add)) { p.bets[k] = (p.bets[k] || 0) + s; p.order.push([k, s]); }
     }

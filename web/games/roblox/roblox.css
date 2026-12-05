@@ -1,0 +1,27 @@
+/* The Roblox page: /site.css plus its header colour and the game stage. */
+/* (no loading screen: game.js starts by itself; the page only shows a status line, and PLAY again if it failed) */
+#roblox-play:disabled { visibility: hidden; }
+.rb-start { display: grid; place-items: center; gap: 14px; min-height: 100vh; text-align: center; }
+
+/* The game: a full-window stage above the page, with a slim bar on top. */
+.roblox-stage { position: fixed; inset: 0; z-index: 10; background: #000; display: none; flex-direction: column; }
+body[data-game-active="true"] .roblox-stage { display: flex; }
+.roblox-stage iframe { display: block; flex: 1; width: 100%; min-height: 0; border: 0; background: #000; }
+body[data-game-active="true"] .site { visibility: hidden; }
+/* The Social button steps aside while the game runs. */
+body[data-game-active="true"] .ls-fab { display: none; }
+
+.rb-bar { display: flex; align-items: center; gap: 12px; padding: 7px 12px; background: rgba(12, 14, 20, 0.96); border-bottom: 1px solid rgba(255, 255, 255, 0.08); color: #f4f7fa; font-size: 13px; }
+.rb-quit { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px 6px 8px; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: calc(10px * var(--sq, 1));
+  background: rgba(255, 255, 255, 0.06); color: inherit; font: inherit; font-weight: 650; cursor: pointer; }
+.rb-quit:hover, .rb-quit:focus-visible { background: rgba(255, 255, 255, 0.14); }
+#roblox-link { flex: 1; display: flex; max-width: 680px; }
+#roblox-link[hidden] { display: none; }
+#roblox-link input { flex: 1; min-width: 0; padding: 7px 12px; border-radius: calc(10px * var(--sq, 1)); border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06); color: inherit; font: inherit; }
+#roblox-link input:focus { outline: 2px solid var(--accent, #5b8cff); outline-offset: -1px; }
+.rb-status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.8; }
+.rb-status[data-state="locked"] { color: #ff9a9a; opacity: 1; }
+#roblox-here { margin-left: auto; }
+#roblox-here[hidden] { display: none; }
+#runtime-status[data-state="locked"] { color: var(--bad, #ff8a8a); }

@@ -2,9 +2,10 @@
 // A launch path is always a same-origin "/games/<slug>/" path set by an admin;
 // nothing from a request is ever used as a redirect target.
 import { adminPerms, prefsOf } from "./auth.js";
+import { DONATIONS_VENMO_KEY } from "./donations.js";
 import { END_KEY, endFrom } from "./mcserver.js";
 import { HZ_END_KEY } from "./hzserver.js";
-import { nametagWhoStep, nametagsFrom } from "./nametags.js";
+import { hasDonorTag, nametagWhoStep, nametagsFrom } from "./nametags.js";
 import { streamingAccess } from "./streaming.js";
 import { SECRET_GAMES, huntBoot, huntFinishers } from "./hunt.js";
 import { HEAD_ADMIN_ID, avatarUrl, displayNamesFrom, displayNamesStep, gameName, json } from "./util.js";
@@ -79,7 +80,7 @@ export const gameRoutes = {
     const head = user.id === HEAD_ADMIN_ID;
     const out = await db.batch([
       ...gameSteps(db, user.id),
-      db.prepare("SELECT k, v FROM settings WHERE k IN ('banner', 'downloads_url', 'backups_url', 'update_url', 'gif_klipy', 'gif_giphy', 'nametags', 'mcserver.url', 'mcserver.seen', 'hzserver.url', 'hzserver.seen', ?, ?) OR k LIKE 'banner:%'").bind(END_KEY, HZ_END_KEY),
+      db.prepare("SELECT k, v FROM settings WHERE k IN ('banner', 'downloads_url', 'backups_url', 'update_url', 'gif_klipy', 'gif_giphy', 'nametags', 'mcserver.url', 'mcserver.seen', 'hzserver.url', 'hzserver.seen', ?, ?, ?) OR k LIKE 'banner:%'").bind(END_KEY, HZ_END_KEY, DONATIONS_VENMO_KEY),
       // (Feedback: how many of your submissions an admin has answered since you last looked)
       db.prepare("SELECT COUNT(*) AS n FROM feedback WHERE user_id = ? AND player_unread = 1").bind(user.id),
       ...(head ? [] : [db.prepare("SELECT perm FROM admin_grants WHERE user_id = ?").bind(user.id)]),
@@ -90,6 +91,7 @@ export const gameRoutes = {
     const feedbackUnread = out[4].results[0]?.n || 0;
     const set = Object.fromEntries(out[3].results.map((r) => [r.k, r.v]));
     const games = gamesFrom(out, isAdmin(perms));
+    const nametags = nametagsFrom(set.nametags, out[out.length - 1].results);
     const serverUp = (s, key) => !!s[`${key}.url`] && Date.now() - Number(s[`${key}.seen`] || 0) < 3 * 60_000;
     const [banner, downloads, backups, update] = [set.banner, set.downloads_url, set.backups_url, set.update_url];
     const hzEnd = endFrom(set[HZ_END_KEY] ?? null); // (the Horizon Server's End, server/hzserver.js)
@@ -100,6 +102,7 @@ export const gameRoutes = {
       head: user.id === HEAD_ADMIN_ID,
       admin: perms === null ? "all" : perms,
       streaming: await streamingAccess(c),
+      intelligence: hasDonorTag(nametags?.tags, nametags?.who[user.name.toLowerCase()]),
       prefs: prefsOf(user),
       feedbackUnread,
       // The secret hunt (server/hunt.js): null for anyone who hasn't entered the code.
@@ -110,10 +113,10 @@ export const gameRoutes = {
       // mcEnd: always null now (the MC-Web Server's End banner was removed 2026-11-13; the pages hide it).
       // gifs: the chat's GIF search keys (Admin > Site), which the browser uses directly.
       // hzEnd: whether the End is open on the Horizon Server (server/hzserver.js), for the Horizon pages.
-      site: { vxFinish: await huntFinishers(db), banner: banner || null, gameBanners, downloads: downloads || null, backups: backups || null, update: update || downloads || null, mcEnd: null, hzEnd,
+      site: { donationsVenmo: set[DONATIONS_VENMO_KEY] || null, vxFinish: await huntFinishers(db), banner: banner || null, gameBanners, downloads: downloads || null, backups: backups || null, update: update || downloads || null, mcEnd: null, hzEnd,
         gifs: { klipy: set.gif_klipy || null, giphy: set.gif_giphy || null },
         // nametags: the admin-made name tags and who wears them (server/nametags.js)
-        nametags: nametagsFrom(set.nametags, out[out.length - 1].results),
+        nametags,
         // displayNames: {lowercase username: display name} (server/social.js; core.js S.shown)
         displayNames: displayNamesFrom(out[out.length - 2].results),
         // servers: which game's own server checked in during the last 3 minutes (server/mcserver.js, hzserver.js)

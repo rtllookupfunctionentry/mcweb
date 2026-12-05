@@ -29,6 +29,7 @@ import { serverRoutes } from "./servers.js";
 import { skinForUuid, skinPng, skinRoutes } from "./skins.js";
 import { statRoutes } from "./stats.js";
 import { streamingRoutes } from "./streaming.js";
+import { intelligenceRoutes } from "./intelligence.js";
 import { presence, socialRoutes } from "./social.js";
 import { timeRoutes } from "./times.js";
 import { turnRoutes } from "./turn.js";
@@ -38,10 +39,10 @@ import { huntRoutes } from "./hunt.js";
 import { jackboxRoutes } from "./jackbox.js";
 import { casinoRoutes } from "./casino.js";
 import { wispSocket } from "./wisp.js";
-import { robloxPassRoutes } from "./roblox-pass.js";
+import { robloxBeat, robloxPassRoutes } from "./roblox-pass.js";
 
 const PUBLIC = { ...authRoutes, ...publicFeatureRoutes, ...publicInviteRoutes, ...publicStatusRoutes, ...publicHostingRoutes };
-const PRIVATE = { ...balatroModRoutes, ...yargSongRoutes, ...sessionRoutes, ...gameRoutes, ...patchNoteRoutes, ...skinRoutes, ...socialRoutes, ...serverRoutes, ...searchRoutes, ...statRoutes, ...timeRoutes, ...voiceRoutes, ...turnRoutes, ...adminRoutes, ...nametagRoutes, ...embedRoutes, ...feedbackRoutes, ...mcRoutes, ...hzRoutes, ...sequelRoutes, ...streamingRoutes, ...featureRoutes, ...inviteRoutes, ...noticeRoutes, ...adminXRoutes, ...testRoutes, ...hostingRoutes, ...huntRoutes, ...jackboxRoutes, ...casinoRoutes, ...robloxPassRoutes };
+const PRIVATE = { ...balatroModRoutes, ...yargSongRoutes, ...sessionRoutes, ...gameRoutes, ...patchNoteRoutes, ...skinRoutes, ...socialRoutes, ...serverRoutes, ...searchRoutes, ...statRoutes, ...timeRoutes, ...voiceRoutes, ...turnRoutes, ...adminRoutes, ...nametagRoutes, ...embedRoutes, ...feedbackRoutes, ...mcRoutes, ...hzRoutes, ...sequelRoutes, ...streamingRoutes, ...intelligenceRoutes, ...featureRoutes, ...inviteRoutes, ...noticeRoutes, ...adminXRoutes, ...testRoutes, ...hostingRoutes, ...huntRoutes, ...jackboxRoutes, ...casinoRoutes, ...robloxPassRoutes };
 const WHILE_SUSPENDED = new Set(["logout", "boot"]);
 
 const hub = (env) => env.RT.get(env.RT.idFromName("hub"));
@@ -173,6 +174,22 @@ export async function onRequest({ request, env, params, waitUntil }) {
     c.user = auth.user;
     count(c, waitUntil);
     return wispSocket();
+  }
+
+  // The Roblox lobby's presence beat (server/roblox-pass.js): signed by its pass, sent by the lobby's worker.
+  if (request.method === "POST" && route === "roblox_beat") {
+    let body;
+    try { body = JSON.parse((await request.text()).slice(0, 2000)); } catch { body = {}; }
+    const c = await context(request, env);
+    c.presence = (u) => presence(u, c.now);
+    try {
+      return finish(c, await robloxBeat(c, body && typeof body === "object" ? body : {}));
+    } catch (e) {
+      console.error("api error", route, e?.stack || e);
+      return finish(c, fail("Something went wrong on the server. Try again.", 500));
+    } finally {
+      count(c, waitUntil);
+    }
   }
 
   if (request.method !== "POST") return fail("POST only.", 405);

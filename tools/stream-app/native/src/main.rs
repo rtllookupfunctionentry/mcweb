@@ -1,3 +1,4 @@
+mod camera;
 mod cursor;
 mod transport;
 
@@ -322,12 +323,20 @@ async fn run() -> Result<()> {
     let keyframe = Arc::new(AtomicBool::new(false));
     let totals = Arc::new(Totals::default());
     let mic = (!synthetic).then(|| media::spawn_mic(backend.ffmpeg().to_path_buf()));
+    let camera = if synthetic {
+        None
+    } else {
+        camera::Camera::start()
+            .inspect_err(|error| eprintln!("Camera unavailable: {error:#}"))
+            .ok()
+    };
     let transport = Transport::new(
         events.clone(),
         video.clone(),
         audio.clone(),
         cursor_rx,
         mic,
+        camera,
     )?;
     let worker = MediaThread {
         backend,
@@ -373,13 +382,13 @@ async fn run() -> Result<()> {
                             if !profile.client_cursor { cursor_updates.send_replace(None); }
                             if peers.is_empty() && previous.is_some() { previous = Some(profile); }
                         }
-                        Command::StartPeer { peer, ice_servers, relay_only, kbps, fps, scale_down, separate_keys } => {
+                        Command::StartPeer { peer, ice_servers, relay_only, kbps, fps, scale_down, separate_keys, camera_allowed } => {
                             if peer.is_empty() || peer.len() > 128 || peers.contains_key(&peer) || peers.len() >= MAX_PEERS {
                                 bail!("Invalid viewer ID or four-viewer limit reached");
                             }
                             let limits = PeerLimits { fps, kbps, scale_down, relay_only };
                             profile.for_peers([limits])?;
-                            let connection = transport.peer(peer.clone(), limits, ice_servers, profile.audio, separate_keys).await?;
+                            let connection = transport.peer(peer.clone(), limits, ice_servers, profile.audio, separate_keys, camera_allowed).await?;
                             let answer = connection.offer().await;
                             let sdp = match answer {
                                 Ok(sdp) => sdp,

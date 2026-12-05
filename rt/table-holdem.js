@@ -24,6 +24,7 @@ export class HoldemRoom {
   async load(saved) {
     if (!saved) return;
     Object.assign(this, { t: saved.t, deadline: saved.deadline, mode: saved.mode, labels: saved.labels || {}, awaySince: saved.awaySince || {} });
+    this.t.maxBuy = this.cfg.maxBuy;
   }
   async persist() { await this.host.save({ t: this.t, deadline: this.deadline, mode: this.mode, labels: this.labels, awaySince: this.awaySince }); }
   seatOf(uid) { return this.t.seats.findIndex((s) => s && s.uid === uid); }
@@ -106,7 +107,7 @@ export class HoldemRoom {
     if (m.t === "sit") {
       if (me >= 0) return err("You're already seated.");
       const buy = Math.floor(Number(m.buyin));
-      if (!Number.isFinite(buy) || buy < t.minBuy || buy > t.maxBuy) return err(`The buy-in here is ${t.minBuy.toLocaleString()} to ${t.maxBuy.toLocaleString()}.`);
+      if (!Number.isSafeInteger(buy) || buy < t.minBuy || (t.maxBuy != null && buy > t.maxBuy)) return err(`The buy-in here is ${t.minBuy.toLocaleString()} ${t.maxBuy == null ? "minimum" : `to ${t.maxBuy.toLocaleString()}`}.`);
       const i = Number.isInteger(m.seat) && m.seat >= 0 && m.seat < hx.MAX_SEATS && !t.seats[m.seat] ? m.seat : t.seats.findIndex((s) => !s);
       if (i < 0) return err("This table is full.");
       if (!(await this.host.debit(uid, buy, "buy-in"))) return err("You don't have enough chips for that buy-in.");
@@ -117,7 +118,8 @@ export class HoldemRoom {
       const s = t.seats[me];
       if (s.inHand && !s.folded && t.phase !== "showdown") return err("Add chips between hands.");
       const add = Math.floor(Number(m.amount));
-      if (!Number.isFinite(add) || add <= 0 || s.stack + add > t.maxBuy) return err(`A stack can't be more than ${t.maxBuy.toLocaleString()}.`);
+      if (!Number.isSafeInteger(add) || add <= 0 || !Number.isSafeInteger(s.stack + add)) return err("Enter a positive amount within the supported chip range.");
+      if (t.maxBuy != null && s.stack + add > t.maxBuy) return err(`A stack can't be more than ${t.maxBuy.toLocaleString()}.`);
       if (!(await this.host.debit(uid, add, "add chips"))) return err("You don't have enough chips.");
       s.stack += add; s.startStack += add;
       this.kick();

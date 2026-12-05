@@ -2379,6 +2379,8 @@ button.lx-update-line:hover { text-decoration: underline; }
 .lx-joins-grid.base { stroke: var(--t-color-ffffff-alpha-0_2, rgba(255, 255, 255, 0.2)); }
 .lx-joins-ax { fill: currentColor; opacity: 0.55; font-size: 11px; font-variant-numeric: tabular-nums; }
 .lx-joins-hit { fill: transparent; }
+.lx-joins-line { fill: none; stroke: var(--ls-accent, #66c0f4); stroke-width: 2; stroke-linejoin: round; }
+.lx-joins-dot { fill: var(--ls-accent, #66c0f4); }
 .lx-joins-col { fill: var(--ls-accent, #66c0f4); opacity: 0.85; transition: opacity 0.15s; }
 .lx-joins-bar:hover .lx-joins-hit { fill: var(--t-color-ffffff-alpha-0_04, rgba(255, 255, 255, 0.04)); }
 .lx-joins-bar:hover .lx-joins-col { opacity: 1; }
@@ -2498,3 +2500,25 @@ html:not(.lx-cx) .lx-lib-cols:not(:has(> .lx-lib-right > :not(.lx-fwp-empty))) {
 @media (min-width: 641px) {
   html:not(.lx-cx) .lx-top > .ls-icon.ls-bell { width: 38px; height: 38px; border-radius: 50%; corner-shape: round; }
 }
+
+.lx-usage-price { margin-top: 2px; font-weight: 600; color: var(--ls-text, inherit); opacity: 0.9; }
+
+/* Donations */
+.lx-donations { width: min(100%, 760px); margin-inline: auto; display: grid; gap: 16px; }
+.lx-donation-steps { display: grid; gap: 12px; padding-inline-start: 24px; line-height: 1.6; }
+.lx-donation-note { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 8px; }
+.lx-donation-note code { overflow-wrap: anywhere; user-select: all; }
+
+/* Intelligence chat */
+.lx-ai { width: min(100%, 760px); margin-inline: auto; display: grid; gap: 16px; min-width: 0; }
+.lx-ai-head, .lx-ai-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.lx-ai-head h2, .lx-ai-status { margin: 0; }
+.lx-ai-thread { display: grid; gap: 14px; max-height: 56vh; overflow: auto; align-content: start; }
+.lx-ai-thread[hidden] { display: none; }
+.lx-ai-message { min-width: 0; padding: 12px; border-radius: 12px; }
+.lx-ai-message.mine { width: fit-content; max-width: 90%; justify-self: end; background: rgba(127, 127, 127, .15); }
+.lx-ai-text { margin-top: 5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lx-ai-form { display: grid; gap: 8px; }
+.lx-ai-form textarea { width: 100%; resize: vertical; }
+.lx-ai-actions [hidden] { display: none; }
+.lx-ai-actions .ls-btn { margin-left: auto; flex-shrink: 0; }

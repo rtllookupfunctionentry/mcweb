@@ -5,6 +5,14 @@
 // packed again). Used by page.js (packs added in the game) and the site's Horizon page
 // (games/horizon/packs.js).
 
+/** A pack name accepted by OPFS and discoverable by Horizon's case-sensitive scan. */
+export function packFileName(raw) {
+  const stem = String(raw || "pack.zip").split(/[\\/]/).pop()
+    .replace(/\.zip$/i, "").replace(/[\x00-\x1f<>:"|?*]/g, "_")
+    .trim().replace(/^\.+/, "").trimStart().slice(0, 116).trimEnd();
+  return `${stem || "pack"}.zip`;
+}
+
 /** The central directory: [{ name, at (its central entry), local (its local header) }]. */
 async function entries(file) {
   const size = file.size;
@@ -117,7 +125,8 @@ async function strip(file, prefix) {
 export async function prepare(file) {
   const info = await inspect(file);
   if (info.problem) return { problem: info.problem };
-  if (info.ok) return { file };
-  const fixed = await strip(file, info.prefix);
-  return { file: new File([fixed], file.name, { type: "application/zip" }), fixed: true };
+  const name = packFileName(file.name);
+  if (info.ok && name === file.name) return { file };
+  const archive = info.ok ? file : await strip(file, info.prefix);
+  return { file: new File([archive], name, { type: "application/zip" }) };
 }

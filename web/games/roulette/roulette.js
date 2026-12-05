@@ -44,8 +44,8 @@
     game: "roulette",
     title: "Roulette",
     joinText: "Join table",
-    subtitle: (t) => `${t.name} · ${fmt(t.min)} to ${fmt(t.max)} a spot`,
-    describe: (t) => `Chips ${fmt(t.min)} to ${fmt(t.max)} on a spot · up to ${fmt(t.totalMax)} a round`,
+    subtitle: (t) => `${t.name} · ${fmt(t.min)}${t.max == null ? " minimum per spot" : ` to ${fmt(t.max)} a spot`}`,
+    describe: (t) => `Chips ${fmt(t.min)} to ${fmt(t.max)} on a spot${t.totalMax == null ? " · no table maximum" : ` · up to ${fmt(t.totalMax)} a round`}`,
     rules: "European roulette: 37 pockets with a single zero. Straight up pays 35 to 1, split 17, street 11, corner 8, six line 5, column and dozen 2, red, black, odd, even, low and high 1 to 1. Everyone at the table bets during the same window and the wheel spins once.",
     mount(main, api) {
       const t = api.table;
@@ -93,13 +93,15 @@
       for (let r = 0; r < 12; r++) zone(`st:${at(r, 0)}-${at(r, 1)}-${at(r, 2)}`, 1 + r + 0.5, 3);
       for (let r = 0; r < 11; r++) zone(`sl:${Array.from({ length: 6 }, (_, i) => at(r, 0) + i).join("-")}`, 2 + r, 3);
       zone("sp:0-3", 1, 0.5); zone("sp:0-2", 1, 1.5); zone("sp:0-1", 1, 2.5); zone("tr:0-2-3", 1, 1); zone("tr:0-1-2", 1, 2); zone("fr:0-1-2-3", 1, 3);
-      const rack = Casino.rack(Casino.denoms.filter((v) => v >= t.min && v <= t.max && v % t.step === 0).reverse().slice(-5));
+      const rack = Casino.rack(Casino.denoms.filter((v) => v >= t.min && (t.max == null || v <= t.max) && v % t.step === 0).reverse().slice(-5));
+      const custom = t.max == null ? h("input.cs-btn", { type: "number", min: t.min, step: t.step, placeholder: "Custom chips", "aria-label": "Custom chips per spot" }) : null;
       const markers = h("div", { style: "position:absolute;inset:0;pointer-events:none;z-index:3" });
       cloth.append(markers);
       cloth.addEventListener("click", (e) => {
         const el = e.target.closest("[data-key]");
         if (!el) return;
-        api.send({ t: "bet", key: el.dataset.key, stake: rack.sel });
+        if (custom?.value && !custom.reportValidity()) return;
+        api.send({ t: "bet", key: el.dataset.key, stake: custom?.value ? custom.valueAsNumber : rack.sel });
       });
       cloth.addEventListener("pointerover", (e) => {
         const el = e.target.closest("[data-key]");
@@ -169,12 +171,17 @@
           for (const [key] of Object.entries(v.bets || {})) { if (numsOf(key).includes(v.result)) spots.get(key)?.el.classList.add("win"); }
         } else if (v.phase === "betting") { resultBadge.style.opacity = "0"; ball.setAttribute("cy", "24"); }
         // actions
-        const wallet = Casino.wallet()?.chips ?? 0;
+        const wallet = t.unlimited ? Infinity : Casino.wallet()?.chips ?? 0;
         const open = v.phase === "betting";
         rack.disable((val) => !open || val > wallet);
+        if (custom) custom.disabled = !open;
         if (!rack.values.includes(rack.sel) || rack.sel > wallet) rack.sel = rack.values.filter((x) => x <= wallet).pop() || rack.values[0];
         rack.sync?.();
-        actions.replaceChildren(rack.el, h("span.cs-pill", null, "Your bets ", h("b", { text: fmt(v.total) })),
+        const allIn = custom && !t.unlimited && h("button.cs-btn", { type: "button", text: "All in", disabled: !open || wallet < t.min, onclick: () => {
+          custom.value = wallet;
+          say("Choose a spot to place your all-in bet.");
+        } });
+        actions.replaceChildren(rack.el, ...(custom ? [custom] : []), ...(allIn ? [allIn] : []), h("span.cs-pill", null, "Your bets ", h("b", { text: fmt(v.total) })),
           h("button.cs-btn", { type: "button", text: "Undo", disabled: !open || !v.total, onclick: () => api.send({ t: "undo" }) }),
           h("button.cs-btn", { type: "button", text: "Clear", disabled: !open || !v.total, onclick: () => api.send({ t: "clear" }) }),
           h("button.cs-btn", { type: "button", text: "Rebet", disabled: !open || !v.hasLast, onclick: () => api.send({ t: "rebet" }) }),
