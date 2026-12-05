@@ -5,7 +5,7 @@
 // before opening the tunnel (server/wisp.js). The pass reaches the lobby in its address's
 // #fragment, which browsers don't send, and from then on only goes to the lobby's tunnel.
 //
-// Site settings: ROBLOX_LOBBY (the lobby's address, e.g. https://brickhall.pages.dev) and
+// Site settings: ROBLOX_LOBBY (the lobby's address, e.g. https://lab.learnacad.dev) and
 // ROBLOX_PASS_KEY (a secret). Without both, the Roblox page stays on the site, as before.
 import { gameGate } from "./games.js";
 import { fail, json } from "./util.js";

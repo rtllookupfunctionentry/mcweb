@@ -14,10 +14,13 @@ Setup
 2. Double-click start.bat.
    - The first time, it installs Node.js and cloudflared (with winget, Windows' own
      installer; say Yes if Windows asks), then asks you to open start.bat again.
-   - It then asks for the relay key (ROBLOX_RELAY_KEY), which you were sent. Paste it and
-     press Enter. It's saved in key.txt next to start.bat. It only lets this computer tell
-     Brickhall where the relay is; keep it private anyway.
-3. When it says "Relay at wss://....trycloudflare.com/", it's working. Leave the window open.
+   - It then asks for two things you were sent, one after the other. Paste each and press
+     Enter (right-click pastes):
+       the relay key: it lets this computer tell Brickhall the relay is up (saved in key.txt);
+       the tunnel token, a long line starting eyJ: it lets this computer serve
+       link.learnacad.dev through Cloudflare (saved in token.txt).
+     Keep both files private: with the token, someone else could take over that address.
+3. When it says "Relay at wss://link.learnacad.dev/", it's working. Leave the window open.
 4. Optional: double-click add-to-startup.bat, so it starts by itself after a restart.
 
 Keep the computer awake
@@ -28,9 +31,9 @@ On a laptop, also Control Panel > Power Options > "Choose what closing the lid d
 
 Good to know
 ------------
-- Its address changes every time it starts; it tells Brickhall the new one by itself.
+- Its address is always link.learnacad.dev; it tells Brickhall when it's up.
 - If this computer is off, players can still play, but signing in gets Roblox's check.
 - Windows Firewall may ask about Node.js: it only needs outgoing connections, so
   "Cancel" or private networks only is fine.
-- To change the key: delete key.txt and open start.bat again.
+- To change the key or the token: delete key.txt or token.txt and open start.bat again.
 - To stop it: close the window.

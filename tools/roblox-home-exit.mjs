@@ -5,12 +5,16 @@
 //
 // For everyone (on an always-on computer; needs cloudflared, no port forwarding):
 //   ROBLOX_RELAY_KEY=<the lobby's> node tools/roblox-home-exit.mjs --tunnel
-// runs a Cloudflare quick tunnel to it and tells the lobby its address (POST /api/exit, signed
-// with that key), again every 4 minutes and whenever it changes. Players who aren't signed in to
-// Roblox then sign in through it by themselves.
+// runs a Cloudflare tunnel to it and tells the lobby its address (POST /api/exit, signed with that
+// key), again every 4 minutes and whenever it changes. Players who aren't signed in to Roblox then
+// sign in through it by themselves. The tunnel is
+//  - a named one with a fixed address, given TUNNEL_TOKEN (its cloudflared token) and
+//    ROBLOX_RELAY_URL (its address, e.g. wss://link.learnacad.dev/; the tunnel sends that
+//    hostname to http://127.0.0.1:4500);
+//  - otherwise a quick tunnel: a new *.trycloudflare.com address each start.
 //
 // Just for you, on your own computer: node tools/roblox-home-exit.mjs, then open the lobby with
-// ?exit=local, e.g. https://brickhall.pages.dev/play/?exit=local
+// ?exit=local, e.g. https://lab.learnacad.dev/play/?exit=local
 //
 // Listens on 127.0.0.1 only, reaches only the tunnel's hosts (allowedHost), only answers the
 // lobby's pages (ORIGINS), and with --tunnel only players with a pass from the Launcher (the lobby
@@ -30,7 +34,9 @@ const KEY = process.env.ROBLOX_RELAY_KEY || "";
 // Passes are checked (by the lobby) when the relay is shared: with --tunnel, or a key.
 const CHECK = !!KEY || process.argv.includes("--tunnel");
 const LOBBY = (process.env.ROBLOX_LOBBY || "https://brickhall.pages.dev").replace(/\/$/, "");
-const ORIGINS = /^(https:\/\/([a-z0-9-]+\.)?brickhall\.pages\.dev|http:\/\/(localhost|127\.0\.0\.1):\d+)$/;
+const ORIGINS = /^(https:\/\/([a-z0-9-]+\.)?(brickhall\.pages\.dev|learnacad\.dev)|http:\/\/(localhost|127\.0\.0\.1):\d+)$/;
+const TOKEN = process.env.TUNNEL_TOKEN || "";
+const FIXED = process.env.ROBLOX_RELAY_URL || "";
 
 // cloudflare:sockets' connect(), on Node's net.
 function connect({ hostname, port }) {
@@ -122,15 +128,19 @@ async function report(url) {
   if (!(r instanceof Response) || !r.ok) console.warn("Couldn't tell the lobby:", r instanceof Response ? `${r.status} ${await r.text()}` : r.message);
 }
 
-// A quick tunnel (a new *.trycloudflare.com address each start) to the relay, restarted if it stops.
+// The tunnel to the relay (named, or quick), restarted if it stops.
 function tunnel() {
   let url = null, timer = 0, cf;
   const run = () => {
-    cf = spawn("cloudflared", ["tunnel", "--no-autoupdate", "--url", `http://127.0.0.1:${PORT}`], { stdio: ["ignore", "pipe", "pipe"] });
+    // (the token as an environment variable, not an argument, so other users can't read it)
+    const args = TOKEN ? ["tunnel", "--no-autoupdate", "run"] : ["tunnel", "--no-autoupdate", "--url", `http://127.0.0.1:${PORT}`];
+    cf = spawn("cloudflared", args, { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, TUNNEL_TOKEN: TOKEN } });
     const read = (chunk) => {
-      const m = String(chunk).match(/https:\/\/([a-z0-9-]+\.trycloudflare\.com)/);
-      if (!m || url === `wss://${m[1]}/`) return;
-      url = `wss://${m[1]}/`;
+      // A named tunnel's address is fixed: it's up once it has a connection to Cloudflare.
+      const text = String(chunk), quick = text.match(/https:\/\/([a-z0-9-]+\.trycloudflare\.com)/);
+      const found = TOKEN ? (/Registered tunnel connection/.test(text) ? FIXED : null) : quick && `wss://${quick[1]}/`;
+      if (!found || url === found) return;
+      url = found;
       console.log(`Relay at ${url}`);
       clearInterval(timer);
       report(url);
@@ -156,6 +166,7 @@ function tunnel() {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const share = process.argv.includes("--tunnel");
   if (share && !KEY) throw new Error("--tunnel needs ROBLOX_RELAY_KEY (the lobby's), to sign its address reports.");
+  if (share && TOKEN && !/^wss:\/\/[a-z0-9.-]+\/$/.test(FIXED)) throw new Error("TUNNEL_TOKEN needs ROBLOX_RELAY_URL too: the named tunnel's address, like wss://link.learnacad.dev/");
   server.listen(PORT, "127.0.0.1", () => {
     console.log(`Roblox home exit on ws://127.0.0.1:${PORT}/.${share ? "" : " Open the lobby with ?exit=local."} Ctrl+C to stop.`);
     if (share) tunnel();

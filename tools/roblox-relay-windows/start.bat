@@ -30,6 +30,15 @@ rem (redirect first, so a key ending in a digit isn't read as a file handle)
 :havekey
 set /p ROBLOX_RELAY_KEY=<key.txt
 
+rem The relay's fixed address, and the token of the Cloudflare tunnel that carries it there.
+set ROBLOX_RELAY_URL=wss://link.learnacad.dev/
+if exist token.txt goto havetoken
+echo Paste the tunnel token you were given (a long line starting eyJ), then press Enter:
+set /p TOKEN=
+>token.txt (echo(%TOKEN%)
+:havetoken
+set /p TUNNEL_TOKEN=<token.txt
+
 :run
 node tools\roblox-home-exit.mjs --tunnel
 echo The relay stopped. Starting it again in 10 seconds (close this window to stop it).
