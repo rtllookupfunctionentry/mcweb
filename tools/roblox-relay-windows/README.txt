@@ -14,9 +14,9 @@ Setup
 2. Double-click start.bat.
    - The first time, it installs Node.js and cloudflared (with winget, Windows' own
      installer; say Yes if Windows asks), then asks you to open start.bat again.
-   - It then asks for the lobby's ROBLOX_PASS_KEY: the same secret the Brickhall Pages
-     project uses. Paste it and press Enter. It's saved in key.txt next to start.bat;
-     keep that file private.
+   - It then asks for the relay key (ROBLOX_RELAY_KEY), which you were sent. Paste it and
+     press Enter. It's saved in key.txt next to start.bat. It only lets this computer tell
+     Brickhall where the relay is; keep it private anyway.
 3. When it says "Relay at wss://....trycloudflare.com/", it's working. Leave the window open.
 4. Optional: double-click add-to-startup.bat, so it starts by itself after a restart.
 

@@ -2,9 +2,17 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { request } from "node:http";
 import { once } from "node:events";
-import { makePass } from "../server/roblox-pass-key.js";
+import { createServer } from "node:http";
+import { checkPass, makePass } from "../server/roblox-pass-key.js";
 
-process.env.ROBLOX_PASS_KEY = "secret";
+// A stand-in lobby that checks passes (/api/pass), as roblox-lobby/worker.js does.
+const lobby = createServer(async (req, res) => {
+  const pass = new URL(req.url, "http://lobby").searchParams.get("pass");
+  res.end(JSON.stringify({ ok: !!(await checkPass("secret", pass, Date.now())) }));
+}).listen(0, "127.0.0.1");
+await once(lobby, "listening");
+process.env.ROBLOX_RELAY_KEY = "relay-key";
+process.env.ROBLOX_LOBBY = `http://127.0.0.1:${lobby.address().port}`;
 const { server } = await import("../tools/roblox-home-exit.mjs");
 
 // Opens a WebSocket to the relay with a given Origin: [status, socket].
@@ -49,5 +57,6 @@ test("the home exit answers the lobby's pages only, with a pass, and reaches onl
     ws.socket.destroy();
   } finally {
     server.close();
+    lobby.close();
   }
 });

@@ -23,12 +23,12 @@ if defined NEED (
 )
 
 if exist key.txt goto havekey
-echo Paste the lobby's ROBLOX_PASS_KEY (right-click pastes), then press Enter:
+echo Paste the relay key you were given (right-click pastes), then press Enter:
 set /p KEY=
 rem (redirect first, so a key ending in a digit isn't read as a file handle)
 >key.txt (echo(%KEY%)
 :havekey
-set /p ROBLOX_PASS_KEY=<key.txt
+set /p ROBLOX_RELAY_KEY=<key.txt
 
 :run
 node tools\roblox-home-exit.mjs --tunnel

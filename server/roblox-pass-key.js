@@ -26,7 +26,7 @@ export async function checkPass(secret, pass, now) {
 }
 
 // The sign-in relay's address reports (tools/roblox-home-exit.mjs -> roblox-lobby/worker.js):
-// the address and the time, signed with the same secret. ("exit:" never parses as a pass body.)
+// the address and the time, signed with the relay's own secret (ROBLOX_RELAY_KEY).
 const EXIT_MS = 5 * 60 * 1000;
 export const signExit = (secret, url, at) => sign(secret, `exit:${url}:${at}`);
 /** Whether a report is signed and from the last 5 minutes. */

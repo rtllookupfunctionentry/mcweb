@@ -4,16 +4,17 @@
 // the lobby's tunnel again (game.js, signInSplit and watchSignIn).
 //
 // For everyone (on an always-on computer; needs cloudflared, no port forwarding):
-//   ROBLOX_PASS_KEY=<the lobby's> node tools/roblox-home-exit.mjs --tunnel
+//   ROBLOX_RELAY_KEY=<the lobby's> node tools/roblox-home-exit.mjs --tunnel
 // runs a Cloudflare quick tunnel to it and tells the lobby its address (POST /api/exit, signed
-// with the key), again every 4 minutes and whenever it changes. Players who aren't signed in to
+// with that key), again every 4 minutes and whenever it changes. Players who aren't signed in to
 // Roblox then sign in through it by themselves.
 //
 // Just for you, on your own computer: node tools/roblox-home-exit.mjs, then open the lobby with
 // ?exit=local, e.g. https://brickhall.pages.dev/play/?exit=local
 //
 // Listens on 127.0.0.1 only, reaches only the tunnel's hosts (allowedHost), only answers the
-// lobby's pages (ORIGINS), and with ROBLOX_PASS_KEY only players with a pass from the Launcher.
+// lobby's pages (ORIGINS), and with --tunnel only players with a pass from the Launcher (the lobby
+// checks it: /api/pass).
 // Like the tunnel, it only moves encrypted bytes: TLS runs in the browser.
 import { createServer } from "node:http";
 import { connect as tcp } from "node:net";
@@ -22,10 +23,12 @@ import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { serveWisp } from "../server/wisp.js";
-import { checkPass, signExit } from "../server/roblox-pass-key.js";
+import { signExit } from "../server/roblox-pass-key.js";
 
 export const PORT = 4500;
-const KEY = process.env.ROBLOX_PASS_KEY || "";
+const KEY = process.env.ROBLOX_RELAY_KEY || "";
+// Passes are checked (by the lobby) when the relay is shared: with --tunnel, or a key.
+const CHECK = !!KEY || process.argv.includes("--tunnel");
 const LOBBY = (process.env.ROBLOX_LOBBY || "https://brickhall.pages.dev").replace(/\/$/, "");
 const ORIGINS = /^(https:\/\/([a-z0-9-]+\.)?brickhall\.pages\.dev|http:\/\/(localhost|127\.0\.0\.1):\d+)$/;
 
@@ -85,11 +88,24 @@ function wsConnection(socket) {
   };
 }
 
+// Whether the lobby says a pass is good; remembered for 10 minutes (or until it runs out).
+const passes = new Map(); // pass -> good until
+async function passOk(pass) {
+  if (!pass || pass.length > 200) return false;
+  const now = Date.now();
+  if (passes.get(pass) > now) return true;
+  const r = await fetch(`${LOBBY}/api/pass?pass=${encodeURIComponent(pass)}`).then((r) => r.json()).catch(() => null);
+  if (!r?.ok) return false;
+  for (const [p, until] of passes) if (until <= now) passes.delete(p);
+  passes.set(pass, Math.min(now + 10 * 60 * 1000, Number(pass.split(".")[1]) || 0));
+  return true;
+}
+
 const server = createServer((req, res) => { res.writeHead(426).end("WebSocket only.\n"); });
 server.on("upgrade", async (req, socket) => {
   const key = req.headers["sec-websocket-key"];
   const pass = new URL(req.url, "http://relay").searchParams.get("pass");
-  if (!key || req.headers.upgrade?.toLowerCase() !== "websocket" || !ORIGINS.test(req.headers.origin || "") || (KEY && !(await checkPass(KEY, pass, Date.now())))) {
+  if (!key || req.headers.upgrade?.toLowerCase() !== "websocket" || !ORIGINS.test(req.headers.origin || "") || (CHECK && !(await passOk(pass)))) {
     socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
     return;
   }
@@ -139,7 +155,7 @@ function tunnel() {
 // (pathToFileURL: on Windows, argv[1] is C:\…, not a file:// address)
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const share = process.argv.includes("--tunnel");
-  if (share && !KEY) throw new Error("--tunnel needs ROBLOX_PASS_KEY (the lobby's), to check passes and sign its reports.");
+  if (share && !KEY) throw new Error("--tunnel needs ROBLOX_RELAY_KEY (the lobby's), to sign its address reports.");
   server.listen(PORT, "127.0.0.1", () => {
     console.log(`Roblox home exit on ws://127.0.0.1:${PORT}/.${share ? "" : " Open the lobby with ?exit=local."} Ctrl+C to stop.`);
     if (share) tunnel();
