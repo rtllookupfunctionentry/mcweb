@@ -20,6 +20,7 @@ import { connect as tcp } from "node:net";
 import { Duplex } from "node:stream";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
+import { pathToFileURL } from "node:url";
 import { serveWisp } from "../server/wisp.js";
 import { checkPass, signExit } from "../server/roblox-pass-key.js";
 
@@ -135,7 +136,8 @@ function tunnel() {
   process.on("SIGTERM", stop);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// (pathToFileURL: on Windows, argv[1] is C:\…, not a file:// address)
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const share = process.argv.includes("--tunnel");
   if (share && !KEY) throw new Error("--tunnel needs ROBLOX_PASS_KEY (the lobby's), to check passes and sign its reports.");
   server.listen(PORT, "127.0.0.1", () => {
