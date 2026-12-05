@@ -1,21 +1,31 @@
-// The Roblox lobby's tunnel (server/wisp.js), run on your own computer, so Roblox sees your
-// home connection instead of Cloudflare's. Roblox's sign-in check challenges Cloudflare's
-// addresses; from home it doesn't. Only for signing in: once signed in, the page reloads
-// without it (game.js, leaveHomeExit) and goes through the lobby's tunnel again.
+// The Roblox lobby's tunnel (server/wisp.js), run on a home computer, so Roblox sees a home
+// connection instead of Cloudflare's. Roblox's sign-in check challenges Cloudflare's
+// addresses; from home it doesn't. Only for signing in: once signed in, the page goes through
+// the lobby's tunnel again (game.js, signInSplit and watchSignIn).
 //
-//   node tools/roblox-home-exit.mjs        (leave it running while you sign in)
-//   then open the lobby with ?exit=local, e.g. https://brickhall.pages.dev/play/?exit=local
+// For everyone (on an always-on computer; needs cloudflared, no port forwarding):
+//   ROBLOX_PASS_KEY=<the lobby's> node tools/roblox-home-exit.mjs --tunnel
+// runs a Cloudflare quick tunnel to it and tells the lobby its address (POST /api/exit, signed
+// with the key), again every 4 minutes and whenever it changes. Players who aren't signed in to
+// Roblox then sign in through it by themselves.
 //
-// Listens on 127.0.0.1 only, reaches only the tunnel's hosts (allowedHost), and only answers
-// the lobby's pages (ORIGINS), so other websites you visit can't use it. Like the tunnel, it
-// only moves encrypted bytes: TLS runs in the browser.
+// Just for you, on your own computer: node tools/roblox-home-exit.mjs, then open the lobby with
+// ?exit=local, e.g. https://brickhall.pages.dev/play/?exit=local
+//
+// Listens on 127.0.0.1 only, reaches only the tunnel's hosts (allowedHost), only answers the
+// lobby's pages (ORIGINS), and with ROBLOX_PASS_KEY only players with a pass from the Launcher.
+// Like the tunnel, it only moves encrypted bytes: TLS runs in the browser.
 import { createServer } from "node:http";
 import { connect as tcp } from "node:net";
 import { Duplex } from "node:stream";
 import { createHash } from "node:crypto";
+import { spawn } from "node:child_process";
 import { serveWisp } from "../server/wisp.js";
+import { checkPass, signExit } from "../server/roblox-pass-key.js";
 
 export const PORT = 4500;
+const KEY = process.env.ROBLOX_PASS_KEY || "";
+const LOBBY = (process.env.ROBLOX_LOBBY || "https://brickhall.pages.dev").replace(/\/$/, "");
 const ORIGINS = /^(https:\/\/([a-z0-9-]+\.)?brickhall\.pages\.dev|http:\/\/(localhost|127\.0\.0\.1):\d+)$/;
 
 // cloudflare:sockets' connect(), on Node's net.
@@ -75,9 +85,10 @@ function wsConnection(socket) {
 }
 
 const server = createServer((req, res) => { res.writeHead(426).end("WebSocket only.\n"); });
-server.on("upgrade", (req, socket) => {
+server.on("upgrade", async (req, socket) => {
   const key = req.headers["sec-websocket-key"];
-  if (!key || req.headers.upgrade?.toLowerCase() !== "websocket" || !ORIGINS.test(req.headers.origin || "")) {
+  const pass = new URL(req.url, "http://relay").searchParams.get("pass");
+  if (!key || req.headers.upgrade?.toLowerCase() !== "websocket" || !ORIGINS.test(req.headers.origin || "") || (KEY && !(await checkPass(KEY, pass, Date.now())))) {
     socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
     return;
   }
@@ -87,7 +98,49 @@ server.on("upgrade", (req, socket) => {
   serveWisp(wsConnection(socket), connect);
 });
 
+// Tells the lobby where the relay is now (null: gone).
+async function report(url) {
+  const at = Date.now();
+  const r = await fetch(`${LOBBY}/api/exit`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url, at, sig: await signExit(KEY, url || "", at) }) }).catch((e) => e);
+  if (!(r instanceof Response) || !r.ok) console.warn("Couldn't tell the lobby:", r instanceof Response ? `${r.status} ${await r.text()}` : r.message);
+}
+
+// A quick tunnel (a new *.trycloudflare.com address each start) to the relay, restarted if it stops.
+function tunnel() {
+  let url = null, timer = 0, cf;
+  const run = () => {
+    cf = spawn("cloudflared", ["tunnel", "--no-autoupdate", "--url", `http://127.0.0.1:${PORT}`], { stdio: ["ignore", "pipe", "pipe"] });
+    const read = (chunk) => {
+      const m = String(chunk).match(/https:\/\/([a-z0-9-]+\.trycloudflare\.com)/);
+      if (!m || url === `wss://${m[1]}/`) return;
+      url = `wss://${m[1]}/`;
+      console.log(`Relay at ${url}`);
+      clearInterval(timer);
+      report(url);
+      timer = setInterval(() => report(url), 4 * 60 * 1000);
+    };
+    cf.stdout.on("data", read);
+    cf.stderr.on("data", read);
+    cf.on("error", (e) => console.error("cloudflared:", e.message, "(is it installed?)"));
+    cf.on("exit", (code) => {
+      clearInterval(timer);
+      url = null;
+      console.warn(`cloudflared stopped (${code}); starting it again in 5 s`);
+      setTimeout(run, 5000);
+    });
+  };
+  run();
+  const stop = async () => { cf.removeAllListeners("exit"); cf.kill(); await report(null); process.exit(0); };
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  server.listen(PORT, "127.0.0.1", () => console.log(`Roblox home exit on ws://127.0.0.1:${PORT}/. Open the lobby with ?exit=local. Ctrl+C to stop.`));
+  const share = process.argv.includes("--tunnel");
+  if (share && !KEY) throw new Error("--tunnel needs ROBLOX_PASS_KEY (the lobby's), to check passes and sign its reports.");
+  server.listen(PORT, "127.0.0.1", () => {
+    console.log(`Roblox home exit on ws://127.0.0.1:${PORT}/.${share ? "" : " Open the lobby with ?exit=local."} Ctrl+C to stop.`);
+    if (share) tunnel();
+  });
 }
 export { server };

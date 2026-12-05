@@ -2,11 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { request } from "node:http";
 import { once } from "node:events";
-import { server } from "../tools/roblox-home-exit.mjs";
+import { makePass } from "../server/roblox-pass-key.js";
+
+process.env.ROBLOX_PASS_KEY = "secret";
+const { server } = await import("../tools/roblox-home-exit.mjs");
 
 // Opens a WebSocket to the relay with a given Origin: [status, socket].
-async function open(port, origin) {
-  const req = request({ port, host: "127.0.0.1", headers: { connection: "Upgrade", upgrade: "websocket", origin, "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" } });
+async function open(port, origin, path = "/") {
+  const req = request({ port, host: "127.0.0.1", path, headers: { connection: "Upgrade", upgrade: "websocket", origin, "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" } });
   req.end();
   return Promise.race([once(req, "upgrade").then(([r, s, head]) => [r.statusCode, frames(s, head)]), once(req, "response").then(([r]) => [r.statusCode, null])]);
 }
@@ -27,13 +30,16 @@ function frames(socket, head) {
   };
 }
 
-test("the home exit answers the lobby's pages only, and reaches only the tunnel's hosts", async () => {
+test("the home exit answers the lobby's pages only, with a pass, and reaches only the tunnel's hosts", async () => {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const { port } = server.address();
   try {
     assert.equal((await open(port, "https://evil.example"))[0], 403);
-    const [status, ws] = await open(port, "https://brickhall.pages.dev");
+    assert.equal((await open(port, "https://brickhall.pages.dev"))[0], 403); // no pass
+    assert.equal((await open(port, "https://brickhall.pages.dev", "/?pass=1.2.x"))[0], 403);
+    const pass = await makePass("secret", 7, Date.now());
+    const [status, ws] = await open(port, "https://brickhall.pages.dev", `/?pass=${encodeURIComponent(pass)}`);
     assert.equal(status, 101);
     assert.equal((await ws.next())[0], 0x03); // CONTINUE: the stream buffer
     const host = Buffer.from("example.com");

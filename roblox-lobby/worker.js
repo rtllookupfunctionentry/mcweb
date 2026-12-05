@@ -5,6 +5,8 @@
 //
 //   /api/link?pass=…  the encrypted tunnel (server/wisp.js), for a pass the site signed
 //                     (server/roblox-pass.js)
+//   /api/exit         the sign-in relay's current address (tools/roblox-home-exit.mjs): GET for
+//                     the page, POST (signed) from the relay; kept in KV (EXITS) for 10 minutes
 //   /play/            the Roblox page (no "roblox" in its addresses, for web filters to match)
 //   /play/~/p/…       frame addresses its service worker couldn't answer (server/roblox-fallback.js)
 //   /                 -> the Launcher (SITE), so its links (/#/library/roblox, ...) lead home:
@@ -12,7 +14,7 @@
 //   everything else   the page's files (tools/stage-roblox-lobby.mjs)
 //
 // Needs the ROBLOX_PASS_KEY secret, the same one the site holds, and SITE (wrangler.toml).
-import { checkPass } from "./roblox-pass-key.js";
+import { checkPass, checkExit } from "./roblox-pass-key.js";
 import { wispSocket } from "./wisp.js";
 import { frameFallback } from "./roblox-fallback.js";
 
@@ -35,6 +37,22 @@ export default {
       if (!sameOrigin(request)) return text("Wrong origin.", 403);
       if (!(await checkPass(env.ROBLOX_PASS_KEY, url.searchParams.get("pass"), Date.now()))) return text("Open Roblox from the Launcher again.", 401);
       return wispSocket();
+    }
+    if (url.pathname === "/api/exit") {
+      if (!env.EXITS) return text("No relay here.", 404);
+      if (request.method === "GET") {
+        const exit = sameOrigin(request) ? await env.EXITS.get("relay") : null;
+        return new Response(JSON.stringify({ url: exit }), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
+      }
+      if (request.method !== "POST") return text("GET or POST.", 405);
+      // {url: "wss://…/" | null (going away), at, sig}
+      const r = await request.json().catch(() => null);
+      const exit = r?.url ?? "";
+      if (exit && !/^wss:\/\/[a-z0-9.-]+\/$/.test(exit)) return text("Bad address.", 400);
+      if (!(await checkExit(env.ROBLOX_PASS_KEY, exit, r?.at, r?.sig, Date.now()))) return text("Bad signature.", 401);
+      if (exit) await env.EXITS.put("relay", exit, { expirationTtl: 600 });
+      else await env.EXITS.delete("relay");
+      return new Response(null, { status: 204 });
     }
     // The page's old address (a site not yet redeployed, an old tab or bookmark): to /play/.
     // (browsers keep the #fragment, and the pass in it, through the redirect)

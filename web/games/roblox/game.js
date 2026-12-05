@@ -49,9 +49,12 @@
 
   // ?placeId=<n> opens that experience; otherwise Roblox's home page, to pick one.
   const params = new URLSearchParams(location.search);
-  // ?exit=local: through the tunnel on this computer (tools/roblox-home-exit.mjs), so Roblox sees
-  // its home connection instead of Cloudflare's (whose addresses its sign-in check challenges).
+  // Signing in goes through a home relay (tools/roblox-home-exit.mjs), so Roblox sees a home
+  // connection instead of Cloudflare's (whose addresses its sign-in check challenges): the one
+  // the lobby knows (/api/exit), or with ?exit=local the one on this computer.
   const LOCAL = params.get("exit") === "local";
+  // Set once Roblox shows a signed-in user here; until then, the relay is used.
+  const SIGNED_IN = "roblox:signed-in";
   const place = params.get("placeId");
   const START = place && /^\d{1,20}$/.test(place)
     ? `https://play.roblox.com/games/start?placeId=${place}`
@@ -126,9 +129,15 @@
       return;
     }
     sessionStorage.removeItem(RELOADED);
+    let home = LOCAL ? "ws://127.0.0.1:4500/" : null;
+    if (!home && window.robloxLobby && !localStorage.getItem(SIGNED_IN)) {
+      home = (await fetch("/api/exit").then((r) => r.json()).catch(() => null))?.url || null;
+    }
+    // (a relay that doesn't answer, say its computer went off, is skipped: Cloudflare's tunnel it is)
+    if (home && !LOCAL && !(await answers(`${home}?pass=${encodeURIComponent(pass || "")}`))) home = null;
     try {
       const tunnel = new EpoxyTransport.default({ wisp: `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}${TUNNEL}${pass ? `?pass=${encodeURIComponent(pass)}` : ""}` });
-      const transport = LOCAL ? signInSplit(new EpoxyTransport.default({ wisp: "ws://127.0.0.1:4500/" }), tunnel) : tunnel;
+      const transport = home ? signInSplit(new EpoxyTransport.default({ wisp: `${home}?pass=${encodeURIComponent(pass || "")}` }), tunnel) : tunnel;
       const controller = new $scramjetController.Controller({
         serviceworker: reg.active,
         transport,
@@ -148,7 +157,7 @@
       document.body.dataset.gameActive = "true";
       status("");
       watchGamePages(el, frame);
-      if (LOCAL) leaveHomeExit(el);
+      if (window.robloxLobby) watchSignIn(el, !!home);
     } catch (e) {
       console.error("[roblox]", e);
       fail("Roblox didn't start. Reload and try again.");
@@ -171,18 +180,42 @@
     };
   }
 
-  // The home exit is for signing in only: once Roblox's page shows a signed-in user, reload
-  // without it (carrying on by itself), so the rest goes through the lobby's tunnel again.
-  function leaveHomeExit(el) {
-    const timer = setInterval(() => {
-      let id = null;
-      try { id = el.contentDocument.querySelector('meta[name="user-data"]')?.dataset.userid; } catch {}
-      if (!id) return;
-      clearInterval(timer);
+  // The relay is for signing in only. Once Roblox's page shows a signed-in user, that's noted,
+  // and a page using the relay reloads without it (carrying on by itself), so the rest goes
+  // through the lobby's tunnel. If Roblox later shows its signed-out pages (signed out, or the
+  // session ran out), the note is dropped and the page reloads to sign in through the relay.
+  // Whether a Wisp server answers there (its first message) within 5 seconds.
+  const answers = (url) => new Promise((resolve) => {
+    let ws;
+    const done = (ok) => { clearTimeout(timer); try { ws.close(); } catch {} resolve(ok); };
+    const timer = setTimeout(() => done(false), 5000);
+    try { ws = new WebSocket(url); } catch { return done(false); }
+    ws.onmessage = () => done(true);
+    ws.onerror = ws.onclose = () => done(false);
+  });
+
+  function watchSignIn(el, viaHome) {
+    const reload = () => {
       const u = new URL(location.href);
       u.searchParams.delete("exit");
       sessionStorage.setItem(RELOADED, "1");
       location.replace(u.href);
+    };
+    setInterval(() => {
+      let doc = null, real = "";
+      try { doc = el.contentDocument; real = realUrl(el.contentWindow.location.pathname); } catch {}
+      if (!doc || doc.readyState !== "complete") return;
+      if (doc.querySelector('meta[name="user-data"]')?.dataset.userid) {
+        if (!localStorage.getItem(SIGNED_IN)) localStorage.setItem(SIGNED_IN, "1");
+        if (viaHome) reload();
+        return;
+      }
+      let u = null;
+      try { u = new URL(real); } catch {}
+      if (!viaHome && localStorage.getItem(SIGNED_IN) && u?.hostname === "www.roblox.com" && /^\/(login|newlogin)?\/?$/i.test(u.pathname)) {
+        localStorage.removeItem(SIGNED_IN);
+        reload();
+      }
     }, 2000);
   }
 
