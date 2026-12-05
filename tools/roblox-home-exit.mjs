@@ -33,7 +33,7 @@ export const PORT = 4500;
 const KEY = process.env.ROBLOX_RELAY_KEY || "";
 // Passes are checked (by the lobby) when the relay is shared: with --tunnel, or a key.
 const CHECK = !!KEY || process.argv.includes("--tunnel");
-const LOBBY = (process.env.ROBLOX_LOBBY || "https://brickhall.pages.dev").replace(/\/$/, "");
+const LOBBY = (process.env.ROBLOX_LOBBY || "https://lab.learnacad.dev").replace(/\/$/, "");
 const ORIGINS = /^(https:\/\/([a-z0-9-]+\.)?(brickhall\.pages\.dev|learnacad\.dev)|http:\/\/(localhost|127\.0\.0\.1):\d+)$/;
 const TOKEN = process.env.TUNNEL_TOKEN || "";
 const FIXED = process.env.ROBLOX_RELAY_URL || "";

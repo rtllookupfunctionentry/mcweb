@@ -16,6 +16,8 @@ pages_build_output_dir = "../dist/roblox-lobby"
 compatibility_date = "2026-11-01"
 
 [vars]
+# This page's address: brickhall.pages.dev redirects here.
+HOME = "https://lab.learnacad.dev"
 # The Launcher, where this page's links back (Library, profile, ...) go.
 SITE = "https://learnacad.dev"
 
