@@ -49,12 +49,11 @@
 
   // ?placeId=<n> opens that experience; otherwise Roblox's home page, to pick one.
   const params = new URLSearchParams(location.search);
-  // Signing in goes through a home relay (tools/roblox-home-exit.mjs), so Roblox sees a home
-  // connection instead of Cloudflare's (whose addresses its sign-in check challenges): the one
-  // the lobby knows (/api/exit), or with ?exit=local the one on this computer.
+  // Roblox's pages and APIs go through a home relay (tools/roblox-home-exit.mjs), so Roblox sees
+  // one home connection instead of Cloudflare's: its sign-in check challenges Cloudflare's
+  // addresses, and a session that moves between addresses gets signed out. The relay the lobby
+  // knows (/api/exit), or with ?exit=local the one on this computer.
   const LOCAL = params.get("exit") === "local";
-  // Set once Roblox shows a signed-in user here; until then, the relay is used.
-  const SIGNED_IN = "roblox:signed-in";
   const place = params.get("placeId");
   const START = place && /^\d{1,20}$/.test(place)
     ? `https://play.roblox.com/games/start?placeId=${place}`
@@ -151,7 +150,7 @@
     }
     sessionStorage.removeItem(RELOADED);
     let home = LOCAL ? "ws://127.0.0.1:4500/" : null;
-    if (!home && window.robloxLobby && !localStorage.getItem(SIGNED_IN)) {
+    if (!home && window.robloxLobby) {
       home = (await fetch("/api/exit").then((r) => r.json()).catch(() => null))?.url || null;
     }
     // (a relay that doesn't answer, say its computer went off, is skipped: Cloudflare's tunnel it is)
@@ -178,7 +177,6 @@
       document.body.dataset.gameActive = "true";
       status("");
       watchGamePages(el, frame);
-      if (window.robloxLobby) watchSignIn(el, !!home);
       startBeats(pass);
     } catch (e) {
       console.error("[roblox]", e);
@@ -186,7 +184,7 @@
     }
   }
 
-  // Signing in through the home exit: only what Roblox's sign-in checks look at goes home (its
+  // Through the home relay: only what carries the Roblox session or the bot checks goes home (its
   // pages and APIs, and the bot checks); its file CDN (scripts, styles, images: most of the bytes)
   // stays on the lobby's tunnel, so the home connection carries little.
   const VIA_HOME = /(^|\.)(roblox\.com|arkoselabs\.com|funcaptcha\.com|px-cloud\.net|px-cdn\.net|px-client\.net|pxchk\.net|perimeterx\.net)$/;
@@ -202,10 +200,6 @@
     };
   }
 
-  // The relay is for signing in only. Once Roblox's page shows a signed-in user, that's noted,
-  // and a page using the relay reloads without it (carrying on by itself), so the rest goes
-  // through the lobby's tunnel. If Roblox later shows its signed-out pages (signed out, or the
-  // session ran out), the note is dropped and the page reloads to sign in through the relay.
   // Whether a Wisp server answers there (its first message) within 5 seconds.
   const answers = (url) => new Promise((resolve) => {
     let ws;
@@ -215,31 +209,6 @@
     ws.onmessage = () => done(true);
     ws.onerror = ws.onclose = () => done(false);
   });
-
-  function watchSignIn(el, viaHome) {
-    const reload = () => {
-      const u = new URL(location.href);
-      u.searchParams.delete("exit");
-      sessionStorage.setItem(RELOADED, "1");
-      location.replace(u.href);
-    };
-    setInterval(() => {
-      let doc = null, real = "";
-      try { doc = el.contentDocument; real = realUrl(el.contentWindow.location.pathname); } catch {}
-      if (!doc || doc.readyState !== "complete") return;
-      if (doc.querySelector('meta[name="user-data"]')?.dataset.userid) {
-        if (!localStorage.getItem(SIGNED_IN)) localStorage.setItem(SIGNED_IN, "1");
-        if (viaHome) reload();
-        return;
-      }
-      let u = null;
-      try { u = new URL(real); } catch {}
-      if (!viaHome && localStorage.getItem(SIGNED_IN) && u?.hostname === "www.roblox.com" && /^\/(login|newlogin)?\/?$/i.test(u.pathname)) {
-        localStorage.removeItem(SIGNED_IN);
-        reload();
-      }
-    }, 2000);
-  }
 
   // The signed-in Roblox user's id, from the page in the frame, or Roblox's API through it.
   async function robloxUserId(el) {
